@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sharing shortcuts (Direct Share): text shared to a shortcut in this category goes to MainActivity,
+     the same path as a share through the app list. ShareShortcut.java publishes the shortcut. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="io.github.thekozugroup.hippo.MainActivity">
+        <data android:mimeType="text/*" />
+        <category android:name="io.github.thekozugroup.hippo.category.ADD_WISH" />
+    </share-target>
+</shortcuts>

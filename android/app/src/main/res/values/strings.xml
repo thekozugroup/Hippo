@@ -4,4 +4,7 @@
     <string name="title_activity_main">Hippo</string>
     <string name="package_name">io.github.thekozugroup.hippo</string>
     <string name="custom_url_scheme">io.github.thekozugroup.hippo</string>
+    <!-- The sharing shortcut (ShareShortcut.java): shown in the Direct Share row of the share sheet. -->
+    <string name="share_shortcut_short">Hippo</string>
+    <string name="share_shortcut_long">Add to my Hippo wishlist</string>
 </resources>

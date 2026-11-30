@@ -34,6 +34,13 @@
 #    sends it, VIEW and BROWSABLE) ends on Lists, and a route that is not
 #    allowed (hippo://open/item/new) ends on Home, both while the app is running
 #    and from a cold start (read inside the WebView).
+# 10. The share sheet's Direct Share row: Hippo's sharing shortcut is published
+#     (dumpsys shortcut shows its id and share category), and a share of type
+#     text/uri-list (as some apps send links) opens Add a wish like text/plain.
+# 11. The owner hand-off from the browser (0.2.0): the website gives the app the
+#     owner's account as a device link, hippo://open/t/<payload>; it must end on
+#     "Sign in with a link" in the app (a made-up payload, so it then says the
+#     link does not work), never on Home.
 #
 # Every check polls with a deadline and writes a PASS, FAIL or INFO line with
 # its numbers to <output>/checks.txt. Leaves screenshots at each point, UI dumps,
@@ -196,8 +203,8 @@ fi
 # arguments with spaces and the device shell splits them again, so a quoted subject passed as
 # separate arguments would arrive as several words (the share's subject would become a package).
 send_share() {
-  local subject="$1" text="$2" output
-  output="$(adb shell "am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.SUBJECT '$subject' --es android.intent.extra.TEXT '$text' -n $PKG/.MainActivity" 2>&1 | tr -d '\r')" || true
+  local subject="$1" text="$2" type="${SHARE_TYPE:-text/plain}" output
+  output="$(adb shell "am start -W -a android.intent.action.SEND -t $type --es android.intent.extra.SUBJECT '$subject' --es android.intent.extra.TEXT '$text' -n $PKG/.MainActivity" 2>&1 | tr -d '\r')" || true
   echo "$output"
   if echo "$output" | grep -q -E '^Error|Exception'; then return 1; fi
 }
@@ -244,6 +251,9 @@ route_denied_running="skipped"
 route_cold="skipped"
 route_denied_cold="skipped"
 share_first="skipped"
+shortcut="skipped"
+share_uri_list="skipped"
+route_handoff="skipped"
 if [ "$first" = "passed" ]; then
   # 8a. The app in the foreground (on Home after the checks above).
   share_case share_running "share while running" "Red wool scarf" \
@@ -280,6 +290,19 @@ if [ "$first" = "passed" ]; then
   open_route route_cold "open lists from a cold start" "hippo://open/lists" "/lists" "^Lists$"
   adb shell am force-stop "$PKG"; sleep 1
   open_route route_denied_cold "disallowed route from a cold start" "hippo://open/item/new" "/" "wishlist"
+  # 10. Direct Share: the sharing shortcut is published (MainActivity publishes it at every start).
+  adb shell dumpsys shortcut > "$OUT/shortcuts.txt" 2>&1 || true
+  if grep -q "add-wish" "$OUT/shortcuts.txt" && grep -q "io.github.thekozugroup.hippo.category.ADD_WISH" "$OUT/shortcuts.txt"; then
+    shortcut="passed"
+    echo "PASS sharing shortcut: add-wish is published with the share category" | tee -a "$OUT/checks.txt"
+  else
+    shortcut="FAILED"; status=1
+    echo "FAIL sharing shortcut: not found in dumpsys shortcut (see shortcuts.txt)" | tee -a "$OUT/checks.txt"
+  fi
+  SHARE_TYPE=text/uri-list share_case share_uri_list "share as text/uri-list" "Grey teapot" \
+    "https://example.com/products/grey-teapot?fbclid=x" "https://example.com/products/grey-teapot"
+  # 11. The owner hand-off: the device link the website hands over ends on the receive screen.
+  open_route route_handoff "owner hand-off link from the browser" "hippo://open/t/AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA" "/move/receive" "^Sign in with a link$"
   # 8f. A first-ever launch that begins with a share (the app's data cleared, as after installing).
   adb shell pm clear "$PKG" >/dev/null || true; sleep 1
   share_case share_first "first-launch share" "Red wool scarf" \
@@ -308,5 +331,8 @@ adb logcat -d -b crash > "$OUT/crash-log.txt" || true
   echo "open in the app, a disallowed route while running ends on Home: $route_denied_running"
   echo "open in the app, hippo://open/lists from a cold start: $route_cold"
   echo "open in the app, a disallowed route from a cold start ends on Home: $route_denied_cold"
+  echo "sharing shortcut for Direct Share: $shortcut"
+  echo "share as text/uri-list: $share_uri_list"
+  echo "owner hand-off link (hippo://open/t/...) ends on Sign in with a link: $route_handoff"
 } > "$OUT/result.txt"
 exit "$status"

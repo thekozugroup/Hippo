@@ -33,11 +33,12 @@
             </intent-filter>
 
             <!-- Share from another app (a browser or shop app): opens Add a wish with the shared
-                 title and link (SharedTextPlugin). Text only. -->
+                 title and link (SharedTextPlugin). Text of any text type: most apps share text/plain,
+                 some share a link as text/uri-list or text/x-uri, and Hippo reads EXTRA_TEXT for all. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
+                <data android:mimeType="text/*" />
             </intent-filter>
 
             <!-- Links to the public website (HIPPO_SITE_URL, see app/build.gradle). Android opens
@@ -62,6 +63,10 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="hippo" android:host="open" />
             </intent-filter>
+
+            <!-- Sharing shortcuts: lets Hippo appear in the share sheet's Direct Share row
+                 (res/xml/shortcuts.xml, published by ShareShortcut.java). -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
 
         </activity>
 

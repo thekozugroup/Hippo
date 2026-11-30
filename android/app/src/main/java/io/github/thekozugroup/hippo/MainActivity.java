@@ -11,9 +11,11 @@ import java.net.CookiePolicy;
 /**
  * Hippo's only activity: Capacitor's WebView with the web app from the APK.
  *
- * The three small plugins registered here live next to this file:
+ * The small plugins registered here live next to this file:
  * SharedTextPlugin (Android's Share into Hippo), PageFetchPlugin (reading a
- * shop page's name, picture and price) and TouchFeedbackPlugin (haptics).
+ * shop page's name, picture and price), TouchFeedbackPlugin (haptics) and
+ * BrowserPlugin (the owner's passkey steps, which run in the phone's browser).
+ * ShareShortcut publishes the sharing shortcut for the share sheet's Direct Share row.
  * EdgeToEdgeInsets draws the page under both system bars.
  *
  * "Open in the Hippo app" from a browser arrives as hippo://open/<route> (OpenRoute): it is
@@ -33,6 +35,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SharedTextPlugin.class);
         registerPlugin(PageFetchPlugin.class);
         registerPlugin(TouchFeedbackPlugin.class);
+        registerPlugin(BrowserPlugin.class);
         // Android hands the activity its old start intent again after recreating it (the process was
         // stopped in the background) or reopening it from Recents. A share in it was already used, so
         // it is marked before super.onCreate passes it to the plugins.
@@ -46,6 +49,8 @@ public class MainActivity extends BridgeActivity {
         CookieHandler.setDefault(new CookieManager(null, CookiePolicy.ACCEPT_NONE));
         // Edge to edge under transparent system bars, with the bar sizes handed to the page as CSS.
         EdgeToEdgeInsets.install(getWindow(), getBridge());
+        // Direct Share: Hippo's sharing shortcut, published again at every start (it is cheap).
+        ShareShortcut.publish(getApplicationContext());
     }
 
     @Override
