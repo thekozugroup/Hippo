@@ -1,0 +1,129 @@
+// The site owner's actions (PROTOCOL.md section 13, PRD FR-31 to FR-35): claiming the site, the
+// passkeys and their lockers, signing in as the owner with a passkey or a recovery code, and
+// replacing the owner id. The WebAuthn ceremony itself is the app's (src/app/owner/passkey.ts);
+// this module only ever sees a passkey's PRF output.
+
+import { DEFAULT_RELAYS } from '../config.ts'
+import { deriveAccountKeys, isAccountSecret } from '../account/keys.ts'
+import { acceptAccountEvent } from '../account/records.ts'
+import { ensureAccount, signInToAccount, accountSecret } from '../account/service.ts'
+import { HIPPO_KIND } from '../protocol/slots.ts'
+import type { CoreDeps } from '../services/deps.ts'
+import { collectEvents } from '../transport/collect.ts'
+import { fetchLocker } from './locker.ts'
+import { FRONT_CLEANUP_KEY, LOCKER_CLEANUP_KEY, LOCKER_STATE_KEY } from './owner-state.ts'
+import { ownerRelays, queueCleanup, runOwnerSync } from './owner-sync.ts'
+import { addPasskeyRow, deletePasskeyRow, ensureSiteKey, listPasskeys, getSiteKey, putSiteKey, replaceSiteKey, siteKeyFrom, type PasskeyRow, type SiteKey } from './site-key.ts'
+
+/** Turns the account on if needed and makes the site key. Returns the site key. */
+export async function claimSite(deps: Pick<CoreDeps, 'db' | 'now'>): Promise<SiteKey> {
+  await ensureAccount(deps)
+  return ensureSiteKey(deps.db, deps.now())
+}
+
+/**
+ * A new owner id, for a site key that may have leaked. The old front page is emptied (retried until
+ * a relay accepts), every locker is rewritten with the new key, and the person must set the new id
+ * on their site. Returns the new site key.
+ */
+export async function replaceOwnerId(deps: CoreDeps): Promise<SiteKey> {
+  const { old, site } = await replaceSiteKey(deps.db, deps.now())
+  if (old) await queueCleanup(deps.db, FRONT_CLEANUP_KEY, old.secretKey)
+  return site
+}
+
+export type AddPasskeyResult =
+  /** Saved, and a relay accepted its locker: it signs a new browser in from now on. */
+  | { kind: 'ready'; passkey: PasskeyRow }
+  /** Saved; the locker is not on a relay yet. Hippo keeps trying; until then it cannot sign in. */
+  | { kind: 'pending'; passkey: PasskeyRow }
+
+/** Stores a passkey (its PRF output) and publishes its locker at once. Needs the site key. */
+export async function addPasskey(deps: CoreDeps, input: { label: string; credentialId: string; prf: string }): Promise<AddPasskeyResult> {
+  if (!(await getSiteKey(deps.db))) throw new Error('no site key')
+  if (!(await accountSecret(deps.db))) await ensureAccount(deps)
+  const passkey = await addPasskeyRow(deps.db, { ...input, createdAt: deps.now() })
+  await runOwnerSync(deps)
+  const state = (await deps.db.settings.get(LOCKER_STATE_KEY))?.value as Record<string, unknown> | undefined
+  return state && state[passkey.id] ? { kind: 'ready', passkey } : { kind: 'pending', passkey }
+}
+
+/** Removes a passkey: its record goes (on every device), and its locker is emptied on the relays. */
+export async function removePasskey(deps: CoreDeps, id: string): Promise<void> {
+  const row = (await listPasskeys(deps.db)).find((p) => p.id === id)
+  if (!row) return
+  await queueCleanup(deps.db, LOCKER_CLEANUP_KEY, row.prf)
+  await deletePasskeyRow(deps.db, id)
+  void runOwnerSync(deps).catch(() => undefined)
+}
+
+export type OpenLockerResult =
+  | { kind: 'ok'; account: string; site: SiteKey }
+  /** Relays answered, and nothing is stored for this passkey. */
+  | { kind: 'not-found' }
+  /** No relay answered. */
+  | { kind: 'offline' }
+  /** The passkey belongs to a Hippo whose owner id is not this site's. */
+  | { kind: 'other-site' }
+
+/** Opens the locker of a passkey (its PRF output) and checks it is this site's owner's. Writes nothing. */
+export async function openLocker(deps: CoreDeps, prf: string, ownerPubkey: string): Promise<OpenLockerResult> {
+  const transport = deps.transports(await ownerRelays(deps.db))
+  const got = await fetchLocker(transport, prf, deps.now)
+  if (got.kind !== 'found') return { kind: got.kind === 'none' ? 'not-found' : 'offline' }
+  const site = siteKeyFrom(got.payload.site, deps.now())
+  if (site.pubkey !== ownerPubkey) return { kind: 'other-site' }
+  return { kind: 'ok', account: got.payload.account, site }
+}
+
+/**
+ * Signs this device in as the site's owner with what a locker or a checked recovery code gave: the
+ * account (merged with what the device holds, as any sign-in) and the site key at once, so this
+ * device is the owner before its first sync. Throws `other-account` when the device is signed in to
+ * another account.
+ */
+export async function signInAsOwner(deps: Pick<CoreDeps, 'db' | 'now'>, account: string, site: SiteKey | undefined): Promise<'signed-in' | 'already'> {
+  const out = await signInToAccount(deps, account)
+  if (site) {
+    const cur = await getSiteKey(deps.db)
+    if (!cur || cur.pubkey !== site.pubkey) await putSiteKey(deps.db, { ...site, front: cur?.front ?? site.front })
+  }
+  return out
+}
+
+export type PeekResult = { kind: 'site'; site: SiteKey } | { kind: 'no-site' } | { kind: 'offline' }
+
+/**
+ * Before signing in as the owner with a recovery code: reads the account's `site` record from the
+ * relays (and nothing else) to check that this account owns this site. Writes nothing.
+ */
+export async function peekAccountSite(deps: CoreDeps, secret: string, timeoutMs = 8000): Promise<PeekResult> {
+  if (!isAccountSecret(secret)) return { kind: 'no-site' }
+  const keys = deriveAccountKeys(secret)
+  const relays = [...new Set([...(await ownerRelays(deps.db)), ...DEFAULT_RELAYS])].slice(0, 20)
+  const got = await collectEvents(deps.transports(relays), { kinds: [HIPPO_KIND], authors: [keys.pubkey], '#t': [keys.topic] }, timeoutMs)
+  let best: { createdAt: number; site: SiteKey | null } | null = null
+  for (const raw of got.events) {
+    const a = acceptAccountEvent(raw, keys, deps.now())
+    if (!a || !a.payload || a.payload.type !== 'site') continue
+    let site: SiteKey | null = null
+    if (!a.payload.del) {
+      const key = a.payload.data.key as { secretKey?: unknown; createdAt?: unknown } | undefined
+      try {
+        site = siteKeyFrom(String(key?.secretKey), typeof key?.createdAt === 'number' ? key.createdAt : 0)
+      } catch {
+        site = null
+      }
+    }
+    if (!best || a.createdAt > best.createdAt) best = { createdAt: a.createdAt, site }
+  }
+  if (best?.site) return { kind: 'site', site: best.site }
+  return got.answered ? { kind: 'no-site' } : { kind: 'offline' }
+}
+
+/** True when this device holds the site key whose public key is `ownerPubkey`. */
+export async function isSiteOwner(deps: Pick<CoreDeps, 'db'>, ownerPubkey: string | undefined): Promise<boolean> {
+  if (!ownerPubkey) return false
+  return (await getSiteKey(deps.db))?.pubkey === ownerPubkey
+}
+

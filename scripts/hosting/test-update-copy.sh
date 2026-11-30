@@ -160,6 +160,18 @@ git -C "$H" add -A && as_owner git -C "$H" commit -q -m "Fork edit" && git -C "$
 I="$(fork_copy fork-i "$V1")" # an untouched fork
 J="$(button_copy copy-j "$V1")" # for the summary file and the template's own commands
 install_workflow "$J"
+CONFIG='{ "owner": "hippo1example" }'
+M="$(button_copy copy-m "$V1")" # the owner added hippo.config.json (no marker yet)
+printf '%s\n' "$CONFIG" > "$M/hippo.config.json"
+git -C "$M" add -A && as_owner git -C "$M" commit -q -m "Make this site mine" && git -C "$M" push -q origin main
+N="$(button_copy copy-n "$V1")" # hippo.config.json and an edit that clashes, for the replace switch
+printf '%s\n' "$CONFIG" > "$N/hippo.config.json"
+sed -i 's/line 2/line 2 changed by the owner/' "$N/src/app.txt"
+git -C "$N" add -A && as_owner git -C "$N" commit -q -m "Owner settings and a clashing edit" && git -C "$N" push -q origin main
+O="$(button_copy copy-o "$V1")" # hippo.config.json and an edit that merges cleanly
+printf '%s\n' "$CONFIG" > "$O/hippo.config.json"
+sed -i 's/line 6/line 6 changed by the owner/' "$O/src/app.txt"
+git -C "$O" add -A && as_owner git -C "$O" commit -q -m "Owner settings and an edit" && git -C "$O" push -q origin main
 
 advance_original
 STABLE="$(git --git-dir="$ORIG" rev-parse stable)"
@@ -196,6 +208,31 @@ before="$(head_of "$A")"
 run_update "$A"
 check "exits 0 and says up to date" '[ "$CODE" -eq 0 ] && contains "$OUT" "up to date (0.2.0)"'
 check "makes no commit" '[ "$(head_of "$A")" = "$before" ]'
+
+scenario "A copy's own hippo.config.json stays through a normal update"
+before="$(head_of "$M")"
+run_update "$M"
+check "exits 0 and says the copy had no edits of its own" '[ "$CODE" -eq 0 ] && contains "$OUT" "now matches the original"'
+check "hippo.config.json is still there, unchanged" '[ "$(cat "$M/hippo.config.json")" = "$CONFIG" ]'
+check "hippo.config.json is not in the update commit" '[ -z "$(git -C "$M" diff --name-only HEAD~1 HEAD -- hippo.config.json)" ]'
+check "the other files equal the original's stable" '[ "$(git -C "$M" ls-tree HEAD | grep -v -P "\t(\.github|\.hippo|hippo\.config\.json)$" | git -C "$M" mktree)" = "$(stripped_tree_orig stable)" ]'
+check "one commit, pushed" '[ "$(git -C "$M" rev-list --count "$before..HEAD")" -eq 1 ] && [ "$(bare_main copy-m)" = "$(head_of "$M")" ]'
+run_update "$M"
+check "a second run is up to date" '[ "$CODE" -eq 0 ] && contains "$OUT" "up to date"'
+
+scenario "hippo.config.json stays when the copy's own edits are merged"
+run_update "$O"
+check "exits 0 and says it merged" '[ "$CODE" -eq 0 ] && contains "$OUT" "merged into your edits"'
+check "hippo.config.json is unchanged" '[ "$(cat "$O/hippo.config.json")" = "$CONFIG" ]'
+check "the edit and the original's change are both there" 'grep -q "line 6 changed by the owner" "$O/src/app.txt" && grep -q "line 2 from the original" "$O/src/app.txt"'
+
+scenario "hippo.config.json stays even with the replace switch"
+run_update "$N"
+check "the clash exits 2 and changes nothing" '[ "$CODE" -eq 2 ] && [ "$(cat "$N/hippo.config.json")" = "$CONFIG" ]'
+run_update "$N" HIPPO_REPLACE=true
+check "replace exits 0" '[ "$CODE" -eq 0 ] && contains "$OUT" "replaced with the original"'
+check "hippo.config.json is still there, unchanged" '[ "$(cat "$N/hippo.config.json")" = "$CONFIG" ]'
+check "the owner's clashing edit is gone" '! grep -q "line 2 changed by the owner" "$N/src/app.txt"'
 
 scenario "Copy with its own workflow file keeps it; the original's .github change does not arrive"
 install_workflow "$E"

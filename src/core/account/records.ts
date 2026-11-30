@@ -12,7 +12,7 @@ import type { NostrEvent } from 'nostr-tools/core'
 import { decryptJson, encryptJson } from '../crypto/aead.ts'
 import { hexToBytes } from '../crypto/bytes.ts'
 import { topicForSecret } from '../crypto/keys.ts'
-import type { Stamp } from '../db/schema.ts'
+import type { PasskeyRow, Stamp } from '../db/schema.ts'
 import { codePointLength, isHex, isObject, readArray, readHex, SchemaError } from '../model/guards.ts'
 import { LIMITS } from '../model/limits.ts'
 import type { Category, GuestList, Item, RetiredList, SharedList } from '../model/types.ts'
@@ -21,16 +21,22 @@ import { expirationFor, expirationOf, isExpired } from '../protocol/build.ts'
 import { sanitizeEvent } from '../protocol/receive.ts'
 import { HIPPO_KIND } from '../protocol/slots.ts'
 import { stableStringify } from '../services/util.ts'
+import { parsePasskeyRow, readFrontIds, siteKeyFrom, type SiteKey } from '../owner/site-key.ts'
 import { recordSlotId, type AccountKeys } from './keys.ts'
 
 export type { Stamp }
 
-export type RecordType = 'wish' | 'category' | 'list' | 'retired' | 'guest' | 'profile'
+export type RecordType = 'wish' | 'category' | 'list' | 'retired' | 'guest' | 'profile' | 'site' | 'passkey'
 
-/** The order a batch is applied in: retired lists before lists, lists before wishes. */
-export const RECORD_TYPES: readonly RecordType[] = ['profile', 'retired', 'list', 'category', 'wish', 'guest']
+/**
+ * The order a batch is applied in: retired lists before lists, lists before wishes. `site` and
+ * `passkey` (0.2.0, the site owner) come last; devices older than 0.2.0 do not know them and ignore
+ * those records, which changes nothing else for them.
+ */
+export const RECORD_TYPES: readonly RecordType[] = ['profile', 'retired', 'list', 'category', 'wish', 'guest', 'site', 'passkey']
 
 export const PROFILE_ID = 'profile'
+export const SITE_ID = 'site'
 
 /** Fields each type may carry. Anything else in a payload rejects it. */
 export const RECORD_FIELDS: Record<RecordType, readonly string[]> = {
@@ -40,6 +46,8 @@ export const RECORD_FIELDS: Record<RecordType, readonly string[]> = {
   retired: ['ownerPubkey', 'listId', 'reason', 'retiredAt', 'pending'],
   guest: ['ownerPubkey', 'listSecret', 'relays', 'identity', 'nickname', 'hiddenAt', 'claimTitles'],
   profile: ['ownerName', 'linkPreview', 'relays', 'setupDone', 'recoverySavedAt'],
+  site: ['key', 'front'],
+  passkey: ['label', 'createdAt', 'credentialId', 'prf'],
 }
 
 /** Largest number of records an account holds; new slots beyond it are ignored. */
@@ -215,11 +223,25 @@ export function projectProfile(p: Profile): Record<string, unknown> {
   return clean({ ...p })
 }
 
+/** The secret key and when it was made travel together, so a merge never pairs one key with another's date. */
+export function projectSite(site: SiteKey): Record<string, unknown> {
+  return clean({ key: { secretKey: site.secretKey, createdAt: site.createdAt }, front: site.front })
+}
+
+export function projectPasskey(p: PasskeyRow): Record<string, unknown> {
+  const { id: _id, ...rest } = p
+  return clean(rest)
+}
+
 // ------------------------------------------------------------------ records to local rows (validation)
 
 function readIdFor(type: RecordType, id: unknown): string {
   if (type === 'profile') {
     if (id !== PROFILE_ID) throw new SchemaError('id', 'expected profile')
+    return id
+  }
+  if (type === 'site') {
+    if (id !== SITE_ID) throw new SchemaError('id', 'expected site')
     return id
   }
   return readHex(id, 'id', type === 'retired' || type === 'guest' ? 32 : 16)
@@ -283,6 +305,17 @@ export function toProfile(data: Record<string, unknown>): Profile {
   return out
 }
 
+export function toSite(data: Record<string, unknown>): SiteKey {
+  const { key, front } = data
+  if (!isObject(key)) throw new SchemaError('site.key', 'expected a key')
+  if (typeof key.createdAt !== 'number' || !Number.isSafeInteger(key.createdAt) || key.createdAt < 0) throw new SchemaError('site.key.createdAt', 'invalid')
+  return siteKeyFrom(String(key.secretKey), key.createdAt, front === undefined ? [] : readFrontIds(front))
+}
+
+export function toPasskey(id: string, data: Record<string, unknown>): PasskeyRow {
+  return parsePasskeyRow({ ...data, id }, 'passkey')
+}
+
 /** Throws SchemaError when the state is not a valid record of its type (the same checks as a backup import). */
 export function checkState(type: RecordType, id: string, s: RecordState): void {
   if (s.del) {
@@ -309,6 +342,12 @@ export function checkState(type: RecordType, id: string, s: RecordState): void {
       return
     case 'profile':
       toProfile(s.data)
+      return
+    case 'site':
+      toSite(s.data)
+      return
+    case 'passkey':
+      toPasskey(id, s.data)
       return
   }
 }

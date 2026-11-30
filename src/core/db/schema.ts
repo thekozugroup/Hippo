@@ -50,6 +50,22 @@ export interface AccountRecordRow {
   refused?: string
 }
 
+/**
+ * One of the site owner's passkeys (PROTOCOL.md section 13.3): what any signed-in device needs to
+ * rewrite its locker. `prf` is the passkey's PRF output for Hippo's fixed salt; every locker key
+ * derives from it. Kept in the settings table (key `passkeys`, an array, checked again on read), so
+ * the database schema is unchanged from 0.1.6. Synced as the account record `passkey`; never in a
+ * backup file.
+ */
+export interface PasskeyRow {
+  id: string
+  label: string
+  createdAt: number
+  /** The credential id (base64url), so a list can name which passkey is which. */
+  credentialId: string
+  prf: string
+}
+
 export const DB_NAME = 'hippo'
 
 export class HippoDb extends Dexie {

@@ -11,7 +11,7 @@
 #   HIPPO_UPSTREAM      Required. The fetched tip of the channel: a commit id or a local ref.
 #   HIPPO_CHANNEL       The channel's name, for messages and the marker. Default: stable.
 #   HIPPO_UPSTREAM_URL  The original repository. Default: https://github.com/thekozugroup/Hippo.git
-#   HIPPO_REPLACE       true: make the copy exactly the original (outside .github), discarding edits.
+#   HIPPO_REPLACE       true: make the copy exactly the original (outside .github and hippo.config.json), discarding edits.
 #   HIPPO_DRY_RUN       true: say what would change, commit and push nothing.
 #   HIPPO_PUSH          false: commit locally but do not push (tests). Default: true.
 #   HIPPO_SEARCH_LIMIT  How many commits of the original to search for the copy's version. Default: 1000.
@@ -21,7 +21,8 @@
 # original's changes (nothing changed); 3 the push was refused (run again); 4 the copy's starting
 # version could not be found (nothing changed).
 #
-# It never writes anything under .github/ and never force-pushes.
+# It never writes anything under .github/, never changes the copy's own hippo.config.json (its owner
+# id and Android settings; the original never has one) and never force-pushes.
 
 set -euo pipefail
 export LC_ALL=C GIT_TERMINAL_PROMPT=0
@@ -58,23 +59,24 @@ finish() {
 
 # -------------------------------------------------------------------------------------------- helpers
 
-# Top-level entries of a tree, NUL-separated, without the parts the updater never compares or writes.
+# Top-level entries of a tree, NUL-separated, without the parts the updater never compares or writes:
+# .github/, the marker folder .hippo/ and the copy's own settings file hippo.config.json.
 drop_reserved() {
   local entry
   while IFS= read -r -d '' entry; do
-    case "${entry#*$'\t'}" in .github | .hippo) continue ;; esac
+    case "${entry#*$'\t'}" in .github | .hippo | hippo.config.json) continue ;; esac
     printf '%s\0' "$entry"
   done
 }
 keep_reserved() {
   local entry
   while IFS= read -r -d '' entry; do
-    case "${entry#*$'\t'}" in .github | .hippo) printf '%s\0' "$entry" ;; esac
+    case "${entry#*$'\t'}" in .github | .hippo | hippo.config.json) printf '%s\0' "$entry" ;; esac
   done
 }
 
 declare -A STRIPPED=()
-# Sets REPLY to the tree without .github/ and .hippo/, as a tree id. Cached by tree id.
+# Sets REPLY to the tree without .github/, .hippo/ and hippo.config.json, as a tree id. Cached by tree id.
 strip_tree() {
   local tree="$1"
   case "$tree" in *[!0-9a-f]* | '') tree="$(git rev-parse "$1^{tree}")" ;; esac
@@ -89,7 +91,7 @@ stripped() {
   printf '%s\n' "$REPLY"
 }
 
-# The original's tree at $1 with this copy's own .github/ and .hippo/ in place of the original's.
+# The original's tree at $1 with this copy's own .github/, .hippo/ and hippo.config.json in place of the original's.
 as_copy() {
   { git ls-tree -z "$1^{tree}" | drop_reserved; git ls-tree -z HEAD | keep_reserved; } | git mktree -z
 }
@@ -273,7 +275,7 @@ else
       "" \
       "1. Merge by hand on your computer. In a clone of your copy run:" \
       "   \`git fetch $UPSTREAM_URL $CHANNEL\`" \
-      "   \`git diff --binary $BASE FETCH_HEAD -- . ':(exclude).github' ':(exclude).hippo' | git apply --3way\`" \
+      "   \`git diff --binary $BASE FETCH_HEAD -- . ':(exclude).github' ':(exclude).hippo' ':(exclude)hippo.config.json' | git apply --3way\`" \
       "   Fix the files Git lists, write \`commit $TARGET\` as the only line of \`$MARKER\`, then commit and push." \
       "2. Replace your copy with the original. Open Actions, choose Update Hippo, then Run workflow, tick \"Replace my copy with the original\" and run it. Your changes to files outside .github are discarded."
   elif [ "$merge_status" -ne 0 ]; then
@@ -301,9 +303,12 @@ GIT_INDEX_FILE="$tmp_index" git read-tree "$RESULT"
 GIT_INDEX_FILE="$tmp_index" git update-index --add --cacheinfo "100644,$marker_blob,$MARKER"
 NEW_TREE="$(GIT_INDEX_FILE="$tmp_index" git write-tree)"
 
-# Belt and braces: .github/ must be exactly what the copy had.
+# Belt and braces: .github/ and hippo.config.json must be exactly what the copy had.
 if [ "$(git rev-parse --quiet --verify "HEAD:.github" || true)" != "$(git rev-parse --quiet --verify "$NEW_TREE:.github" || true)" ]; then
   finish 1 "Stopped: the update would have changed .github, which the updater never does." "Nothing was changed. Please report this."
+fi
+if [ "$(git rev-parse --quiet --verify "HEAD:hippo.config.json" || true)" != "$(git rev-parse --quiet --verify "$NEW_TREE:hippo.config.json" || true)" ]; then
+  finish 1 "Stopped: the update would have changed hippo.config.json, which the updater never does." "Nothing was changed. Please report this."
 fi
 
 changes="$(git diff --name-status --no-renames "$HEAD_COMMIT" "$NEW_TREE" -- . ':(exclude).hippo')"
@@ -346,7 +351,7 @@ fi
 
 subjects=""
 if [ -n "$BASE" ] && is_ancestor "$BASE" "$TARGET"; then
-  subjects="$(git log --no-merges --format='%s' "$BASE..$TARGET" -- . ':(exclude).github' ':(exclude).hippo' | grep -viE '(^|[^a-z])wip([^a-z]|$)' || true)"
+  subjects="$(git log --no-merges --format='%s' "$BASE..$TARGET" -- . ':(exclude).github' ':(exclude).hippo' ':(exclude)hippo.config.json' | grep -viE '(^|[^a-z])wip([^a-z]|$)' || true)"
 fi
 subject_count="$(printf '%s\n' "$subjects" | grep -c . || true)"
 message="Update Hippo to $TO_VERSION ($TARGET_SHORT)"

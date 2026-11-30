@@ -16,6 +16,8 @@
     "test:watch": "vitest",
     "test:e2e": "npm run build && node e2e/run.mjs",
     "test:hosting": "bash scripts/hosting/test-update-copy.sh",
+    "build:function": "node scripts/build-function.mjs",
+    "check:function": "node scripts/build-function.mjs --check",
     "hosting:link": "node scripts/hosting/readme-link.mjs",
     "icons": "node scripts/generate-icons.mjs",
     "icons:android": "node scripts/generate-android-icons.mjs",

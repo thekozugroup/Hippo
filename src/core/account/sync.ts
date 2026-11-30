@@ -28,7 +28,8 @@ import type { CoreDeps } from '../services/deps.ts'
 import { LINK_PREVIEW_SETTING_KEY } from '../services/link-preview.ts'
 import { primeOwnerCache, retiredRecordFor } from '../services/owner-lists.ts'
 import { isOwnListIdentity } from '../services/ownership.ts'
-import type { EoseInfo, NostrEvent, Transport, Unsubscribe } from '../transport/types.ts'
+import { collectEvents } from '../transport/collect.ts'
+import type { NostrEvent, Transport, Unsubscribe } from '../transport/types.ts'
 import { deriveAccountKeys, type AccountKeys } from './keys.ts'
 import {
   acceptAccountEvent,
@@ -47,8 +48,10 @@ import {
   projectGuest,
   projectItem,
   projectList,
+  projectPasskey,
   projectProfile,
   projectRetired,
+  projectSite,
   RECORD_TYPES,
   sameState,
   stampChanges,
@@ -56,8 +59,11 @@ import {
   toGuest,
   toItem,
   toList,
+  toPasskey,
   toProfile,
   toRetired,
+  toSite,
+  SITE_ID,
   type AcceptedAccountEvent,
   type Profile,
   type RecordPayload,
@@ -65,6 +71,7 @@ import {
   type RecordType,
 } from './records.ts'
 import { getAccountState, getDeviceId, RECOVERY_SAVED_SETTING_KEY, updateAccountState, type AccountState } from './state.ts'
+import { deletePasskeyRow, getSiteKey, listPasskeys, putPasskeyRow, putSiteKey } from '../owner/site-key.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 /** A full fetch at least this often, so slots the sync servers lost are found and sent again. */
@@ -74,8 +81,6 @@ const SINCE_MARGIN_S = 10 * 60
 /** Deleted records are kept on the sync servers this long after deletion, then left to expire. */
 const TOMBSTONE_KEEP_MS = 2 * 365 * DAY_MS
 /** Bounds for one fetch: events and bytes of content. */
-const FETCH_MAX_EVENTS = ACCOUNT_MAX_RECORDS * 2
-const FETCH_MAX_BYTES = 32 * 1024 * 1024
 const DEFAULT_FETCH_TIMEOUT_MS = 8000
 const PUBLISH_BATCH = 4
 
@@ -96,47 +101,7 @@ export function accountFilter(keys: Pick<AccountKeys, 'pubkey' | 'topic'>, since
 
 // ------------------------------------------------------------------ fetching
 
-export interface Collected {
-  events: NostrEvent[]
-  /** At least one relay answered (EOSE). */
-  answered: boolean
-}
-
-/** Everything relays return for a filter until they all answer or the time runs out, within fixed bounds. */
-export function collectEvents(t: Transport, filter: Filter, timeoutMs: number): Promise<Collected> {
-  return new Promise((resolve) => {
-    const events: NostrEvent[] = []
-    const ids = new Set<string>()
-    let bytes = 0
-    let done = false
-    let answered = false
-    let stop: Unsubscribe = () => undefined
-    const finish = () => {
-      if (done) return
-      done = true
-      clearTimeout(timer)
-      stop()
-      resolve({ events, answered })
-    }
-    const timer = setTimeout(finish, timeoutMs)
-    stop = t.subscribe(
-      filter,
-      (e) => {
-        if (done || ids.has(e.id) || events.length >= FETCH_MAX_EVENTS) return
-        const size = typeof e.content === 'string' ? e.content.length : 0
-        if (bytes + size > FETCH_MAX_BYTES) return
-        bytes += size
-        ids.add(e.id)
-        events.push(e)
-      },
-      (info: EoseInfo) => {
-        answered = info.relaysAnswered > 0
-        setTimeout(finish, 0)
-      },
-    )
-    if (done) stop()
-  })
-}
+export { collectEvents, type Collected } from '../transport/collect.ts'
 
 /** The newest accepted event per slot (higher `created_at`, then lower id), and whether a retirement marker came. */
 export function newestPerSlot(raw: readonly unknown[], keys: AccountKeys, now: number): { bySlot: Map<string, AcceptedAccountEvent>; retired: boolean; newest: number } {
@@ -202,6 +167,9 @@ async function readLocal(db: HippoDb, keys: AccountKeys, rows: Map<string, Accou
   for (const g of guests) add('guest', g.topic, projectGuest(g))
   const profileSlot = accountSlot(keys, 'profile', PROFILE_ID)
   add('profile', PROFILE_ID, projectProfile(await localProfile(db, rows.get(profileSlot))))
+  const site = await getSiteKey(db)
+  if (site) add('site', SITE_ID, projectSite(site))
+  for (const p of await listPasskeys(db)) add('passkey', p.id, projectPasskey(p))
   return out
 }
 
@@ -306,6 +274,22 @@ async function applyRecord(ctx: ApplyContext, type: RecordType, id: string, s: R
       if (p.setupDone && !(await db.settings.get('onboarding'))) {
         await put('onboarding', { status: 'completed', step: 0, answers: {}, updatedAt: ctx.deps.now() })
       }
+      return undefined
+    }
+    case 'site': {
+      if (s.del) {
+        await putSiteKey(db, undefined)
+        return undefined
+      }
+      await putSiteKey(db, toSite(s.data))
+      return undefined
+    }
+    case 'passkey': {
+      if (s.del) {
+        await deletePasskeyRow(db, id)
+        return undefined
+      }
+      await putPasskeyRow(db, toPasskey(id, s.data))
       return undefined
     }
   }
@@ -426,7 +410,9 @@ async function mergePass(deps: Pick<CoreDeps, 'db' | 'now'>, m: MergeInput): Pro
         changed.add(d)
       }
       for (const row of rows.values()) {
-        if (row.del || row.refused || row.type === 'profile' || local.has(row.d)) continue
+        // The profile and the site key are never deleted by their absence: a device that has not
+        // received them yet must not erase them for every device.
+        if (row.del || row.refused || row.type === 'profile' || row.type === 'site' || local.has(row.d)) continue
         rows.set(row.d, { ...row, data: {}, f: {}, del: nextStamp(stateOf(row), now, m.device), pending: true })
         changed.add(row.d)
       }

@@ -13,6 +13,7 @@ import { HippoError } from '../errors.ts'
 import { SchemaError, readArray, readObject, readTimestamp } from '../model/guards.ts'
 import type { Category, GuestList, Item, RetiredList, SharedList } from '../model/types.ts'
 import { parseCategory, parseGuestList, parseItem, parseRetiredList, parseSharedList } from '../model/validate.ts'
+import { getSiteKey, putSiteKey, readFrontIds, siteKeyFrom } from '../owner/site-key.ts'
 
 export const EXPORT_FORMAT = 'hippo-export'
 /** Version 2 added the owner's name, the link lookup setting and whether setup is done. Version 1 files still import. */
@@ -41,6 +42,11 @@ export interface ExportFile {
   /** Rotated and deleted lists: needed to keep FR-25 and to finish cutting off old links. */
   retiredLists: RetiredList[]
   settings: ExportSettings
+  /**
+   * The site key, when this device owns a Hippo site (0.2.0, PROTOCOL.md section 13). Whoever holds
+   * the file can act as the site's owner. Older versions ignore it.
+   */
+  site?: { secretKey: string; createdAt: number; front: string[] }
 }
 
 /** `record: false` (a transfer to another device) leaves "last backup" as it was. */
@@ -70,6 +76,8 @@ export async function exportData(db: HippoDb, now = systemNow(), options: { reco
   if (linkPreview?.value === true) file.settings.linkPreview = true
   const status = settings.onboarding?.status
   if (status === 'completed' || status === 'dismissed') file.settings.setup = status
+  const site = await getSiteKey(db)
+  if (site) file.site = { secretKey: site.secretKey, createdAt: site.createdAt, front: [...site.front] }
   if (options.record !== false) await setLastExportAt(db, now)
   return file
 }
@@ -155,6 +163,17 @@ export function parseExportFile(value: unknown): ExportFile {
       guestLists: parseRecords(o.guestLists, 'guestLists', parseGuestList),
       retiredLists: o.retiredLists === undefined ? [] : parseRecords(o.retiredLists, 'retiredLists', parseRetiredList),
       settings,
+    }
+    if (o.site !== undefined) {
+      const site = readObject(o.site, 'site')
+      const createdAt = readTimestamp(site.createdAt, 'site.createdAt')
+      try {
+        const key = siteKeyFrom(String(site.secretKey), createdAt, site.front === undefined ? [] : readFrontIds(site.front))
+        file.site = { secretKey: key.secretKey, createdAt, front: key.front }
+      } catch (e) {
+        if (e instanceof SchemaError) throw e
+        throw new SchemaError('site.secretKey', 'not a valid key')
+      }
     }
     for (const [name, ids] of [
       ['items', file.items.map((r) => r.id)],
@@ -269,6 +288,11 @@ export async function importData(
       if (file.settings.relays) await db.settings.put({ key: 'relays', value: file.settings.relays })
       if (file.settings.ownerName) await db.settings.put({ key: 'ownerName', value: file.settings.ownerName })
       if (file.settings.linkPreview) await db.settings.put({ key: LINK_PREVIEW_SETTING_KEY, value: true })
+      // The site key: taken when this device has none (merge) or always (replace). A device that
+      // already holds a different one keeps its own; the account settles which is current.
+      if (file.site && (options.mode === 'replace' || !(await getSiteKey(db)))) {
+        await putSiteKey(db, siteKeyFrom(file.site.secretKey, file.site.createdAt, file.site.front))
+      }
       // A restore is not a first run: unless setup already ended on this device, mark it done, so
       // the person lands on Home with their data instead of in first-run setup.
       const onboarding = (await getSettings(db)).onboarding

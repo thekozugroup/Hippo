@@ -31,5 +31,11 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run test:hosting
+      # The link preview function is committed as one bundle (api/preview.js); it must match its sources.
+      - run: npm run check:function
+      # hippo.config.json belongs to copies only (README, "Make this site yours"); never to the original.
+      - name: The original has no hippo.config.json
+        if: github.repository == 'thekozugroup/Hippo'
+        run: test ! -e hippo.config.json
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e

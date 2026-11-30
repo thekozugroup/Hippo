@@ -5,6 +5,7 @@ import type { HippoDb } from '../db/schema.ts'
 import { LINK_PREVIEW_SETTING_KEY } from '../services/link-preview.ts'
 import type { CoreDeps } from '../services/deps.ts'
 import { getSettings } from '../db/settings.ts'
+import { OWNER_DEVICE_SETTING_KEYS } from '../owner/owner-state.ts'
 import { generateAccountSecret, deriveAccountKeys, isAccountSecret } from './keys.ts'
 import { accountSlot, nextStamp, PROFILE_ID, type RecordType } from './records.ts'
 import {
@@ -118,12 +119,14 @@ export async function accountSecret(db: HippoDb): Promise<string | undefined> {
 /**
  * Signs this device out. With `removeData`, this device's wishes, lists and their keys are removed
  * too (other devices keep theirs); without it, everything stays here and simply stops syncing.
+ * Either way the site key and the passkey records go, so this device is no longer the site's owner.
  * Theme and other device-only settings stay either way.
  */
 export async function signOutOfAccount(db: HippoDb, options: { removeData: boolean }): Promise<void> {
   await db.transaction('rw', [db.settings, db.accountRecords, db.items, db.categories, db.sharedLists, db.guestLists, db.retiredLists, db.events], async () => {
     await db.settings.delete(ACCOUNT_SETTING_KEY)
     await db.accountRecords.clear()
+    await db.settings.bulkDelete([...OWNER_DEVICE_SETTING_KEYS])
     if (!options.removeData) return
     await Promise.all([db.items.clear(), db.categories.clear(), db.sharedLists.clear(), db.guestLists.clear(), db.retiredLists.clear(), db.events.clear()])
     await db.settings.bulkDelete(['ownerName', 'relays', 'onboarding', 'lastExportAt', LINK_PREVIEW_SETTING_KEY, RECOVERY_SAVED_SETTING_KEY])

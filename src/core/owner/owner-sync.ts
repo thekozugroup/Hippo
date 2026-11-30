@@ -1,0 +1,190 @@
+// What the owner's devices keep published for the site (PROTOCOL.md section 13): the front page and
+// one locker per passkey. Any device that holds the site key (and, for lockers, the account secret)
+// does this: it rewrites what changed (lists chosen for the front page, the owner's name, a new
+// recovery code, a new owner id) and re-signs what would expire within 60 days, like every other
+// event Hippo keeps alive. Never throws for network trouble; the result says whether to retry.
+
+import { sha256 } from '@noble/hashes/sha2.js'
+import { DEFAULT_RELAYS } from '../config.ts'
+import { bytesToHex, utf8Encode } from '../crypto/bytes.ts'
+import { publicKeyOf } from '../crypto/keys.ts'
+import { encodeSharePayload } from '../crypto/link.ts'
+import { sameRelaySet } from '../config.ts'
+import type { HippoDb } from '../db/schema.ts'
+import { getSettings } from '../db/settings.ts'
+import { isHex, isObject } from '../model/guards.ts'
+import { LIMITS } from '../model/limits.ts'
+import { expirationOf, nextCreatedAt, REFRESH_BEFORE_EXPIRY } from '../protocol/build.ts'
+import type { CoreDeps } from '../services/deps.ts'
+import { stableStringify } from '../services/util.ts'
+import type { Transport } from '../transport/types.ts'
+import { getAccountState } from '../account/state.ts'
+import { buildFrontEvent, buildFrontTombstone, type FrontPayload } from './front-page.ts'
+import { buildLockerEvent, buildLockerTombstone } from './locker.ts'
+import { FRONT_CLEANUP_KEY, FRONT_STATE_KEY, LOCKER_CLEANUP_KEY, LOCKER_STATE_KEY } from './owner-state.ts'
+import { getSiteKey, listPasskeys, type SiteKey } from './site-key.ts'
+
+/** Where the owner publishes: the default relays always (visitors look there), plus any set in Settings. */
+export async function ownerRelays(db: HippoDb): Promise<string[]> {
+  const own = (await getSettings(db)).relays ?? []
+  return [...new Set([...own, ...DEFAULT_RELAYS])].slice(0, LIMITS.relays)
+}
+
+const hashOf = (v: unknown): string => bytesToHex(sha256(utf8Encode(stableStringify(v))))
+
+interface Published {
+  hash: string
+  createdAt: number
+  expiresAt?: number
+}
+
+function readPublished(v: unknown): Published | undefined {
+  if (!isObject(v) || typeof v.hash !== 'string' || typeof v.createdAt !== 'number') return undefined
+  return { hash: v.hash, createdAt: v.createdAt, ...(typeof v.expiresAt === 'number' ? { expiresAt: v.expiresAt } : {}) }
+}
+
+function due(p: Published | undefined, hash: string, nowMs: number): boolean {
+  if (!p || p.hash !== hash) return true
+  return p.expiresAt === undefined || p.expiresAt - Math.floor(nowMs / 1000) < REFRESH_BEFORE_EXPIRY
+}
+
+/** What the front page should say now: the owner's name and the chosen lists that are shared. */
+export async function frontPayloadFor(db: HippoDb, site: SiteKey, now: number): Promise<FrontPayload> {
+  const settings = await getSettings(db)
+  const lists = await db.sharedLists.bulkGet(site.front)
+  const out: FrontPayload = { v: 1, lists: [], updatedAt: now }
+  if (settings.ownerName) out.ownerName = settings.ownerName
+  for (const l of lists) {
+    // Only a list that is shared and whose current link a relay accepted: its link works for visitors.
+    if (!l || l.status !== 'published' || l.linkPending) continue
+    out.lists.push({
+      name: l.name,
+      link: encodeSharePayload({
+        ownerPubkey: publicKeyOf(l.ownerSecretKey),
+        listSecret: l.listSecret,
+        ...(sameRelaySet(l.relays, DEFAULT_RELAYS) ? {} : { relays: [...l.relays] }),
+      }),
+    })
+  }
+  return out
+}
+
+export interface OwnerSyncOutcome {
+  /** Something is still waiting for a relay: retry with backoff. */
+  pending: boolean
+  /** Events a relay accepted in this pass. */
+  published: number
+}
+
+async function publishFront(deps: CoreDeps, transport: Transport, site: SiteKey): Promise<{ ok: boolean; sent: boolean }> {
+  const now = deps.now()
+  const payload = await frontPayloadFor(deps.db, site, now)
+  const { updatedAt: _u, ...content } = payload
+  const hash = hashOf({ pub: site.pubkey, content })
+  const prev = readPublished((await deps.db.settings.get(FRONT_STATE_KEY))?.value)
+  if (!due(prev, hash, now)) return { ok: true, sent: false }
+  const event = buildFrontEvent(site.secretKey, site.pubkey, payload, nextCreatedAt(now, prev?.createdAt))
+  if (!event) return { ok: false, sent: false }
+  const result = await transport.publish(event)
+  if (!result.ok) return { ok: false, sent: false }
+  const exp = expirationOf(event)
+  await deps.db.transaction('rw', deps.db.settings, async () => {
+    // Only if the site key did not change meanwhile.
+    if ((await getSiteKey(deps.db))?.pubkey !== site.pubkey) return
+    await deps.db.settings.put({ key: FRONT_STATE_KEY, value: { hash, createdAt: event.created_at, ...(exp !== undefined ? { expiresAt: exp } : {}) } })
+  })
+  return { ok: true, sent: true }
+}
+
+async function publishLockers(deps: CoreDeps, transport: Transport, site: SiteKey, account: string): Promise<{ ok: boolean; sent: number }> {
+  const passkeys = await listPasskeys(deps.db)
+  const stateRow = (await deps.db.settings.get(LOCKER_STATE_KEY))?.value
+  const state: Record<string, Published> = {}
+  if (isObject(stateRow)) {
+    for (const [id, v] of Object.entries(stateRow)) {
+      const p = readPublished(v)
+      if (p && isHex(id, 16)) state[id] = p
+    }
+  }
+  let ok = true
+  let sent = 0
+  for (const pk of passkeys) {
+    const now = deps.now()
+    const hash = hashOf({ account, site: site.secretKey, prf: pk.prf })
+    if (!due(state[pk.id], hash, now)) continue
+    const event = buildLockerEvent(pk.prf, { v: 1, account, site: site.secretKey, at: now }, nextCreatedAt(now, state[pk.id]?.createdAt))
+    const result = await transport.publish(event)
+    if (!result.ok) {
+      ok = false
+      continue
+    }
+    sent++
+    const exp = expirationOf(event)
+    state[pk.id] = { hash, createdAt: event.created_at, ...(exp !== undefined ? { expiresAt: exp } : {}) }
+  }
+  for (const id of Object.keys(state)) if (!passkeys.some((p) => p.id === id)) delete state[id]
+  await deps.db.settings.put({ key: LOCKER_STATE_KEY, value: state })
+  return { ok, sent }
+}
+
+/** Empties lockers of removed passkeys and the front page of a replaced owner id, until a relay accepts. */
+async function cleanUp(deps: CoreDeps, transport: Transport): Promise<boolean> {
+  let ok = true
+  const lockers = (await deps.db.settings.get(LOCKER_CLEANUP_KEY))?.value
+  if (Array.isArray(lockers)) {
+    const left: string[] = []
+    for (const prf of lockers.filter((x): x is string => isHex(x, 32))) {
+      if (!(await transport.publish(buildLockerTombstone(prf, Math.floor(deps.now() / 1000) + 1))).ok) left.push(prf)
+    }
+    if (left.length > 0) ok = false
+    await deps.db.settings.put({ key: LOCKER_CLEANUP_KEY, value: left })
+  }
+  const front = (await deps.db.settings.get(FRONT_CLEANUP_KEY))?.value
+  if (Array.isArray(front)) {
+    const left: string[] = []
+    for (const sk of front.filter((x): x is string => isHex(x, 32))) {
+      try {
+        if (!(await transport.publish(buildFrontTombstone(sk, publicKeyOf(sk), Math.floor(deps.now() / 1000) + 1))).ok) left.push(sk)
+      } catch {
+        // Not a valid key: dropped.
+      }
+    }
+    if (left.length > 0) ok = false
+    await deps.db.settings.put({ key: FRONT_CLEANUP_KEY, value: left })
+  }
+  return ok
+}
+
+/** One pass: front page, lockers, clean-up. */
+export async function runOwnerSync(deps: CoreDeps): Promise<OwnerSyncOutcome> {
+  const site = await getSiteKey(deps.db)
+  if (!site) return { pending: false, published: 0 }
+  const transport = deps.transports(await ownerRelays(deps.db))
+  let pending = false
+  let published = 0
+  try {
+    const front = await publishFront(deps, transport, site)
+    if (!front.ok) pending = true
+    if (front.sent) published++
+    const st = await getAccountState(deps.db)
+    if (st && st.replacedAt === undefined) {
+      const lockers = await publishLockers(deps, transport, site, st.secret)
+      if (!lockers.ok) pending = true
+      published += lockers.sent
+    }
+    if (!(await cleanUp(deps, transport))) pending = true
+  } catch {
+    pending = true
+  }
+  return { pending, published }
+}
+
+/** Adds a key to one of the clean-up lists (a removed passkey's PRF output, a replaced site key). */
+export async function queueCleanup(db: HippoDb, key: typeof LOCKER_CLEANUP_KEY | typeof FRONT_CLEANUP_KEY, value: string): Promise<void> {
+  await db.transaction('rw', db.settings, async () => {
+    const cur = (await db.settings.get(key))?.value
+    const list = Array.isArray(cur) ? cur.filter((x): x is string => isHex(x, 32)) : []
+    if (!list.includes(value)) list.push(value)
+    await db.settings.put({ key, value: list.slice(-50) })
+  })
+}

@@ -2,8 +2,9 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { DEFAULT_RELAYS } from './src/core/config.ts'
+import { parseSiteConfig, resolveOwner, SITE_CONFIG_FILE, type SiteConfig } from './src/core/owner/site-config.ts'
 import { androidAppFromEnv, assetLinksJson, relatedApplications, type AndroidApp } from './src/app/pwa/related-apps.ts'
 
 /** The Vite mode that builds the web assets for the Android app (Capacitor's webDir is NATIVE_OUT_DIR). */
@@ -129,10 +130,29 @@ export function resolveSiteUrl(env: Record<string, string | undefined>): string 
 /** The sync protocol this build speaks (docs/PROTOCOL.md); the app's site check (src/app/lib/site-check.ts) compares it. */
 export const HIPPO_PROTOCOL_VERSION = 1
 
-/** What a Hippo website says about itself at its root, so the Android app can check an address ("Use my own Hippo site"). */
-export function siteInfoJson(version: string, site?: string): string {
-  const info = { app: 'Hippo', name: 'Hippo', version, protocol: HIPPO_PROTOCOL_VERSION, ...(site ? { site } : {}), relays: [...DEFAULT_RELAYS] }
+/**
+ * What a Hippo website says about itself at its root, so the Android app can check an address ("Use
+ * my own Hippo site") and learn the site's owner (PROTOCOL.md section 13.1).
+ */
+export function siteInfoJson(version: string, site?: string, owner?: string): string {
+  const info = { app: 'Hippo', name: 'Hippo', version, protocol: HIPPO_PROTOCOL_VERSION, ...(site ? { site } : {}), ...(owner ? { owner } : {}), relays: [...DEFAULT_RELAYS] }
   return `${JSON.stringify(info, null, 2)}\n`
+}
+
+/**
+ * hippo.config.json at the repository root, in a copy of Hippo (never in the original). A malformed
+ * file stops the build with a plain sentence (src/core/owner/site-config.ts).
+ */
+export function readSiteConfig(file: URL = new URL(`./${SITE_CONFIG_FILE}`, import.meta.url)): SiteConfig | undefined {
+  if (!existsSync(file)) return undefined
+  return parseSiteConfig(readFileSync(file, 'utf8'))
+}
+
+/** The Android app the website names: the environment's pair first, else the one in hippo.config.json. */
+export function androidAppFor(env: Record<string, string | undefined>, config: SiteConfig | undefined): AndroidApp | undefined {
+  const fromEnv = androidAppFromEnv(env)
+  if (fromEnv || !config?.android) return fromEnv
+  return androidAppFromEnv({ HIPPO_ANDROID_PACKAGE: config.android.package, HIPPO_ANDROID_CERT_SHA256: config.android.certSha256 })
 }
 
 /** This build's version, from package.json. */
@@ -140,12 +160,12 @@ function packageVersion(): string {
   return (JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string }).version
 }
 
-function siteInfoFile(site: string | undefined): Plugin {
+function siteInfoFile(site: string | undefined, owner: string | undefined): Plugin {
   return {
     name: 'hippo-site-info',
     apply: 'build',
     generateBundle() {
-      this.emitFile({ type: 'asset', fileName: 'hippo.json', source: siteInfoJson(packageVersion(), site) })
+      this.emitFile({ type: 'asset', fileName: 'hippo.json', source: siteInfoJson(packageVersion(), site, owner) })
     },
   }
 }
@@ -200,8 +220,14 @@ export default defineConfig(({ mode }) => {
   // `vite build --mode native` (npm run android:web) builds the web assets that go inside the Android app.
   const native = mode === NATIVE_MODE
   const site = resolveSiteUrl(process.env)
-  // Optional: HIPPO_ANDROID_PACKAGE and HIPPO_ANDROID_CERT_SHA256 link the website with the Android app.
-  const androidApp = native ? undefined : androidAppFromEnv(process.env)
+  // A copy's own settings (hippo.config.json), checked here so a malformed file fails the build.
+  const config = readSiteConfig()
+  // The site's owner (HIPPO_OWNER, else hippo.config.json): visitors see the owner's front page and
+  // only the owner can add. Unset: every visitor gets a wishlist of their own, as before 0.2.0.
+  const owner = resolveOwner(process.env, config)
+  // Optional: HIPPO_ANDROID_PACKAGE and HIPPO_ANDROID_CERT_SHA256 (or "android" in hippo.config.json)
+  // link the website with the Android app.
+  const androidApp = native ? undefined : androidAppFor(process.env, config)
   if (native && !site) {
     throw new Error(
       'The Android app build needs the public website address, because share links made in the app must point at it. Set HIPPO_SITE_URL, for example HIPPO_SITE_URL=https://owner.github.io/Hippo/',
@@ -215,6 +241,12 @@ export default defineConfig(({ mode }) => {
       __HIPPO_NATIVE__: JSON.stringify(native),
       __HIPPO_SITE_URL__: JSON.stringify(site ?? ''),
       __HIPPO_VERSION__: JSON.stringify(packageVersion()),
+      // The owner id this build was made for ('' for none). The Android app also reads its site's
+      // hippo.json at run time, so an app built before the claim learns it without a rebuild.
+      __HIPPO_OWNER__: JSON.stringify(owner ?? ''),
+      // Whether the website names a verified Android app (assetlinks.json): then the owner hand-off
+      // to the app says so (src/app/owner/handoff.ts).
+      __HIPPO_ASSET_LINKS__: JSON.stringify(Boolean(androidApp)),
     },
     ...(native ? { build: { outDir: NATIVE_OUT_DIR, emptyOutDir: true } } : {}),
     resolve: {
@@ -293,7 +325,7 @@ export default defineConfig(({ mode }) => {
       openGraphUrls(native ? undefined : site),
       ...(native && site ? [siteAddressFile(site)] : []),
       // The website says what it is at hippo.json (the app's "Use my own Hippo site" check).
-      ...(native ? [] : [siteInfoFile(site)]),
+      ...(native ? [] : [siteInfoFile(site, owner)]),
       ...(androidApp ? [assetLinksFile(androidApp)] : []),
     ],
     test: {
