@@ -69,7 +69,9 @@ async function authenticator(page) {
 async function shots(page, name, sizes = [[390, 844], [1440, 900]]) {
   if (!SHOTS) return
   mkdirSync(SHOTS, { recursive: true })
-  await page.locator('.toast').first().waitFor({ state: 'detached', timeout: 12000 }).catch(() => undefined)
+  // A toast from the step before would cover the screen: close it.
+  for (const b of await page.locator('.toast button').all()) await b.click().catch(() => undefined)
+  await page.locator('.toast').first().waitFor({ state: 'detached', timeout: 3000 }).catch(() => undefined)
   for (const [w, h] of sizes) {
     await page.setViewportSize({ width: w, height: h })
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
@@ -195,6 +197,7 @@ test('owner: claim the site, add a passkey, sign out, sign back in with the pass
   await a.page.getByTestId('add-passkey').click()
   await a.page.getByTestId('passkey-list').getByText('Test key').waitFor({ timeout: 20000 })
   await waitUntil(() => relay.events.length > before)
+  await a.page.getByText(/^Passkey added/).waitFor({ timeout: 20000 })
   // Nothing on a relay reads as the account or the site: no plain owner id, no secret, no label.
   assert.ok(!relay.events.some((e) => JSON.stringify(e).includes('Test key')))
   await shots(a.page, 'owner-passkeys')

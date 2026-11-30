@@ -385,7 +385,7 @@ export function ClaimScreen() {
           <h2 id="claim-how" className="app-section-title">
             What changes
           </h2>
-          <ul className="settings-facts">
+          <ul className="owner-facts">
             <li>Everyone who opens this site sees the lists you choose and can say what they will get. They cannot add or change anything.</li>
             <li>Only you can add wishes, on any device where you sign in as the owner.</li>
             <li>Hippo makes an owner id for you. You put it into your site&apos;s settings once.</li>
@@ -686,7 +686,7 @@ export function PasskeysScreen() {
             {error}
           </p>
         ) : null}
-        <ul className="settings-facts">
+        <ul className="owner-facts">
           <li>A passkey is saved by your passkey provider (Google Password Manager, iCloud Keychain, a security key) and syncs across the devices that provider covers. Add one per provider you use.</li>
           <li>Each passkey signs a browser in once. That browser then stays signed in until you sign out on it.</li>
           <li>Your recovery code and Add a device also sign you in as the owner. Anyone who has your recovery code is the owner.</li>
