@@ -7,7 +7,7 @@
 // - OwnerAppScreen (#/owner/app): the browser side of confirming the Android app as the owner.
 // - WelcomeScreen: the first visit on an owned site (also the Android app's first question).
 
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useLocation } from 'wouter'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Check, Copy, Download, ExternalLink, KeyRound, LogIn, Pencil, Plus, RefreshCw, Smartphone, Trash2, Users } from 'lucide-react'
@@ -366,6 +366,9 @@ export function ClaimScreen() {
   const [working, setWorking] = useState(false)
   const [sheet, setSheet] = useState<'none' | 'replace' | 'lockout'>('none')
   const [lockedOut, setLockedOut] = useState(false)
+  // The heading to focus once it is on the page: it appears a little after the action finishes
+  // (the owner id comes from a live query), so focusing right away can miss it.
+  const focusNext = useRef<'claim-id' | 'claim-locked' | null>(null)
   const ownerId = site ? encodeOwnerId(site.pubkey) : undefined
   const configured = configuredOwnerId()
   const deployed = useDeployedOwner(role === 'owner' ? undefined : ownerId)
@@ -377,6 +380,15 @@ export function ClaimScreen() {
     if (isNativeApp()) void refreshOwnerFromSite(siteFileFetcher(), Date.now(), true)
     else void reloadIntoNewBuild()
   }, [olderBuild])
+  const hasSite = Boolean(site)
+  const focusWhenShown = (id?: 'claim-id' | 'claim-locked') => {
+    if (id) focusNext.current = id
+    const el = focusNext.current ? document.getElementById(focusNext.current) : null
+    if (!el) return
+    el.focus()
+    focusNext.current = null
+  }
+  useEffect(focusWhenShown, [hasSite, lockedOut])
 
   const claim = async () => {
     setBusy(true)
@@ -390,7 +402,7 @@ export function ClaimScreen() {
       await claimSite(core)
       await startAccountSync(core)
       startOwnerSync(core)
-      window.requestAnimationFrame(() => document.getElementById('claim-id')?.focus())
+      focusWhenShown('claim-id')
     } catch {
       notify('Could not make the owner id. Please try again.')
     } finally {
@@ -420,7 +432,7 @@ export function ClaimScreen() {
       startOwnerSync(core)
       setSheet('none')
       setLockedOut(true)
-      window.requestAnimationFrame(() => document.getElementById('claim-locked')?.focus())
+      focusWhenShown('claim-locked')
     } catch {
       notify('This did not work. Nothing was changed. Please try again.')
     } finally {

@@ -61,6 +61,12 @@ export function OwnerSignIn({ after }: { after?: string }) {
   const place = native ? null : passkeyPlace(window.location.href, canonicalSite())
   const owner = configuredOwnerPubkey()
 
+  // The question about wishes kept here takes focus once it is on the page.
+  const asking = pending !== null
+  useEffect(() => {
+    if (asking) document.getElementById('owner-local')?.focus()
+  }, [asking])
+
   const done = async (message: string) => {
     writeSetupHint(true, core.db.name)
     await startAccountSync(core)
@@ -77,7 +83,6 @@ export function OwnerSignIn({ after }: { after?: string }) {
     } catch (e) {
       if (isAccountError(e, 'local-data')) {
         setPending({ account, site, message })
-        window.requestAnimationFrame(() => document.getElementById('owner-local')?.focus())
       } else if (isAccountError(e, 'other-account')) {
         setOtherAccount(true)
         setError(OTHER_ACCOUNT)
