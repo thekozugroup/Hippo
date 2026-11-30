@@ -21,7 +21,7 @@ import { expirationFor, expirationOf, isExpired } from '../protocol/build.ts'
 import { sanitizeEvent } from '../protocol/receive.ts'
 import { HIPPO_KIND } from '../protocol/slots.ts'
 import { stableStringify } from '../services/util.ts'
-import { readFrontIds, siteKeyFrom, type SiteKey } from '../owner/site-key.ts'
+import { readFrontIds, readReplaced, siteKeyFrom, type SiteKey } from '../owner/site-key.ts'
 import { parsePasskeyRow } from '../owner/passkeys.ts'
 import { recordSlotId, type AccountKeys } from './keys.ts'
 
@@ -47,8 +47,8 @@ export const RECORD_FIELDS: Record<RecordType, readonly string[]> = {
   retired: ['ownerPubkey', 'listId', 'reason', 'retiredAt', 'pending'],
   guest: ['ownerPubkey', 'listSecret', 'relays', 'identity', 'nickname', 'hiddenAt', 'claimTitles'],
   profile: ['ownerName', 'linkPreview', 'relays', 'setupDone', 'recoverySavedAt'],
-  site: ['key', 'front'],
-  passkey: ['label', 'createdAt', 'credentialId', 'prf'],
+  site: ['key', 'front', 'replaced'],
+  passkey: ['label', 'createdAt', 'credentialId', 'lockerKey', 'boxPub'],
 }
 
 /** Largest number of records an account holds; new slots beyond it are ignored. */
@@ -186,7 +186,7 @@ export function mergeStates(type: RecordType, a: RecordState | undefined, b: Rec
     if (st) f[k] = st
     if (src.data[k] !== undefined) data[k] = src.data[k]
   }
-  return { data, f }
+  return type === 'site' ? mergeSite(a, b, { data, f }) : { data, f }
 }
 
 // ------------------------------------------------------------------ local rows to records
@@ -226,7 +226,7 @@ export function projectProfile(p: Profile): Record<string, unknown> {
 
 /** The secret key and when it was made travel together, so a merge never pairs one key with another's date. */
 export function projectSite(site: SiteKey): Record<string, unknown> {
-  return clean({ key: { secretKey: site.secretKey, createdAt: site.createdAt }, front: site.front })
+  return clean({ key: { secretKey: site.secretKey, createdAt: site.createdAt }, front: site.front, ...(site.replaced.length > 0 ? { replaced: site.replaced } : {}) })
 }
 
 export function projectPasskey(p: PasskeyRow): Record<string, unknown> {
@@ -307,10 +307,55 @@ export function toProfile(data: Record<string, unknown>): Profile {
 }
 
 export function toSite(data: Record<string, unknown>): SiteKey {
-  const { key, front } = data
+  const { key, front, replaced } = data
   if (!isObject(key)) throw new SchemaError('site.key', 'expected a key')
   if (typeof key.createdAt !== 'number' || !Number.isSafeInteger(key.createdAt) || key.createdAt < 0) throw new SchemaError('site.key.createdAt', 'invalid')
-  return siteKeyFrom(String(key.secretKey), key.createdAt, front === undefined ? [] : readFrontIds(front))
+  return siteKeyFrom(String(key.secretKey), key.createdAt, front === undefined ? [] : readFrontIds(front), replaced === undefined ? [] : readReplaced(replaced))
+}
+
+/** The public key of a site record's `key` field, or undefined when it is not a valid key. */
+function sitePubkeyOf(key: unknown): { pubkey: string; createdAt: number } | undefined {
+  if (!isObject(key) || typeof key.createdAt !== 'number') return undefined
+  try {
+    return { pubkey: siteKeyFrom(String(key.secretKey), key.createdAt).pubkey, createdAt: key.createdAt }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The site record merges like any record, with two rules for the key (PROTOCOL.md 13.1):
+ * replaced keys are a set that only grows (the union of both sides), and a key in that set never
+ * wins; between two keys neither replaced (two devices that claimed the site before they synced),
+ * the one made first wins, then the smaller public key. Deterministic for any order.
+ */
+function mergeSite(a: RecordState, b: RecordState, merged: RecordState): RecordState {
+  const ra = Array.isArray(a.data.replaced) ? (a.data.replaced as unknown[]) : []
+  const rb = Array.isArray(b.data.replaced) ? (b.data.replaced as unknown[]) : []
+  const union = [...new Set([...ra, ...rb].filter((k): k is string => isHex(k, 32)))].sort().slice(-50)
+  const out: RecordState = { data: { ...merged.data }, f: { ...merged.f } }
+  if (union.length > 0) {
+    out.data.replaced = union
+    const sa = a.f.replaced
+    const sb = b.f.replaced
+    const st = cmpStamp(sa, sb) >= 0 ? sa : sb
+    if (st) out.f.replaced = st
+  }
+  const ka = sitePubkeyOf(a.data.key)
+  const kb = sitePubkeyOf(b.data.key)
+  if (ka && kb && ka.pubkey !== kb.pubkey) {
+    const okA = !union.includes(ka.pubkey)
+    const okB = !union.includes(kb.pubkey)
+    let fromA: boolean
+    if (okA !== okB) fromA = okA
+    else if (okA) fromA = ka.createdAt !== kb.createdAt ? ka.createdAt < kb.createdAt : ka.pubkey < kb.pubkey
+    else fromA = cmpStamp(a.f.key, b.f.key) >= 0
+    const src = fromA ? a : b
+    out.data.key = src.data.key
+    const st = src.f.key
+    if (st) out.f.key = st
+  }
+  return out
 }
 
 export function toPasskey(id: string, data: Record<string, unknown>): PasskeyRow {

@@ -20,7 +20,7 @@ import { runAccountSync } from '../account/sync.ts'
 import { decodeOwnerId, encodeOwnerId, isOwnerId, normalizeOwnerId, OWNER_ID_LENGTH } from './owner-id.ts'
 import { parseSiteConfig, resolveOwner, SiteConfigError } from './site-config.ts'
 import { acceptFrontEvent, buildFrontEvent, fetchFrontPage, frontKeys, parseFrontPayload } from './front-page.ts'
-import { acceptLockerEvent, buildLockerEvent, fetchLocker, lockerKeys, PRF_SALT } from './locker.ts'
+import { acceptLockerEvent, buildLockerEvent, fetchLocker, lockerFromPrf, lockerPublic, openSealedJson, PRF_SALT, sealJson } from './locker.ts'
 import { FRONT_STATE_KEY, LOCKER_STATE_KEY } from './owner-state.ts'
 import { runOwnerSync } from './owner-sync.ts'
 import { addPasskey, claimSite, openLocker, peekAccountSite, removePasskey, replaceOwnerId, signInAsOwner } from './service.ts'
@@ -122,7 +122,16 @@ describe('a 0.1.6 database', () => {
     const deps = { db, now: () => Date.UTC(2026, 10, 1) }
     const site = await claimSite(deps)
     expect((await getSiteKey(db))?.pubkey).toBe(site.pubkey)
-    await db.settings.put({ key: 'passkeys', value: [{ id: randomId(), label: 'Phone', createdAt: 1, credentialId: 'abc', prf: PRF_A }, { broken: true }] })
+    const k = lockerFromPrf(PRF_A)
+    await db.settings.put({
+      key: 'passkeys',
+      value: [
+        { id: randomId(), label: 'Phone', createdAt: 1, credentialId: 'abc', lockerKey: k.secretKey, boxPub: k.boxPub },
+        { broken: true },
+        // A 0.2.0 development row that kept the PRF output is refused.
+        { id: randomId(), label: 'Old', createdAt: 2, credentialId: 'def', lockerKey: k.secretKey, boxPub: k.boxPub, prf: PRF_A },
+      ],
+    })
     expect((await listPasskeys(db)).map((p) => p.label)).toEqual(['Phone'])
     db.close()
     await Dexie.delete(name)
@@ -270,12 +279,16 @@ describe('front page', () => {
 describe('passkey lockers', () => {
   it('derives unlinkable keys from the PRF output and a fixed salt', () => {
     expect(PRF_SALT.length).toBe(32)
-    const a = lockerKeys(PRF_A)
-    const b = lockerKeys(PRF_B)
+    const a = lockerFromPrf(PRF_A)
+    const b = lockerFromPrf(PRF_B)
     expect(a.pubkey).not.toBe(b.pubkey)
     expect(a.topic).not.toBe(b.topic)
     expect(a.d).toBe(`hippo-locker:${a.topic}`)
-    expect(lockerKeys(PRF_A)).toEqual(a)
+    expect(lockerFromPrf(PRF_A)).toEqual(a)
+    // The public part a passkey record keeps gives the same signing key and topic, and no private key.
+    const pub = lockerPublic(a.secretKey, a.boxPub)
+    expect(pub).toEqual({ secretKey: a.secretKey, pubkey: a.pubkey, boxPub: a.boxPub, topic: a.topic, d: a.d })
+    expect(pub).not.toHaveProperty('boxPrivate')
   })
 
   it('a passkey added on one device signs a new device in, with the site key, after checks', async () => {
@@ -324,19 +337,26 @@ describe('passkey lockers', () => {
     expect((await openLocker(reader, PRF_B, next.pubkey)).kind).toBe('not-found')
   })
 
-  it('refuses a locker whose content does not open or validate', async () => {
-    const keys = lockerKeys(PRF_A)
+  it('seals to the public key: only the private key opens it, with the right slot', async () => {
+    const keys = lockerFromPrf(PRF_A)
+    const other = lockerFromPrf(PRF_B)
     const now = Date.UTC(2026, 10, 1)
     const created = Math.floor(now / 1000)
-    const sign = (content: string) => finalizeEvent({ kind: HIPPO_KIND, created_at: created, tags: [['d', keys.d], ['t', keys.topic]], content }, Buffer.from(keys.secretKey, 'hex'))
-    expect(acceptLockerEvent(sign(encryptJson(keys.wrapKey, { v: 1, account: 'zz', site: 'x', at: 1 }, keys.d)), keys, now)).toBeNull()
-    expect(acceptLockerEvent(sign(encryptJson(keys.wrapKey, { v: 1, account: 'ab'.repeat(16), site: 'cd'.repeat(32), at: 1 }, 'wrong')), keys, now)).toBeNull()
-    const ok = buildLockerEvent(PRF_A, { v: 1, account: 'ab'.repeat(16), site: 'cd'.repeat(32), at: 1 }, created)
-    expect(acceptLockerEvent(ok, keys, now)?.payload?.account).toBe('ab'.repeat(16))
+    const payload = { v: 1 as const, account: 'ab'.repeat(16), site: 'cd'.repeat(32), at: 1 }
+    const sealed = sealJson(keys.boxPub, payload, keys.d)
+    expect(openSealedJson(keys.boxPrivate, sealed, keys.d)).toEqual(payload)
+    expect(openSealedJson(other.boxPrivate, sealed, keys.d)).toBeNull()
+    expect(openSealedJson(keys.boxPrivate, sealed, 'another-slot')).toBeNull()
+    expect(openSealedJson(keys.boxPrivate, 'AAAA', keys.d)).toBeNull()
+    const ok = buildLockerEvent(keys, payload, created)
+    expect(acceptLockerEvent(ok, keys, now)?.auth).toMatch(/^[0-9a-f]{64}$/)
     expect(acceptLockerEvent({ ...ok, pubkey: getPublicKey(generateSecretKey()) }, keys, now)).toBeNull()
+    const sign = (tags: string[][]) => finalizeEvent({ kind: HIPPO_KIND, created_at: created, tags, content: sealed }, Buffer.from(keys.secretKey, 'hex'))
+    expect(acceptLockerEvent(sign([['d', 'hippo-locker:x'], ['t', keys.topic]]), keys, now)).toBeNull()
+    expect(acceptLockerEvent(sign([['d', keys.d], ['t', keys.topic], ['expiration', String(created - 1)]]), keys, now)).toBeNull()
     const net = new MemoryNetwork()
     const d = testDevice(net, testClock(now), 'd')
-    expect((await fetchLocker(d.transports([]), PRF_A, d.now, 60)).kind).toBe('none')
+    expect((await fetchLocker(d.transports([]), keys, d.now, 60)).kind).toBe('none')
   })
 
   it('syncs passkey records between the owner devices; the site key and passkeys never need a code change', async () => {

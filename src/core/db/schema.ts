@@ -52,10 +52,9 @@ export interface AccountRecordRow {
 
 /**
  * One of the site owner's passkeys (PROTOCOL.md section 13.3): what any signed-in device needs to
- * rewrite its locker. `prf` is the passkey's PRF output for Hippo's fixed salt; every locker key
- * derives from it. Kept in the settings table (key `passkeys`, an array, checked again on read), so
- * the database schema is unchanged from 0.1.6. Synced as the account record `passkey`; never in a
- * backup file.
+ * write and re-sign its locker, and nothing that can open one. Kept in the settings table (key
+ * `passkeys`, an array, checked again on read), so the database schema is unchanged from 0.1.6.
+ * Synced as the account record `passkey`; never in a backup file.
  */
 export interface PasskeyRow {
   id: string
@@ -63,7 +62,10 @@ export interface PasskeyRow {
   createdAt: number
   /** The credential id (base64url), so a list can name which passkey is which. */
   credentialId: string
-  prf: string
+  /** The locker's signing key (secp256k1 secret, hex). */
+  lockerKey: string
+  /** The X25519 public key the locker is sealed to (hex). The private key is never stored. */
+  boxPub: string
 }
 
 export const DB_NAME = 'hippo'

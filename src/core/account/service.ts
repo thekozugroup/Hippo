@@ -6,6 +6,7 @@ import { LINK_PREVIEW_SETTING_KEY } from '../services/link-preview.ts'
 import type { CoreDeps } from '../services/deps.ts'
 import { getSettings } from '../db/settings.ts'
 import { OWNER_DEVICE_SETTING_KEYS } from '../owner/owner-state.ts'
+import { SITE_SETTING_KEY } from '../owner/site-key.ts'
 import { generateAccountSecret, deriveAccountKeys, isAccountSecret } from './keys.ts'
 import { accountSlot, nextStamp, PROFILE_ID, type RecordType } from './records.ts'
 import {
@@ -26,6 +27,8 @@ export type AccountErrorReason =
   /** The recovery code was changed on another device: sign in with the new one first. */
   | 'replaced'
   | 'invalid-secret'
+  /** Signing in as the site's owner on a device that holds wishes or lists of its own: ask first. */
+  | 'local-data'
 
 export class AccountError extends Error {
   readonly reason: AccountErrorReason
@@ -119,10 +122,14 @@ export async function accountSecret(db: HippoDb): Promise<string | undefined> {
 /**
  * Signs this device out. With `removeData`, this device's wishes, lists and their keys are removed
  * too (other devices keep theirs); without it, everything stays here and simply stops syncing.
- * Either way the site key and the passkey records go, so this device is no longer the site's owner.
+ * A device that holds the site key always removes its data: the owner's lists and keys never stay
+ * behind on a browser that signed out. The site key and the passkey records always go.
  * Theme and other device-only settings stay either way.
  */
 export async function signOutOfAccount(db: HippoDb, options: { removeData: boolean }): Promise<void> {
+  // The site owner's devices hold the account's lists and their keys: signing out of that account
+  // always removes them from this device (PROTOCOL.md 13.1), whatever was asked.
+  if ((await db.settings.get(SITE_SETTING_KEY)) !== undefined) options = { removeData: true }
   await db.transaction('rw', [db.settings, db.accountRecords, db.items, db.categories, db.sharedLists, db.guestLists, db.retiredLists, db.events], async () => {
     await db.settings.delete(ACCOUNT_SETTING_KEY)
     await db.accountRecords.clear()

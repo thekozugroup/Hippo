@@ -20,7 +20,7 @@ import { stableStringify } from '../services/util.ts'
 import type { Transport } from '../transport/types.ts'
 import { getAccountState } from '../account/state.ts'
 import { buildFrontEvent, buildFrontTombstone, type FrontPayload } from './front-page.ts'
-import { buildLockerEvent, buildLockerTombstone } from './locker.ts'
+import { buildLockerEvent, buildLockerTombstone, fetchLockerEvent, isOwnLocker, lockerPublic } from './locker.ts'
 import { FRONT_CLEANUP_KEY, FRONT_STATE_KEY, LOCKER_CLEANUP_KEY, LOCKER_STATE_KEY } from './owner-state.ts'
 import { getSiteKey, type SiteKey } from './site-key.ts'
 import { listPasskeys } from './passkeys.ts'
@@ -37,12 +37,22 @@ interface Published {
   hash: string
   createdAt: number
   expiresAt?: number
+  /** Lockers: when this device last checked that the copy on the relays is its account's (ms). */
+  checkedAt?: number
 }
 
 function readPublished(v: unknown): Published | undefined {
   if (!isObject(v) || typeof v.hash !== 'string' || typeof v.createdAt !== 'number') return undefined
-  return { hash: v.hash, createdAt: v.createdAt, ...(typeof v.expiresAt === 'number' ? { expiresAt: v.expiresAt } : {}) }
+  return {
+    hash: v.hash,
+    createdAt: v.createdAt,
+    ...(typeof v.expiresAt === 'number' ? { expiresAt: v.expiresAt } : {}),
+    ...(typeof v.checkedAt === 'number' ? { checkedAt: v.checkedAt } : {}),
+  }
 }
+
+/** How often a device checks that each locker on the relays is still its account's own. */
+export const LOCKER_CHECK_EVERY_MS = 60 * 60 * 1000
 
 function due(p: Published | undefined, hash: string, nowMs: number): boolean {
   if (!p || p.hash !== hash) return true
@@ -111,9 +121,30 @@ async function publishLockers(deps: CoreDeps, transport: Transport, site: SiteKe
   let sent = 0
   for (const pk of passkeys) {
     const now = deps.now()
-    const hash = hashOf({ account, site: site.secretKey, prf: pk.prf })
-    if (!due(state[pk.id], hash, now)) continue
-    const event = buildLockerEvent(pk.prf, { v: 1, account, site: site.secretKey, at: now }, nextCreatedAt(now, state[pk.id]?.createdAt))
+    let keys
+    try {
+      keys = lockerPublic(pk.lockerKey, pk.boxPub)
+    } catch {
+      continue
+    }
+    const hash = hashOf({ account, site: site.secretKey, box: pk.boxPub, signer: keys.pubkey })
+    const prev = state[pk.id]
+    let write = due(prev, hash, now)
+    let after = prev?.createdAt
+    // Anyone who once held the account also holds this locker's signing key and can overwrite it.
+    // Check now and then that the copy on the relays is this account's; write it again when not.
+    if (!write && prev && (prev.checkedAt === undefined || now - prev.checkedAt >= LOCKER_CHECK_EVERY_MS)) {
+      const got = await fetchLockerEvent(transport, keys, deps.now, 4000)
+      if (got.answered) {
+        state[pk.id] = { ...prev, checkedAt: now }
+        if (!got.best || !isOwnLocker(got.best, account)) {
+          write = true
+          after = Math.max(prev.createdAt, got.best?.createdAt ?? 0)
+        }
+      }
+    }
+    if (!write) continue
+    const event = buildLockerEvent(keys, { v: 1, account, site: site.secretKey, at: now }, nextCreatedAt(now, after))
     const result = await transport.publish(event)
     if (!result.ok) {
       ok = false
@@ -121,7 +152,7 @@ async function publishLockers(deps: CoreDeps, transport: Transport, site: SiteKe
     }
     sent++
     const exp = expirationOf(event)
-    state[pk.id] = { hash, createdAt: event.created_at, ...(exp !== undefined ? { expiresAt: exp } : {}) }
+    state[pk.id] = { hash, createdAt: event.created_at, checkedAt: now, ...(exp !== undefined ? { expiresAt: exp } : {}) }
   }
   for (const id of Object.keys(state)) if (!passkeys.some((p) => p.id === id)) delete state[id]
   await deps.db.settings.put({ key: LOCKER_STATE_KEY, value: state })
@@ -134,8 +165,12 @@ async function cleanUp(deps: CoreDeps, transport: Transport): Promise<boolean> {
   const lockers = (await deps.db.settings.get(LOCKER_CLEANUP_KEY))?.value
   if (Array.isArray(lockers)) {
     const left: string[] = []
-    for (const prf of lockers.filter((x): x is string => isHex(x, 32))) {
-      if (!(await transport.publish(buildLockerTombstone(prf, Math.floor(deps.now() / 1000) + 1))).ok) left.push(prf)
+    for (const key of lockers.filter((x): x is string => isHex(x, 32))) {
+      try {
+        if (!(await transport.publish(buildLockerTombstone(key, Math.floor(deps.now() / 1000) + 1))).ok) left.push(key)
+      } catch {
+        // Not a valid key: dropped.
+      }
     }
     if (left.length > 0) ok = false
     await deps.db.settings.put({ key: LOCKER_CLEANUP_KEY, value: left })
@@ -156,10 +191,20 @@ async function cleanUp(deps: CoreDeps, transport: Transport): Promise<boolean> {
   return ok
 }
 
-/** One pass: front page, lockers, clean-up. */
+/** Whether a clean-up is still waiting (it runs on a signed-out device too, until it lands). */
+export async function hasOwnerCleanup(db: HippoDb): Promise<boolean> {
+  const rows = await db.settings.bulkGet([LOCKER_CLEANUP_KEY, FRONT_CLEANUP_KEY])
+  return rows.some((r) => Array.isArray(r?.value) && r.value.length > 0)
+}
+
+/** One pass: clean-up (always), then the front page and lockers when this device holds the site key. */
 export async function runOwnerSync(deps: CoreDeps): Promise<OwnerSyncOutcome> {
   const site = await getSiteKey(deps.db)
-  if (!site) return { pending: false, published: 0 }
+  if (!site) {
+    if (!(await hasOwnerCleanup(deps.db))) return { pending: false, published: 0 }
+    const ok = await cleanUp(deps, deps.transports(await ownerRelays(deps.db))).catch(() => false)
+    return { pending: !ok, published: 0 }
+  }
   const transport = deps.transports(await ownerRelays(deps.db))
   let pending = false
   let published = 0
@@ -180,7 +225,7 @@ export async function runOwnerSync(deps: CoreDeps): Promise<OwnerSyncOutcome> {
   return { pending, published }
 }
 
-/** Adds a key to one of the clean-up lists (a removed passkey's PRF output, a replaced site key). */
+/** Adds a key to one of the clean-up lists (a removed passkey's locker signing key, a replaced site key). */
 export async function queueCleanup(db: HippoDb, key: typeof LOCKER_CLEANUP_KEY | typeof FRONT_CLEANUP_KEY, value: string): Promise<void> {
   await db.transaction('rw', db.settings, async () => {
     const cur = (await db.settings.get(key))?.value

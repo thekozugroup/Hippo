@@ -200,6 +200,11 @@ export interface ImportResult {
   guestLists: number
   /** Lists in the file that were already on this device and were kept as they are (merge). */
   skippedLists: number
+  /**
+   * The file's site key: `added` (this device had none), or `kept` (the file has a different one,
+   * and this device kept its own). Absent when the file has none or it is the same.
+   */
+  siteKey?: 'added' | 'kept'
 }
 
 /**
@@ -227,6 +232,7 @@ export async function importData(
   const file = parseExportFile(value)
   const now = options.now ?? systemNow()
   let skipped = 0
+  let siteKey: ImportResult['siteKey']
   await db.transaction(
     'rw',
     [db.items, db.categories, db.sharedLists, db.guestLists, db.retiredLists, db.settings, db.events],
@@ -288,10 +294,15 @@ export async function importData(
       if (file.settings.relays) await db.settings.put({ key: 'relays', value: file.settings.relays })
       if (file.settings.ownerName) await db.settings.put({ key: 'ownerName', value: file.settings.ownerName })
       if (file.settings.linkPreview) await db.settings.put({ key: LINK_PREVIEW_SETTING_KEY, value: true })
-      // The site key: taken when this device has none (merge) or always (replace). A device that
-      // already holds a different one keeps its own; the account settles which is current.
-      if (file.site && (options.mode === 'replace' || !(await getSiteKey(db)))) {
-        await putSiteKey(db, siteKeyFrom(file.site.secretKey, file.site.createdAt, file.site.front))
+      // The site key: taken only when this device has none, in either mode. A file never replaces
+      // a site key the device (or its account) holds, so an old backup cannot bring back an owner id
+      // that was replaced; a key the account already replaced is refused again by the next sync.
+      if (file.site) {
+        const current = await getSiteKey(db)
+        if (!current) {
+          await putSiteKey(db, siteKeyFrom(file.site.secretKey, file.site.createdAt, file.site.front))
+          siteKey = 'added'
+        } else if (current.secretKey !== file.site.secretKey) siteKey = 'kept'
       }
       // A restore is not a first run: unless setup already ended on this device, mark it done, so
       // the person lands on Home with their data instead of in first-run setup.
@@ -308,5 +319,6 @@ export async function importData(
     sharedLists: file.sharedLists.length,
     guestLists: file.guestLists.length,
     skippedLists: skipped,
+    ...(siteKey ? { siteKey } : {}),
   }
 }

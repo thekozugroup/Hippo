@@ -1,11 +1,14 @@
 // The owner's passkeys as this device holds them (PROTOCOL.md section 13.3). A row holds what any
-// signed-in device needs to rewrite that passkey's locker: its PRF output (from which the locker
-// keys derive), a label and when it was made. Kept in the settings table (key `passkeys`, checked
-// again on read); synced as the account record `passkey`; never in a backup file.
+// signed-in device needs to write and re-sign that passkey's locker (its signing key and the public
+// key it is sealed to), a label and when it was made; never anything that opens a locker (no PRF
+// output, no private sealing key: a row that carries `prf` is refused). Kept in the settings table
+// (key `passkeys`, checked again on read); synced as the account record `passkey`; never in a
+// backup file.
 
 import { randomId } from '../crypto/bytes.ts'
 import type { HippoDb, PasskeyRow } from '../db/schema.ts'
 import { codePointLength, isHex, isObject, SchemaError } from '../model/guards.ts'
+import { isSecretKeyHex } from '../model/validate.ts'
 
 export type { PasskeyRow }
 
@@ -27,14 +30,16 @@ const CREDENTIAL_ID = /^[A-Za-z0-9_-]{1,1400}$/
 /** Throws SchemaError unless the row is a valid passkey row. */
 export function parsePasskeyRow(value: unknown, path = 'passkey'): PasskeyRow {
   if (!isObject(value)) throw new SchemaError(path, 'expected an object')
-  const { id, label, createdAt, credentialId, prf } = value
+  const { id, label, createdAt, credentialId, lockerKey, boxPub } = value
+  if ('prf' in value) throw new SchemaError(`${path}.prf`, 'a passkey record never holds what opens a locker')
   if (!isHex(id, 16)) throw new SchemaError(`${path}.id`, 'expected an id')
   const l = cleanPasskeyLabel(label)
   if (!l || l !== label) throw new SchemaError(`${path}.label`, `expected 1 to ${PASSKEY_LABEL_MAX} characters`)
   if (!isTime(createdAt)) throw new SchemaError(`${path}.createdAt`, 'expected a time')
   if (typeof credentialId !== 'string' || !CREDENTIAL_ID.test(credentialId)) throw new SchemaError(`${path}.credentialId`, 'expected a credential id')
-  if (!isHex(prf, 32)) throw new SchemaError(`${path}.prf`, 'expected 32 bytes hex')
-  return { id, label: l, createdAt, credentialId, prf }
+  if (!isSecretKeyHex(lockerKey)) throw new SchemaError(`${path}.lockerKey`, 'expected a secret key')
+  if (!isHex(boxPub, 32)) throw new SchemaError(`${path}.boxPub`, 'expected 32 bytes hex')
+  return { id, label: l, createdAt, credentialId, lockerKey, boxPub }
 }
 
 function readPasskeys(value: unknown): PasskeyRow[] {
@@ -77,7 +82,7 @@ export async function deletePasskeyRow(db: HippoDb, id: string): Promise<Passkey
   })
 }
 
-export async function addPasskeyRow(db: HippoDb, input: { label: string; credentialId: string; prf: string; createdAt: number }): Promise<PasskeyRow> {
+export async function addPasskeyRow(db: HippoDb, input: { label: string; credentialId: string; lockerKey: string; boxPub: string; createdAt: number }): Promise<PasskeyRow> {
   const row = parsePasskeyRow({ id: randomId(), ...input, label: cleanPasskeyLabel(input.label) ?? 'Passkey' })
   await db.transaction('rw', db.settings, async () => {
     const rows = await listPasskeys(db)

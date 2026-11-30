@@ -25,6 +25,21 @@ export interface SiteKey {
   createdAt: number
   /** Ids of lists I own that the front page shows, in order. */
   front: string[]
+  /** Public keys of site keys this account replaced ("Replace owner id"); never used again. */
+  replaced: string[]
+}
+
+/** Replaced site keys kept, at most this many (the newest). */
+export const REPLACED_MAX = 50
+
+export function readReplaced(value: unknown, path = 'site.replaced'): string[] {
+  if (!Array.isArray(value) || value.length > REPLACED_MAX) throw new SchemaError(path, `expected at most ${REPLACED_MAX} keys`)
+  const out: string[] = []
+  for (const [i, v] of value.entries()) {
+    if (!isHex(v, 32)) throw new SchemaError(`${path}[${i}]`, 'expected a public key')
+    if (!out.includes(v)) out.push(v)
+  }
+  return out
 }
 
 const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
@@ -43,17 +58,23 @@ export function readFrontIds(value: unknown, path = 'site.front'): string[] {
 export function sanitizeSiteKey(value: unknown): SiteKey | undefined {
   if (!isObject(value) || !isSecretKeyHex(value.secretKey) || !isHex(value.pubkey, 32) || !isTime(value.createdAt)) return undefined
   let front: string[] = []
+  let replaced: string[] = []
   try {
     front = value.front === undefined ? [] : readFrontIds(value.front)
   } catch {
     front = []
   }
-  return { secretKey: value.secretKey, pubkey: value.pubkey, createdAt: value.createdAt, front }
+  try {
+    replaced = value.replaced === undefined ? [] : readReplaced(value.replaced)
+  } catch {
+    replaced = []
+  }
+  return { secretKey: value.secretKey, pubkey: value.pubkey, createdAt: value.createdAt, front, replaced }
 }
 
-export function siteKeyFrom(secretKey: string, createdAt: number, front: readonly string[] = []): SiteKey {
+export function siteKeyFrom(secretKey: string, createdAt: number, front: readonly string[] = [], replaced: readonly string[] = []): SiteKey {
   if (!isSecretKeyHex(secretKey)) throw new SchemaError('site.key', 'not a valid secret key')
-  return { secretKey, pubkey: getPublicKey(hexToBytes(secretKey)), createdAt, front: readFrontIds([...front]) }
+  return { secretKey, pubkey: getPublicKey(hexToBytes(secretKey)), createdAt, front: readFrontIds([...front]), replaced: readReplaced([...replaced]) }
 }
 
 export async function getSiteKey(db: HippoDb): Promise<SiteKey | undefined> {
@@ -61,7 +82,7 @@ export async function getSiteKey(db: HippoDb): Promise<SiteKey | undefined> {
 }
 
 export async function putSiteKey(db: HippoDb, site: SiteKey | undefined): Promise<void> {
-  if (site) await db.settings.put({ key: SITE_SETTING_KEY, value: { ...site, front: [...site.front] } })
+  if (site) await db.settings.put({ key: SITE_SETTING_KEY, value: { ...site, front: [...site.front], replaced: [...site.replaced] } })
   else await db.settings.delete(SITE_SETTING_KEY)
 }
 
@@ -87,7 +108,8 @@ export async function ensureSiteKey(db: HippoDb, now: number): Promise<SiteKey> 
 export async function replaceSiteKey(db: HippoDb, now: number): Promise<{ old: SiteKey | undefined; site: SiteKey }> {
   return db.transaction('rw', db.settings, async () => {
     const old = await getSiteKey(db)
-    const site = siteKeyFrom(newSecretKey(), now, old?.front ?? [])
+    const replaced = old ? [...old.replaced.filter((k) => k !== old.pubkey), old.pubkey].slice(-REPLACED_MAX) : []
+    const site = siteKeyFrom(newSecretKey(), now, old?.front ?? [], replaced)
     await putSiteKey(db, site)
     return { old, site }
   })

@@ -73,6 +73,8 @@ import {
 import { getAccountState, getDeviceId, RECOVERY_SAVED_SETTING_KEY, updateAccountState, type AccountState } from './state.ts'
 import { getSiteKey, putSiteKey } from '../owner/site-key.ts'
 import { deletePasskeyRow, listPasskeys, putPasskeyRow } from '../owner/passkeys.ts'
+import { queueCleanup } from '../owner/owner-sync.ts'
+import { LOCKER_CLEANUP_KEY, SITE_KEY_LOST_KEY } from '../owner/owner-state.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 /** A full fetch at least this often, so slots the sync servers lost are found and sent again. */
@@ -282,12 +284,21 @@ async function applyRecord(ctx: ApplyContext, type: RecordType, id: string, s: R
         await putSiteKey(db, undefined)
         return undefined
       }
-      await putSiteKey(db, toSite(s.data))
+      const next = toSite(s.data)
+      const local = await getSiteKey(db)
+      // Two devices claimed the site before they synced: the earlier claim won. Tell this one.
+      if (local && local.pubkey !== next.pubkey && !next.replaced.includes(local.pubkey)) {
+        await db.settings.put({ key: SITE_KEY_LOST_KEY, value: { pubkey: local.pubkey, kept: next.pubkey, at: ctx.deps.now() } })
+      }
+      await putSiteKey(db, next)
       return undefined
     }
     case 'passkey': {
       if (s.del) {
-        await deletePasskeyRow(db, id)
+        // Removed on another device: this device empties that locker too (with what it still holds),
+        // so a device that re-published it before it heard of the removal undoes that itself.
+        const gone = await deletePasskeyRow(db, id)
+        if (gone) await queueCleanup(db, LOCKER_CLEANUP_KEY, gone.lockerKey)
         return undefined
       }
       await putPasskeyRow(db, toPasskey(id, s.data))
