@@ -24,7 +24,8 @@ import { acceptLockerEvent, buildLockerEvent, fetchLocker, lockerKeys, PRF_SALT 
 import { FRONT_STATE_KEY, LOCKER_STATE_KEY } from './owner-state.ts'
 import { runOwnerSync } from './owner-sync.ts'
 import { addPasskey, claimSite, openLocker, peekAccountSite, removePasskey, replaceOwnerId, signInAsOwner } from './service.ts'
-import { getSiteKey, listPasskeys, renamePasskey, sanitizeSiteKey, setOnFrontPage } from './site-key.ts'
+import { getSiteKey, sanitizeSiteKey, setOnFrontPage } from './site-key.ts'
+import { listPasskeys, renamePasskey } from './passkeys.ts'
 
 const FAST = { fetchTimeoutMs: 60 }
 const PRF_A = 'a1'.repeat(32)

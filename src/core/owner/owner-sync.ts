@@ -22,7 +22,8 @@ import { getAccountState } from '../account/state.ts'
 import { buildFrontEvent, buildFrontTombstone, type FrontPayload } from './front-page.ts'
 import { buildLockerEvent, buildLockerTombstone } from './locker.ts'
 import { FRONT_CLEANUP_KEY, FRONT_STATE_KEY, LOCKER_CLEANUP_KEY, LOCKER_STATE_KEY } from './owner-state.ts'
-import { getSiteKey, listPasskeys, type SiteKey } from './site-key.ts'
+import { getSiteKey, type SiteKey } from './site-key.ts'
+import { listPasskeys } from './passkeys.ts'
 
 /** Where the owner publishes: the default relays always (visitors look there), plus any set in Settings. */
 export async function ownerRelays(db: HippoDb): Promise<string[]> {

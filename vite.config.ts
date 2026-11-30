@@ -243,10 +243,8 @@ export default defineConfig(({ mode }) => {
       __HIPPO_VERSION__: JSON.stringify(packageVersion()),
       // The owner id this build was made for ('' for none). The Android app also reads its site's
       // hippo.json at run time, so an app built before the claim learns it without a rebuild.
-      __HIPPO_OWNER__: JSON.stringify(owner ?? ''),
-      // Whether the website names a verified Android app (assetlinks.json): then the owner hand-off
-      // to the app says so (src/app/owner/handoff.ts).
-      __HIPPO_ASSET_LINKS__: JSON.stringify(Boolean(androidApp)),
+      // Unit tests always run as a site without an owner (a copy's hippo.config.json must not change them).
+      __HIPPO_OWNER__: JSON.stringify(process.env.VITEST ? '' : (owner ?? '')),
     },
     ...(native ? { build: { outDir: NATIVE_OUT_DIR, emptyOutDir: true } } : {}),
     resolve: {

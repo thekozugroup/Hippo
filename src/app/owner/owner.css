@@ -1,0 +1,38 @@
+/* The site owner's screens (src/app/owner/OwnerScreens.tsx). Tokens only. */
+
+.owner-id {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.owner-status {
+  display: flex;
+  gap: var(--space-inline);
+  align-items: flex-start;
+  color: var(--text-2);
+  font-size: var(--fs-secondary);
+  line-height: var(--lh-secondary);
+}
+
+.owner-status svg {
+  flex: none;
+  color: var(--success);
+  margin-block-start: 1px;
+}
+
+.owner-row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-inline);
+  justify-content: flex-end;
+}
+
+.owner-front-footer {
+  margin-block-start: var(--space-group);
+}
+
+.owner-kept {
+  padding: var(--space-card);
+  border-radius: var(--r-card);
+  background: var(--surface-2);
+}

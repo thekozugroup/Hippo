@@ -9,5 +9,3 @@ declare const __HIPPO_SITE_URL__: string
 declare const __HIPPO_VERSION__: string
 /** The site's owner id (hippo1...) from HIPPO_OWNER or hippo.config.json at build time, or '' for none. */
 declare const __HIPPO_OWNER__: string
-/** True when the website build names a verified Android app (/.well-known/assetlinks.json). */
-declare const __HIPPO_ASSET_LINKS__: boolean

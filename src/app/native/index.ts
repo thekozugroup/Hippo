@@ -76,3 +76,20 @@ export function siteFileFetcher(): ((url: string) => Promise<{ status: number; u
   if (!__HIPPO_NATIVE__ || !isNativeApp()) return undefined
   return async (url) => (await import('./http.ts')).fetchSiteFile(url, { timeoutMs: 8000, maxBytes: 16 * 1024 })
 }
+
+/**
+ * Opens one of the site's pages in the phone's browser (the owner's passkey steps, which cannot run
+ * inside the app). On the website it opens a new tab. Resolves false when nothing could be opened.
+ */
+export async function openSiteInBrowser(url: string): Promise<boolean> {
+  if (__HIPPO_NATIVE__ && isNativeApp()) {
+    try {
+      const { Browser } = await import('./plugins.ts')
+      await Browser.open({ url, siteHost: new URL(url).hostname })
+      return true
+    } catch {
+      return false
+    }
+  }
+  return window.open(url, '_blank', 'noopener') !== null
+}

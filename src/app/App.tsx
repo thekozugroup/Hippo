@@ -29,6 +29,9 @@ import { installGuideFor, installPlacement, readInstallEnv } from './pwa/guide.t
 import { isStandalone, onInstallChange, wasInstalledHere } from './pwa/install.ts'
 import { isNativeApp } from './native/platform.ts'
 import { takeTransferFromLocation } from './lib/transfer-inbox.ts'
+import { useHasSiteKey, useOwnerRefresh, useSiteRole } from './owner/site-owner.ts'
+import { siteFileFetcher } from './native/index.ts'
+import { appChoice } from './owner/app-choice.ts'
 
 // Setup's step order depends on where installing fits on this device; it is fixed for the page's life.
 // Inside the Android app Hippo is already an app: there is no install step.
@@ -51,6 +54,13 @@ const SignInScreen = lazyScreen(() => import('./screens/account/SignInScreen.tsx
 const RecoveryCodeScreen = lazyScreen(() => import('./screens/account/RecoveryCodeScreen.tsx').then((m) => m.default))
 const ExistingScreen = lazyScreen(() => import('./screens/move/ExistingScreen.tsx').then((m) => m.default))
 const SiteScreen = lazyScreen(() => import('./screens/move/SiteScreen.tsx').then((m) => m.default))
+// The site owner (0.2.0): the front page for visitors, owner sign-in, claiming the site, passkeys.
+const FrontPageScreen = lazyScreen(() => import('./owner/OwnerScreens.tsx').then((m) => m.FrontPageScreen))
+const OwnerSignInScreen = lazyScreen(() => import('./owner/OwnerScreens.tsx').then((m) => m.OwnerSignInScreen))
+const ClaimScreen = lazyScreen(() => import('./owner/OwnerScreens.tsx').then((m) => m.ClaimScreen))
+const PasskeysScreen = lazyScreen(() => import('./owner/OwnerScreens.tsx').then((m) => m.PasskeysScreen))
+const OwnerAppScreen = lazyScreen(() => import('./owner/OwnerScreens.tsx').then((m) => m.OwnerAppScreen))
+const AppChoiceScreen = lazyScreen(() => import('./owner/OwnerScreens.tsx').then((m) => m.AppChoiceScreen))
 const GalleryScreen = lazy(() => import('./screens/GalleryScreen.tsx'))
 const UpdatePrompt = lazy(() => import('./pwa/UpdatePrompt.tsx'))
 
@@ -66,6 +76,7 @@ function preloadFor(path: string): Promise<unknown> | undefined {
   if (path === '/account/code') return RecoveryCodeScreen.preload()
   if (path === '/existing') return ExistingScreen.preload()
   if (path === '/site') return SiteScreen.preload()
+  if (path.startsWith('/owner')) return OwnerSignInScreen.preload()
   return undefined
 }
 setRoutePreloader(preloadFor)
@@ -212,6 +223,13 @@ function InstallRecorder() {
   return null
 }
 
+/** The Android app reads its site's hippo.json for the owner (cached; asked again every few hours). */
+function OwnerRefresh() {
+  const [fetcher] = useState(() => (isNativeApp() ? siteFileFetcher() : undefined))
+  useOwnerRefresh(fetcher)
+  return null
+}
+
 function ThemeSync() {
   const settings = useSettings()
   const theme = settings?.theme
@@ -250,10 +268,58 @@ function StorageGate({ children }: { children: ReactNode }) {
 }
 
 /**
+ * On a site with an owner (PRD FR-32), screens that add or change wishes and lists belong to the
+ * owner. Anyone else who opens one gets the owner sign-in in its place, not a broken screen. On a
+ * site without an owner, and for the owner, the screen itself.
+ */
+function OwnerOnly({ children }: { children: ReactNode }) {
+  const role = useSiteRole()
+  const [location] = useLocation()
+  if (role === undefined) return <Loading />
+  if (role === 'visitor') return <OwnerSignInScreen after={location} />
+  return children
+}
+
+/**
+ * "Make this site mine" stays open on a device that holds a site key the site does not report (yet):
+ * right after "Replace owner id" the new id must stay on screen to be copied.
+ */
+function ClaimRoute() {
+  const role = useSiteRole()
+  const hasKey = useHasSiteKey()
+  if (role === undefined || hasKey === undefined) return <Loading />
+  if (role === 'visitor' && !hasKey) return <OwnerSignInScreen after="/owner/claim" />
+  return <ClaimScreen />
+}
+
+/**
+ * Home on a site with an owner, for everyone but the owner: the owner's front page. Inside the
+ * Android app the first visit asks who the person is ("This is my Hippo" or "I'm here to see the
+ * list"); the owner then confirms the app in the browser.
+ */
+function VisitorHome() {
+  const [choice, setChoice] = useState(() => (isNativeApp() ? appChoice() : 'visitor'))
+  useLayoutEffect(() => {
+    endBoot()
+  }, [])
+  if (choice === undefined) return <AppChoiceScreen onChoose={() => setChoice(appChoice())} />
+  if (choice === 'owner') return <OwnerSignInScreen />
+  return <FrontPageScreen />
+}
+
+/** Home: the owner's front page for visitors on an owned site, else the owner's Home (or first-run setup). */
+function HomeRoute() {
+  const role = useSiteRole()
+  if (role === undefined) return <Loading />
+  if (role === 'visitor') return <VisitorHome />
+  return <OwnerHomeRoute />
+}
+
+/**
  * Home, or first-run setup for a new owner. Only Home decides: share links and
  * deep-link captures open their own screens and never pass through here.
  */
-function HomeRoute() {
+function OwnerHomeRoute() {
   const core = useCore()
   const settings = useSettings()
   const items = useItems()
@@ -300,23 +366,27 @@ export function Routes() {
     <Suspense fallback={<Loading />}>
       <Switch key={epoch}>
         <Route path="/" component={HomeRoute} />
-        <Route path="/wishlist" component={WishlistScreen} />
-        <Route path="/item/new">{() => <ItemEditorScreen />}</Route>
-        <Route path="/item/:id">{(p) => <ItemEditorScreen id={p.id} />}</Route>
-        <Route path="/lists" component={ListsScreen} />
-        <Route path="/list/new">{() => <ListEditorScreen />}</Route>
-        <Route path="/list/:id">{(p) => <ListEditorScreen id={p.id} />}</Route>
+        <Route path="/wishlist">{() => <OwnerOnly><WishlistScreen /></OwnerOnly>}</Route>
+        <Route path="/item/new">{() => <OwnerOnly><ItemEditorScreen /></OwnerOnly>}</Route>
+        <Route path="/item/:id">{(p) => <OwnerOnly><ItemEditorScreen id={p.id} /></OwnerOnly>}</Route>
+        <Route path="/lists">{() => <OwnerOnly><ListsScreen /></OwnerOnly>}</Route>
+        <Route path="/list/new">{() => <OwnerOnly><ListEditorScreen /></OwnerOnly>}</Route>
+        <Route path="/list/:id">{(p) => <OwnerOnly><ListEditorScreen id={p.id} /></OwnerOnly>}</Route>
         <Route path="/l/:payload">{(p) => <GiverLinkScreen payload={p.payload} />}</Route>
         <Route path="/g/:topic">{(p) => <GiverScreen topic={p.topic} />}</Route>
-        <Route path="/settings">{() => <SettingsScreen />}</Route>
-        <Route path="/welcome/:step">{(p) => <OnboardingScreen step={p.step} />}</Route>
-        <Route path="/existing">{() => <ExistingScreen />}</Route>
-        <Route path="/move">{() => <AddDeviceScreen />}</Route>
+        <Route path="/settings">{() => <OwnerOnly><SettingsScreen /></OwnerOnly>}</Route>
+        <Route path="/welcome/:step">{(p) => <OwnerOnly><OnboardingScreen step={p.step} /></OwnerOnly>}</Route>
+        <Route path="/existing">{() => <OwnerOnly><ExistingScreen /></OwnerOnly>}</Route>
+        <Route path="/move">{() => <OwnerOnly><AddDeviceScreen /></OwnerOnly>}</Route>
         <Route path="/move/receive">{() => <LinkScreen />}</Route>
         <Route path="/account/sign-in">{() => <SignInScreen />}</Route>
-        <Route path="/account/code">{() => <RecoveryCodeScreen />}</Route>
+        <Route path="/account/code">{() => <OwnerOnly><RecoveryCodeScreen /></OwnerOnly>}</Route>
         <Route path="/t/:payload" component={TransferLinkRoute} />
-        <Route path="/site">{() => (isNativeApp() ? <SiteScreen /> : <NotFoundScreen />)}</Route>
+        <Route path="/site">{() => (isNativeApp() ? <OwnerOnly><SiteScreen /></OwnerOnly> : <NotFoundScreen />)}</Route>
+        <Route path="/owner">{() => <OwnerSignInScreen />}</Route>
+        <Route path="/owner/claim" component={ClaimRoute} />
+        <Route path="/owner/passkeys">{() => <OwnerOnly><PasskeysScreen /></OwnerOnly>}</Route>
+        <Route path="/owner/app">{() => <OwnerAppScreen />}</Route>
         <Route path="/design" component={GalleryScreen} />
         <Route component={NotFoundScreen} />
       </Switch>
@@ -333,6 +403,7 @@ export function App({ core }: { core?: Core }) {
             <Router hook={useMotionLocation}>
               <ClockNoticeProvider>
                 <ThemeSync />
+                <OwnerRefresh />
                 <InstallRecorder />
                 <RouteFocus />
                 <BootFlag />

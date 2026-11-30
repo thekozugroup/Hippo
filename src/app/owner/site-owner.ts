@@ -12,10 +12,9 @@
 // This device is the owner when it holds the site key whose public key is the owner id. Small and
 // dependency-free on purpose: the first screen needs it.
 
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { decodeOwnerId } from '../../core/owner/owner-id.ts'
-import { sanitizeSiteKey, SITE_SETTING_KEY } from '../../core/owner/site-key.ts'
 import { useCore } from '../core/context.ts'
 import { isNativeApp } from '../native/platform.ts'
 import { PUBLIC_SITE_URL, siteAddress, onSiteChange } from '../lib/site-address.ts'
@@ -175,12 +174,18 @@ export function roleFor(ownerPubkey: string | undefined, sitePubkey: string | un
   return sitePubkey === ownerPubkey ? 'owner' : 'visitor'
 }
 
+/** The site key's public key as stored on this device (written only by core/owner/site-key.ts, which checks it). */
+function storedSitePubkey(value: unknown): string | null {
+  const pubkey = typeof value === 'object' && value !== null ? (value as { pubkey?: unknown }).pubkey : undefined
+  return typeof pubkey === 'string' && /^[0-9a-f]{64}$/.test(pubkey) ? pubkey : null
+}
+
 /** This device's role on this site; undefined while the database answers. */
 export function useSiteRole(): SiteRole | undefined {
   const { db } = useCore()
   const owner = useConfiguredOwner()
   const pubkey = decodeOwnerId(owner)
-  const site = useLiveQuery(async () => sanitizeSiteKey((await db.settings.get(SITE_SETTING_KEY))?.value)?.pubkey ?? null, [db])
+  const site = useLiveQuery(async () => storedSitePubkey((await db.settings.get('site'))?.value), [db])
   if (!pubkey) return 'unowned'
   if (site === undefined) return undefined
   return roleFor(pubkey, site ?? undefined)
@@ -189,14 +194,13 @@ export function useSiteRole(): SiteRole | undefined {
 /** Whether this device holds any site key (the owner's claim may not be deployed yet). */
 export function useHasSiteKey(): boolean | undefined {
   const { db } = useCore()
-  return useLiveQuery(async () => sanitizeSiteKey((await db.settings.get(SITE_SETTING_KEY))?.value) !== undefined, [db])
+  return useLiveQuery(async () => storedSitePubkey((await db.settings.get('site'))?.value) !== null, [db])
 }
 
-/** In the app: read the site's hippo.json for the owner once after start, and when the site changes. */
+/** In the app: read the site's hippo.json for the owner once after start, and again whenever the site is chosen or checked. */
 export function useOwnerRefresh(fetchFile: ((url: string) => Promise<{ status: number; body: string }>) | undefined): void {
-  const [site, setSite] = useState(siteAddress())
-  useEffect(() => onSiteChange(() => setSite(siteAddress())), [])
   useEffect(() => {
     void refreshOwnerFromSite(fetchFile)
-  }, [fetchFile, site])
+    return onSiteChange(() => void refreshOwnerFromSite(fetchFile, Date.now(), true))
+  }, [fetchFile])
 }

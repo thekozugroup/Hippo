@@ -13,7 +13,8 @@ import { collectEvents } from '../transport/collect.ts'
 import { fetchLocker } from './locker.ts'
 import { FRONT_CLEANUP_KEY, LOCKER_CLEANUP_KEY, LOCKER_STATE_KEY } from './owner-state.ts'
 import { ownerRelays, queueCleanup, runOwnerSync } from './owner-sync.ts'
-import { addPasskeyRow, deletePasskeyRow, ensureSiteKey, listPasskeys, getSiteKey, putSiteKey, replaceSiteKey, siteKeyFrom, type PasskeyRow, type SiteKey } from './site-key.ts'
+import { ensureSiteKey, getSiteKey, putSiteKey, replaceSiteKey, siteKeyFrom, type SiteKey } from './site-key.ts'
+import { addPasskeyRow, deletePasskeyRow, listPasskeys, type PasskeyRow } from './passkeys.ts'
 
 /** Turns the account on if needed and makes the site key. Returns the site key. */
 export async function claimSite(deps: Pick<CoreDeps, 'db' | 'now'>): Promise<SiteKey> {

@@ -5,9 +5,7 @@ import {
   DEFAULT_RELAYS,
   isRelayUrl,
   LIMITS,
-  LINK_PREVIEW_DISCLOSURE,
   PAGE_LOOKUP_DISCLOSURE,
-  setLinkPreviewEnabled,
   setPageLookupEnabled,
   setOnboarding,
   setOwnerName,
@@ -16,7 +14,7 @@ import {
   type Theme,
 } from '../../../core/index.ts'
 import { useCore } from '../../core/context.ts'
-import { useLinkPreviewEnabled, usePageLookupEnabled, useSettings, useSharedLists } from '../../core/data.ts'
+import { usePageLookupEnabled, useSettings, useSharedLists } from '../../core/data.ts'
 import { useNotify } from '../../core/notify.ts'
 import { applyTheme } from '../../core/theme.ts'
 import { newFlow, toStored } from '../../core/onboarding.ts'
@@ -37,6 +35,7 @@ import { InstallGuide } from '../../pwa/InstallGuide.tsx'
 import { useInstallGuide } from '../../pwa/useInstall.ts'
 import { DeploymentChecks } from './DeploymentChecks.tsx'
 import { AccountSection } from '../account/AccountSection.tsx'
+import { OwnerSection, WebLinkLookupSection } from '../../owner/OwnerSettings.tsx'
 import { isNativeApp } from '../../native/platform.ts'
 import './SettingsScreen.css'
 
@@ -397,38 +396,6 @@ function PageLookupSection() {
   )
 }
 
-/** Opt-in lookup of a link's title and picture. Off until switched on; the sentence is core's, unchanged. */
-function LinkLookupSection() {
-  const { db } = useCore()
-  const notify = useNotify()
-  const enabled = useLinkPreviewEnabled()
-  const change = async (on: boolean) => {
-    try {
-      await setLinkPreviewEnabled(db, on)
-    } catch {
-      notify('Could not save this setting. Please try again.')
-    }
-  }
-  return (
-    <section className="app-stack" aria-labelledby="set-lookup">
-      <h2 id="set-lookup" className="app-section-title">
-        Link lookup
-      </h2>
-      <Switch
-        label="Look up the title and picture of links"
-        description={LINK_PREVIEW_DISCLOSURE}
-        aria-describedby="set-lookup-limits"
-        checked={enabled === true}
-        disabled={enabled === undefined}
-        onChange={(e) => void change(e.target.checked)}
-      />
-      <p id="set-lookup-limits" className="app-note">
-        The free service only handles a few lookups a day, and it returns a title and a picture, not a price.
-      </p>
-    </section>
-  )
-}
-
 function RelaySection() {
   const core = useCore()
   const notify = useNotify()
@@ -532,7 +499,7 @@ function AboutSection() {
         <li>
           {isNativeApp()
             ? 'The only other requests Hippo makes are for pictures you attach to wishes, for the shop pages of links you add (if that is on), and to the Hippo website to check the time.'
-            : 'The only other requests Hippo makes are for pictures you attach to wishes, and for link lookups if you turn them on.'}
+            : 'The only other requests Hippo makes are for pictures you attach to wishes, and for link lookups: to your own site\u2019s function when you own a site on Vercel, else to Microlink if you turn it on.'}
         </li>
       </ul>
       <div className="app-row">
@@ -568,10 +535,12 @@ export default function SettingsScreen() {
       {isNativeApp() ? null : <InstallSection />}
       {/* Your Hippo account */}
       <AccountSection />
+      {/* The site's owner: make this site mine, the owner id and passkeys */}
+      <OwnerSection />
       <BackupSection />
       {isNativeApp() ? <SiteSection /> : null}
       {isNativeApp() ? <AppCaptureSection /> : <CaptureSection />}
-      {isNativeApp() ? <PageLookupSection /> : <LinkLookupSection />}
+      {isNativeApp() ? <PageLookupSection /> : <WebLinkLookupSection />}
       <RelaySection />
       <AboutSection />
       <DeploymentChecks />

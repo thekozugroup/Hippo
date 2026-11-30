@@ -18,6 +18,8 @@ import { AppScreen } from '../../layout/AppScreen.tsx'
 import { cameIn } from '../../lib/format.ts'
 import { clearTransferPayload, heldTransferPayload, transferPayloadInText } from '../../lib/transfer-inbox.ts'
 import { transferErrorText } from '../move/move-text.ts'
+import { takeAfterSignIn } from '../../owner/handoff.ts'
+import { startOwnerSync } from '../../owner/owner-boot.ts'
 import { offersOpenInApp } from '../../pwa/open-in-app.ts'
 import { OpenInAppLink } from '../../pwa/OpenInAppLink.tsx'
 import { installGuideFor, readInstallEnv } from '../../pwa/guide.ts'
@@ -83,11 +85,13 @@ export default function LinkScreen() {
       writeSetupHint(true, core.db.name)
       if (r.signedIn) {
         await startAccountSync(core)
+        // The device link from an owner carries the site key: keep the owner's events current here too.
+        if (await core.db.settings.get('site')) startOwnerSync(core)
         notify('Signed in. This device now stays in step with your others.')
       } else {
         notify(`${cameIn(r.items, r.sharedLists + r.guestLists)} came in. This was a one-time copy from an older Hippo.`)
       }
-      navigate('/', { replace: true })
+      navigate(takeAfterSignIn() ?? '/', { replace: true })
     } catch (e) {
       setError(transferErrorText(e))
       setState({ kind: 'enter' })

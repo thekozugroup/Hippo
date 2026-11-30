@@ -29,6 +29,7 @@ import { actionErrorMessage, claimResultMessage, describeRow, isCounted, itemHea
 import { offersOpenInApp } from '../../pwa/open-in-app.ts'
 import { OpenInAppLink } from '../../pwa/OpenInAppLink.tsx'
 import { installGuideFor, readInstallEnv } from '../../pwa/guide.ts'
+import { useGiverPlace } from './place.ts'
 import './GiverScreen.css'
 
 function Banner({ icon, title, children }: { icon: ReactNode; title: string; children?: ReactNode }) {
@@ -257,6 +258,7 @@ function GiverList({ session, view }: { session: GiverListSession; view: GiverLi
   const [forgetting, setForgetting] = useState(false)
   const [marking, setMarking] = useState<string | null>(null)
   const [showIntro, dismissIntro] = useGiverIntro()
+  const place = useGiverPlace()
   // While a sheet covers the cards, they keep showing what was there; the change (dots filling,
   // a pill appearing) plays as the sheet leaves, where it can be seen.
   const [cardsView, setCardsView] = useState(view)
@@ -303,7 +305,7 @@ function GiverList({ session, view }: { session: GiverListSession; view: GiverLi
       session.stop()
       setConfirmForget(false)
       notify('Removed from this device. Open the link again to bring it back.')
-      navigate('/lists')
+      navigate(place.back ? place.back.href.replace(/^#/, '') : '/')
     } catch {
       setForgetting(false)
       notify('Could not remove the list. Please try again.')
@@ -325,8 +327,7 @@ function GiverList({ session, view }: { session: GiverListSession; view: GiverLi
       title={title}
       compactTitle
       intro={intro}
-      back="#/lists"
-      backLabel="Lists shared with me"
+      {...(place.back ? { back: place.back.href, backLabel: place.back.label } : {})}
       busy={view.status === 'loading' && !meta}
       actions={
         meta ? (
@@ -409,11 +410,14 @@ function GiverList({ session, view }: { session: GiverListSession; view: GiverLi
           <LockKeyhole aria-hidden="true" size={16} /> {OWNER_HIDDEN_NOTE}
         </p>
         {meta && view.status !== 'unpublished' ? <OpenListInApp topic={view.topic} /> : null}
-        <div>
-          <Button variant="ghost" size="md" onClick={() => setConfirmForget(true)}>
-            Remove from this device
-          </Button>
-        </div>
+        {place.canRemove ? (
+          <div>
+            <Button variant="ghost" size="md" onClick={() => setConfirmForget(true)}>
+              Remove from this device
+            </Button>
+          </div>
+        ) : null}
+        {place.footer}
       </section>
 
       <ClaimSheet request={request} session={session} onClose={closeSheet} />

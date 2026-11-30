@@ -21,7 +21,8 @@ import { expirationFor, expirationOf, isExpired } from '../protocol/build.ts'
 import { sanitizeEvent } from '../protocol/receive.ts'
 import { HIPPO_KIND } from '../protocol/slots.ts'
 import { stableStringify } from '../services/util.ts'
-import { parsePasskeyRow, readFrontIds, siteKeyFrom, type SiteKey } from '../owner/site-key.ts'
+import { readFrontIds, siteKeyFrom, type SiteKey } from '../owner/site-key.ts'
+import { parsePasskeyRow } from '../owner/passkeys.ts'
 import { recordSlotId, type AccountKeys } from './keys.ts'
 
 export type { Stamp }

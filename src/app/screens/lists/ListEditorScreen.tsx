@@ -42,6 +42,7 @@ import { dismissSiteGuide, needsSiteSetup } from '../../lib/site-reach.ts'
 import { canShareSheet, shareSheet } from '../../native/index.ts'
 import { formatEventDate, plural, summariseSync, type SyncSummary } from '../../lib/format.ts'
 import { SyncFeedback } from './SyncFeedback.tsx'
+import { FrontPageSwitch } from '../../owner/OwnerSettings.tsx'
 import './ListEditorScreen.css'
 
 // The guided screen before a first share is for the Android app only; the website never loads it.
@@ -489,6 +490,7 @@ function ListEditor({ list }: { list: SharedList }) {
           checked={list.showNotes}
           onChange={(e) => void change({ showNotes: e.target.checked }, e.target.checked ? 'Notes are shown.' : 'Notes are hidden.')}
         />
+        <FrontPageSwitch listId={list.id} shared={list.status === 'published' && !list.linkPending} />
       </section>
 
       <fieldset className="list-fieldset list-editor__wishes">

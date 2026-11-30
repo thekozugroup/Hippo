@@ -236,10 +236,15 @@ export interface ChecklistInput {
   recoverySaved: boolean
   /** Installing: left out where it is not possible on this device; done once Hippo runs installed or was installed. */
   install?: { possible: boolean; done: boolean }
+  /**
+   * The site's owner (0.2.0): `claim` while the owner id is made but the site does not report it yet,
+   * `passkey` for the owner until a passkey is added. Left out everywhere else.
+   */
+  owner?: { claim?: boolean; passkey?: boolean }
 }
 
 export interface ChecklistTask {
-  id: 'install' | 'wishes' | 'share' | 'recovery'
+  id: 'install' | 'wishes' | 'share' | 'recovery' | 'claim' | 'passkey'
   done: boolean
 }
 
@@ -253,6 +258,8 @@ export function setupChecklist(c: ChecklistInput): ChecklistTask[] | null {
     { id: 'wishes', done: c.wishes >= CHECKLIST_WISHES },
     { id: 'share', done: c.sharedLists > 0 },
     { id: 'recovery', done: c.recoverySaved },
+    ...(c.owner?.claim ? [{ id: 'claim' as const, done: false }] : []),
+    ...(c.owner?.passkey !== undefined ? [{ id: 'passkey' as const, done: c.owner.passkey }] : []),
   ]
   return tasks.every((t) => t.done) ? null : tasks
 }

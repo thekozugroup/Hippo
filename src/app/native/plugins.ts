@@ -30,6 +30,12 @@ export interface TouchFeedbackPlugin {
   perform(options: { kind: 'confirm' | 'toggle' | 'warning' }): Promise<void>
 }
 
+export interface BrowserPlugin {
+  /** Opens one of the site's https pages in the phone's browser, never in an app. Rejects with `blocked` for any other address. */
+  open(options: { url: string; siteHost: string }): Promise<void>
+}
+
 export const SharedText = registerPlugin<SharedTextPlugin>('SharedText')
+export const Browser = registerPlugin<BrowserPlugin>('Browser')
 export const PageFetch = registerPlugin<PageFetchPlugin>('PageFetch')
 export const TouchFeedback = registerPlugin<TouchFeedbackPlugin>('TouchFeedback')

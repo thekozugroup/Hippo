@@ -1,7 +1,8 @@
 // Settings keys the owner's features keep on this device. Signing out removes all of them, so a
 // device that signs out is no longer the site's owner.
 
-import { PASSKEYS_SETTING_KEY, SITE_SETTING_KEY } from './site-key.ts'
+import { SITE_SETTING_KEY } from './site-key.ts'
+import { PASSKEYS_SETTING_KEY } from './passkeys.ts'
 
 /** What this device last published as the front page: hash, expiry and the key it was signed with. */
 export const FRONT_STATE_KEY = 'frontState'

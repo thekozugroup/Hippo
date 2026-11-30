@@ -17,6 +17,7 @@ import './HomeScreen.css'
 import { SiteMovedNotice } from './account/SiteMovedNotice.tsx'
 import { useSiteMoved } from './account/site-moved.ts'
 import { useClockNoteShowing } from '../core/clockNote.ts'
+import { useOwnerTasks } from '../owner/owner-tasks.ts'
 
 const RECENT_SHOWN = 4
 const LISTS_SHOWN = 3
@@ -60,6 +61,7 @@ export function HomeScreen() {
   const moved = useSiteMoved(!loading && ownData)
   const clockShowing = useClockNoteShowing()
   const keptInStep = account?.signedIn === true && account.codeSaved
+  const ownerTasks = useOwnerTasks()
   const checklist =
     !loading && settings
       ? setupChecklist({
@@ -70,6 +72,7 @@ export function HomeScreen() {
           recoverySaved: account?.codeSaved === true,
           // Only phones and tablets are asked to install; the Android app is already installed.
           install: { possible: guide.canInstall && guide.handheld && !isNativeApp(), done: installed },
+          ...(ownerTasks ? { owner: ownerTasks } : {}),
         })
       : null
 

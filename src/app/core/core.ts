@@ -7,6 +7,8 @@ import { siteAddress } from '../lib/site-address.ts'
 import { clockFetch, isNativeApp } from '../native/index.ts'
 import { bootAccount, resumeAccount } from './account.ts'
 import { applySiteOverrideFromUrl } from '../screens/account/address.ts'
+import { applyOwnerOverrideFromUrl } from '../owner/site-owner.ts'
+import { bootOwner } from '../owner/owner-boot.ts'
 
 let instance: Core | null = null
 let retry: SyncRetry | null = null
@@ -49,6 +51,7 @@ export function getAppCore(): Core {
   if (!instance) {
     applyRelayOverrideFromUrl(window.location.href)
     applySiteOverrideFromUrl(window.location.href)
+    applyOwnerOverrideFromUrl(window.location.href)
     timeSync = startTimeSync()
     const core = createCore({ clock: timeSync })
     instance = core
@@ -58,6 +61,8 @@ export function getAppCore(): Core {
     retry = startSyncRetry(() => retryPendingSync(core))
     // Your Hippo account: loads its sync engine only on a signed-in device.
     bootAccount(core)
+    // The site's owner: keeps the front page and the passkey lockers current, on a device with a site key.
+    bootOwner(core)
   }
   return instance
 }

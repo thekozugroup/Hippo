@@ -52,6 +52,7 @@ import { AppScreen } from '../layout/AppScreen.tsx'
 import { CURRENCIES, IMPORTANCE_LABEL, moneyInputValue, parseMoneyInput, priceExample, safeUrl } from '../lib/format.ts'
 import { clearFormDraft, readFormDraft, writeFormDraft } from '../lib/form-draft.ts'
 import { isNativeApp, lookupOnDevice } from '../native/index.ts'
+import { useSiteRole, type SiteRole } from '../owner/site-owner.ts'
 import { resyncItem, resyncLists } from '../lib/sync.ts'
 import './ItemEditorScreen.css'
 
@@ -204,11 +205,16 @@ const FAILURE_TEXT: Record<'rate-limited' | 'other', string> = {
   other: 'Could not look up this link. You can add the title and picture yourself.',
 }
 
-/** Inside the Android app the page is read on the phone, and a price can come with it. */
+/** Inside the Android app the page is read on the phone; on the owner's site, by the site itself. Either way a price can come with it. */
 const DEVICE_TEXT = {
   pending: 'Reading the shop page\u2026',
   nothing: 'No name, picture or price found on this page. You can add them yourself.',
   failed: 'Could not read this page. You can add the details yourself.',
+} as const
+const SITE_TEXT = {
+  pending: 'Looking up the name, picture and price\u2026',
+  nothing: DEVICE_TEXT.nothing,
+  failed: 'Could not look up this page. You can add the details yourself.',
 } as const
 
 /** Words for what a lookup filled in. */
@@ -219,18 +225,35 @@ function filledText(patch: { title?: string; imageUrl?: string; price?: Money })
   return `Filled in the ${list}. Check it before saving.`
 }
 
+/** Which lookup this form uses: the phone (app), the owner's own site (website with the function), or the opt-in Microlink. */
+type LookupWay = 'device' | 'site' | 'microlink'
+
+async function lookupWay(role: SiteRole | undefined): Promise<LookupWay> {
+  if (isNativeApp()) return 'device'
+  if (role === 'owner') {
+    const { siteHasPreview } = await import('../owner/site-lookup.ts')
+    if (await siteHasPreview()) return 'site'
+  }
+  return 'microlink'
+}
+
+/** A typed link is looked up once the person stops typing for this long. */
+const TYPED_LINK_DELAY_MS = 900
+
 /**
- * Link lookup for the wish form. On the website it is the opt-in Microlink lookup; inside the
- * Android app the phone reads the shop page itself (on unless turned off in Settings), and an empty
- * price also counts as something to fill. `start` is called for a link the user just pasted or was
- * handed (never for one read from a saved wish), and only looks up when the setting is on
- * and the title or picture (or, in the app, the price) is still empty. The result fills empty fields only. A newer link, an
- * edit of the link field or leaving the screen cancels the lookup (its answer is dropped); nothing
- * is retried. With the setting off nothing is sent, and a pasted link without a picture gets one
- * quiet hint, once per device.
+ * Link lookup for the wish form, automatic where Hippo can do it without a third party: inside the
+ * Android app the phone reads the shop page itself (on unless turned off in Settings); on the
+ * website, for the site's owner, the site's own function reads it (on unless turned off); anywhere
+ * else it is the opt-in Microlink lookup. `start` is called for a link the person pasted, typed or
+ * was handed (never for one read from a saved wish). The result fills only the name, picture and
+ * price, and only those the person has not touched and that are still empty. A newer link, an edit
+ * of the link field or leaving the screen cancels the lookup (its answer is dropped); nothing is
+ * retried. With the lookup off nothing is sent, and a pasted link without a picture gets one quiet
+ * hint, once per device.
  */
-function useLinkLookup(f: FormState, setF: Dispatch<SetStateAction<FormState>>, prefilled: boolean) {
+function useLinkLookup(f: FormState, setF: Dispatch<SetStateAction<FormState>>, prefilled: boolean, touched: { current: Set<'title' | 'imageUrl' | 'price'> }) {
   const core = useCore()
+  const role = useSiteRole()
   const [note, setNote] = useState<LookupNote | undefined>()
   const [phase, setPhase] = useState<LookupPhase>('idle')
   const run = useRef<{ id: number; url: string | undefined; controller?: AbortController }>({ id: 0, url: undefined })
@@ -238,6 +261,10 @@ function useLinkLookup(f: FormState, setF: Dispatch<SetStateAction<FormState>>, 
   const latest = useRef(f)
   useEffect(() => {
     latest.current = f
+  })
+  const roleRef = useRef(role)
+  useEffect(() => {
+    roleRef.current = role
   })
 
   const cancel = () => {
@@ -247,10 +274,11 @@ function useLinkLookup(f: FormState, setF: Dispatch<SetStateAction<FormState>>, 
     setPhase('idle')
   }
 
-  const onDevice = isNativeApp()
   const start = (url: string, now: FormState, pasted: boolean) => {
-    const titleBlank = !now.title.trim() || now.title === guessTitleFromUrl(url)
-    if (!titleBlank && now.imageUrl.trim() && (!onDevice || now.price.trim())) return
+    const titleOpen = !touched.current.has('title') && (!now.title.trim() || now.title === guessTitleFromUrl(url))
+    const imageOpen = !touched.current.has('imageUrl') && !now.imageUrl.trim()
+    const priceOpen = !touched.current.has('price') && !now.price.trim()
+    if (!titleOpen && !imageOpen && !priceOpen) return
     if (run.current.url === url) return // one lookup per link, never a retry
     const id = run.current.id + 1
     run.current.controller?.abort()
@@ -258,11 +286,16 @@ function useLinkLookup(f: FormState, setF: Dispatch<SetStateAction<FormState>>, 
     run.current = { id, url, controller }
     setNote(undefined)
     void (async () => {
-      const on = onDevice ? await getPageLookupEnabled(core.db) : await getLinkPreviewEnabled(core.db)
+      const way = await lookupWay(roleRef.current)
       if (run.current.id !== id) return
-      // Turned off in the app's Settings: nothing is fetched and nothing is said.
+      const site = way === 'site' ? await import('../owner/site-lookup.ts') : undefined
+      // Microlink is asked only for the title or picture; the phone and the site also read a price.
+      if (way === 'microlink' && !titleOpen && !imageOpen) return
+      const on = way === 'device' ? await getPageLookupEnabled(core.db) : site ? await site.getSiteLookupEnabled(core.db) : await getLinkPreviewEnabled(core.db)
+      if (run.current.id !== id) return
+      // Turned off in Settings: nothing is fetched and nothing is said.
       if (!on) setPhase('off')
-      if (!on && onDevice) return
+      if (!on && way !== 'microlink') return
       if (!on) {
         if (pasted && !now.imageUrl.trim()) {
           const seen = await getSettings(core.db).then((st) => st.seen.linkPreviewHint !== undefined, () => true)
@@ -272,9 +305,15 @@ function useLinkLookup(f: FormState, setF: Dispatch<SetStateAction<FormState>>, 
         }
         return
       }
-      setNote({ kind: 'pending', text: onDevice ? DEVICE_TEXT.pending : 'Looking up the title and picture\u2026' })
+      const words = way === 'device' ? DEVICE_TEXT : way === 'site' ? SITE_TEXT : null
+      setNote({ kind: 'pending', text: words ? words.pending : 'Looking up the title and picture\u2026' })
       setPhase('pending')
-      const result = onDevice ? await lookupOnDevice(url, { db: core.db, signal: controller.signal }) : await lookupLinkPreview(url, { db: core.db, signal: controller.signal })
+      const result =
+        way === 'device'
+          ? await lookupOnDevice(url, { db: core.db, signal: controller.signal })
+          : site
+            ? await site.lookupViaSite(url, { db: core.db, now: core.now, signal: controller.signal })
+            : await lookupLinkPreview(url, { db: core.db, signal: controller.signal })
       if (run.current.id !== id || result.kind === 'cancelled') return
       setPhase(result.kind === 'found' ? 'filled' : result.kind === 'nothing-found' ? 'nothing' : result.kind === 'disabled' ? 'off' : 'failed')
       if (result.kind === 'found') {
@@ -282,9 +321,10 @@ function useLinkLookup(f: FormState, setF: Dispatch<SetStateAction<FormState>>, 
         const typedPrice = parseMoneyInput(prev.price, prev.currency)
         const patch = fillEmptyFields(
           {
-            title: prev.title === guessTitleFromUrl(url) ? '' : prev.title,
-            imageUrl: prev.imageUrl.trim(),
-            price: prev.price.trim() ? (typedPrice ?? { amount: 1, currency: prev.currency }) : undefined,
+            // A field the person touched counts as filled, whatever it holds.
+            title: touched.current.has('title') ? (prev.title.trim() || ' ') : prev.title === guessTitleFromUrl(url) ? '' : prev.title,
+            imageUrl: touched.current.has('imageUrl') ? (prev.imageUrl.trim() || ' ') : prev.imageUrl.trim(),
+            price: touched.current.has('price') || prev.price.trim() ? (typedPrice ?? { amount: 1, currency: prev.currency }) : undefined,
           },
           result.patch,
         )
@@ -297,9 +337,9 @@ function useLinkLookup(f: FormState, setF: Dispatch<SetStateAction<FormState>>, 
         const filled = filledText(patch)
         setNote(filled ? { kind: 'done', text: filled } : undefined)
       } else if (result.kind === 'nothing-found') {
-        setNote({ kind: 'done', text: onDevice ? DEVICE_TEXT.nothing : 'No title or picture found for this link. You can add them yourself.' })
+        setNote({ kind: 'done', text: words ? words.nothing : 'No title or picture found for this link. You can add them yourself.' })
       } else if (result.kind === 'failed') {
-        setNote({ kind: 'done', text: onDevice ? DEVICE_TEXT.failed : FAILURE_TEXT[result.reason === 'rate-limited' ? 'rate-limited' : 'other'] })
+        setNote({ kind: 'done', text: words ? words.failed : FAILURE_TEXT[result.reason === 'rate-limited' ? 'rate-limited' : 'other'] })
       } else {
         setNote(undefined)
       }
@@ -318,7 +358,7 @@ function useLinkLookup(f: FormState, setF: Dispatch<SetStateAction<FormState>>, 
   }, [])
 
   const hint = note?.kind === 'off-hint' ? OFF_HINT : note?.text
-  return { start, cancel, hint, phase }
+  return { start, cancel, hint, phase, pending: phase === 'pending' && note?.kind === 'pending' }
 }
 
 function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null }) {
@@ -365,8 +405,13 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setF((prev) => ({ ...prev, [key]: value }))
   const onLists = item ? lists.filter((l) => l.itemIds.includes(item.id)) : []
-  const lookup = useLinkLookup(f, setF, !item && Boolean(draft?.url))
+  // The name, picture and price the person typed or changed themselves: a lookup never replaces them.
+  const touched = useRef(new Set<'title' | 'imageUrl' | 'price'>())
+  const lookup = useLinkLookup(f, setF, !item && Boolean(draft?.url), touched)
   const startLookup = lookup.start
+  // A link typed by hand is looked up once the person pauses (a paste is looked up at once).
+  const typedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(typedTimer.current), [])
 
   /** FR-7: a pasted shop link fills the address and suggests a name. */
   const takeUrl = (text: string, pasted = false) => {
@@ -379,8 +424,31 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
   }
 
   const onPasteUrl = (e: ClipboardEvent<HTMLInputElement>) => {
+    clearTimeout(typedTimer.current)
     if (takeUrl(e.clipboardData.getData('text'), true)) e.preventDefault()
   }
+
+  /** A bare link pasted into the name field goes to the link field instead, and is looked up. */
+  const onPasteName = (e: ClipboardEvent<HTMLInputElement>) => {
+    const text = e.clipboardData.getData('text').trim()
+    if (!/^https?:\/\/\S+$/i.test(text) || f.url.trim()) return
+    if (takeUrl(text, true)) e.preventDefault()
+  }
+
+  const onTypeUrl = (value: string) => {
+    clearTimeout(typedTimer.current)
+    const typed = value.trim()
+    if (!/^https:\/\/[^\s/]+\.[^\s/]+/i.test(typed) || typed === (item?.url ?? draft?.url ?? '')) return
+    typedTimer.current = setTimeout(() => {
+      const url = stripTrackingParams(typed)
+      setF((prev) => ({ ...prev, title: prev.title.trim() ? prev.title : guessTitleFromUrl(url) }))
+      startLookup(url, latestForm.current, false)
+    }, TYPED_LINK_DELAY_MS)
+  }
+  const latestForm = useRef(f)
+  useEffect(() => {
+    latestForm.current = f
+  })
 
   const [addingCat, setAddingCat] = useState(false)
   const addCategory = async () => {
@@ -536,15 +604,19 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
           inputMode="url"
           autoComplete="off"
           placeholder="https://"
-          hint={lookup.hint ?? 'Paste a link and we will suggest a name.'}
+          hint={lookup.hint ?? 'Paste a link and we will fill in what the page says.'}
           value={f.url}
           maxLength={LIMITS.url}
+          aria-busy={lookup.pending || undefined}
+          data-lookup-pending={lookup.pending ? '' : undefined}
           onChange={(e) => {
             lookup.cancel()
             set('url', e.target.value)
+            onTypeUrl(e.target.value)
           }}
           onPaste={onPasteUrl}
           onBlur={() => {
+            clearTimeout(typedTimer.current)
             const typed = f.url.trim()
             if (!typed) return
             if (!f.title.trim()) takeUrl(f.url)
@@ -561,7 +633,11 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
           aria-required="true"
           value={f.title}
           maxLength={LIMITS.title}
-          onChange={(e) => set('title', e.target.value)}
+          onChange={(e) => {
+            touched.current.add('title')
+            set('title', e.target.value)
+          }}
+          onPaste={onPasteName}
           placeholder="What would you love?"
           {...err('title')}
         />
@@ -573,7 +649,10 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
           currency={f.currency}
           value={f.price}
           placeholder="Optional"
-          onChange={(e) => set('price', e.target.value)}
+          onChange={(e) => {
+            touched.current.add('price')
+            set('price', e.target.value)
+          }}
           {...err('price')}
         />
         <Select
@@ -689,7 +768,10 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
           placeholder="https://"
           value={f.imageUrl}
           maxLength={LIMITS.url}
-          onChange={(e) => set('imageUrl', e.target.value)}
+          onChange={(e) => {
+            touched.current.add('imageUrl')
+            set('imageUrl', e.target.value)
+          }}
           hint="Optional. Shown instead of the letter tile."
           {...err('imageUrl')}
         />

@@ -10,7 +10,9 @@ import { applyTheme, readStoredTheme } from './app/core/theme.ts'
 import { blockIfFramed } from './core/services/frame-guard.ts'
 import { isNativeApp, startNativeShell } from './app/native/index.ts'
 import { startStatusArea } from './app/layout/statusArea.ts'
-import { takeTransferFromLocation } from './app/lib/transfer-inbox.ts'
+import { holdTransferPayload, takeTransferFromLocation } from './app/lib/transfer-inbox.ts'
+import { takeFromAppLink } from './app/owner/handoff.ts'
+import { configuredOwnerId } from './app/owner/site-owner.ts'
 
 // GitHub Pages cannot send frame-ancestors, so refuse to run inside another
 // site's frame: show a message and start nothing (no database, no relays).
@@ -21,10 +23,15 @@ if (isNativeApp() || !blockIfFramed(window, document, window.location.href)) {
   applyTheme(readStoredTheme())
   // A transfer link (#/t/...): its secret leaves the address bar before anything else runs.
   takeTransferFromLocation()
+  // The Android app handing the owner to the browser to add a passkey (#/owner/from-app/...): the
+  // same device link, held the same way, with the passkey screen next.
+  const fromApp = takeFromAppLink()
+  if (fromApp) holdTransferPayload(fromApp)
   const core = getAppCore()
   handleStartupCapture()
-  // Likely a first run: paint the setup's background from the first frame and fetch setup now.
-  if (startBoot(core.db.name)) void import('./app/screens/onboarding/OnboardingScreen.tsx')
+  // Likely a first run: paint the setup's background from the first frame and fetch setup now. Not on
+  // a site with an owner, where a new visitor gets the owner's front page, never setup.
+  if (!configuredOwnerId() && startBoot(core.db.name)) void import('./app/screens/onboarding/OnboardingScreen.tsx')
 
   const root = document.getElementById('root')
   if (!root) throw new Error('Missing #root element')

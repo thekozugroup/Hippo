@@ -71,7 +71,8 @@ import {
   type RecordType,
 } from './records.ts'
 import { getAccountState, getDeviceId, RECOVERY_SAVED_SETTING_KEY, updateAccountState, type AccountState } from './state.ts'
-import { deletePasskeyRow, getSiteKey, listPasskeys, putPasskeyRow, putSiteKey } from '../owner/site-key.ts'
+import { getSiteKey, putSiteKey } from '../owner/site-key.ts'
+import { deletePasskeyRow, listPasskeys, putPasskeyRow } from '../owner/passkeys.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 /** A full fetch at least this often, so slots the sync servers lost are found and sent again. */

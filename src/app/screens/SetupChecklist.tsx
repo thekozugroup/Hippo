@@ -40,6 +40,8 @@ export function SetupChecklist({
     wishes: { title: 'Add three wishes', secondary: `${Math.min(wishes, CHECKLIST_WISHES)} of ${CHECKLIST_WISHES}`, href: '#/item/new' },
     share: { title: 'Share your list', secondary: 'Friends get a private link', href: draft ? `#/list/${draft.id}` : '#/list/new' },
     recovery: { title: 'Save your recovery code', secondary: 'Opens your wishlist on your other devices', href: '#/account/code' },
+    claim: { title: 'Finish making this site yours', secondary: 'Set your owner id on the site', href: '#/owner/claim' },
+    passkey: { title: 'Add a passkey', secondary: 'Sign in as the owner on a new browser', href: '#/owner/passkeys' },
   }
   return (
     <section className="app-stack app-stack--tight" aria-labelledby="setup-checklist">

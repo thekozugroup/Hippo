@@ -163,6 +163,21 @@ Not re-exported from `index.ts`, so the app's first download stays small: import
 | `new AccountSync(deps, { debounceMs?, onPending? })` | The engine: `start()` (watches local changes), `syncNow(fetch?)`, `stop()`, `subscribe`/`getStatus`. `runAccountSync(deps, options)` is one pass. |
 | `createTransfer(core, { siteBase, account })` | A device link (section 11 with the secret in the manifest); `receiveTransfer` then signs the device in (`signedIn`). |
 
+## The site's owner (`src/core/owner/`, PROTOCOL.md section 13)
+
+Not re-exported from `index.ts` either; the first screen needs only `owner-id.ts` (through `src/app/owner/site-owner.ts`).
+
+| Module and function | What it does |
+|---|---|
+| `owner-id.ts`: `encodeOwnerId(pubkey)`, `decodeOwnerId(text)`, `isOwnerId` | The owner id as `hippo1...` bech32m; decoding rejects typos, mixed case and non-points. |
+| `site-config.ts`: `parseSiteConfig(text)`, `resolveOwner(env, config)` | `hippo.config.json` and `HIPPO_OWNER`, with plain errors (`SiteConfigError`). Used by the build and the function. |
+| `site-key.ts`: `ensureSiteKey`, `replaceSiteKey`, `getSiteKey`, `setOnFrontPage` | The site key setting and the front page choice. |
+| `passkeys.ts`: `listPasskeys`, `addPasskeyRow`, `renamePasskey`, `deletePasskeyRow` | The passkey rows (a setting), checked on read. |
+| `service.ts`: `claimSite`, `replaceOwnerId`, `addPasskey`, `removePasskey`, `openLocker`, `signInAsOwner`, `peekAccountSite` | The owner's actions; `openLocker` and `peekAccountSite` write nothing. |
+| `front-page.ts`, `locker.ts` | Build, accept and fetch the front page and lockers (pure apart from `fetch*`). |
+| `owner-sync.ts`: `runOwnerSync(deps)` | One pass: front page, lockers, clean-up; re-signs near expiry. |
+| `request-auth.ts`: `previewAuthHeader`, `verifyPreviewAuth` | The signed request to the link preview function. |
+
 ## Other exports
 
 `resolveItemState`, `parseShareLink`, `extractSharePayload`, `isSafeHttpUrl` (check before rendering any URL as a link or image), `LIMITS`, `DEFAULT_RELAYS`, `MemoryTransport`/`MemoryNetwork`, `NostrTransport`, `createNostrTransportProvider`, `staticTransport`, `HippoDb`/`openDb`, and the model types.

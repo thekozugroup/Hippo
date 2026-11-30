@@ -24,6 +24,10 @@ const ROUTES: ReadonlyArray<[RegExp, string]> = [
   [/^\/account\/code$/, 'Your recovery code'],
   [/^\/t\/[^/]+$/, 'Opening a transfer link'],
   [/^\/site$/, 'Your Hippo site'],
+  [/^\/owner$/, 'Owner sign in'],
+  [/^\/owner\/claim$/, 'Make this site mine'],
+  [/^\/owner\/passkeys$/, 'Passkeys'],
+  [/^\/owner\/app$/, 'Open the Hippo app'],
   [/^\/design$/, 'Design gallery'],
 ]
 
