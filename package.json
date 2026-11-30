@@ -1,8 +1,16 @@
 {
   "name": "hippo",
   "private": true,
-  "version": "0.1.6",
+  "version": "0.2.0",
   "type": "module",
+  "sideEffects": [
+    "**/*.css",
+    "./src/main.tsx",
+    "./src/App.tsx",
+    "./src/test-setup.ts",
+    "./src/app/**",
+    "./src/ui/**"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",

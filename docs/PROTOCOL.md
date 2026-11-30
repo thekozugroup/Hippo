@@ -333,8 +333,12 @@ The secret is stored only in the device's database (settings key `account`, neve
 | `retired` | topic | every `RetiredList` field but `topic` (with `pending` secrets until the old link is cut off) |
 | `guest` | topic | `ownerPubkey`, `listSecret`, `relays`, `nickname`, `hiddenAt`, `claimTitles`, and `identity = { guestSecretKey, addedAt }` (so the gifts a person said they would get stay theirs on every device); `lastOpenedAt` stays on the device |
 | `profile` | `profile` | `ownerName`, `linkPreview`, `relays`, `setupDone`, `recoverySavedAt` |
+| `site` | `site` | `key` (`{ secretKey, createdAt }`, travelling together) and `front` (ids of lists I own on the front page), section 13 |
+| `passkey` | 16 bytes hex | `label`, `createdAt`, `credentialId`, `prf` (section 13.3) |
 
-Not synced: theme, install hints, the Android app's site address and shop-page setting, the device id, relay caches.
+`site` and `passkey` are new in 0.2.0. A device older than 0.2.0 does not know these types and ignores their events (section 12.5's validation rejects an unknown type), which changes nothing else for it. A device never deletes the `site` record because it has no site key itself (like the profile, it is only ever replaced).
+
+Not synced: theme, install hints, the Android app's site address and shop-page setting, the device id, relay caches, what this device last published as the front page and the lockers.
 
 Payload (encrypted with `contentKey`, associated data = the event's `d`):
 
@@ -412,3 +416,91 @@ A device signed in to one account refuses a device link for another (`other-acco
 | Anyone with the recovery code (or an unused device link within 15 minutes) | Everything in the account, and they can change it | Claims on the person's own lists (owner devices never fetch them) |
 
 Known limitations: relays keep the records only as long as they choose (a signed-in device or a backup file is the safety net); a device offline for longer than a tombstone lives (2 years) could bring back a deleted record; if the same shared list was opened separately on two devices before signing in, the earlier giver key is kept on both, and gifts marked with the other key stay counted but can no longer be changed; whoever had the old code still holds whatever a relay kept from before a code change.
+
+## 13. The site's owner
+
+From 0.2.0 a Hippo website can have an owner. Visitors see the lists the owner chooses and can say what they will get, as on a share link; only the owner can add or change anything. Without an owner everything works as in 0.1.6: every visitor keeps a wishlist of their own. There is still no server and no account in the usual sense: the owner is whoever holds the site key, and the site key travels inside the owner's Hippo account (section 12). Code: `src/core/owner/`, `src/server/`, `functions/`, `src/app/owner/`.
+
+### 13.1 Owner id and site key
+
+- The **site key** is a random secp256k1 key (32 bytes) made when the owner claims the site ("Make this site mine"). It is not derived from the recovery code, so changing the code (section 12.7) does not change the owner. It is stored as a setting (`site`: `{ secretKey, pubkey, createdAt, front }`, checked again on read), syncs as the account record `site` (section 12.3) and is in backup files (`site` in the export, from version 2; older versions ignore it). Merging a backup keeps a different site key already on the device; replacing takes the file's.
+- The **owner id** is the site key's x-only public key written as bech32m (BIP-350) with the prefix `hippo`: `hippo1` and 58 more characters. It is copy-paste safe (one case, no look-alike characters) and its checksum rejects any typo of up to four characters, a swapped pair and a wrong length. Parsing accepts one case only and surrounding spaces, and rejects any other prefix, a character outside the alphabet, a failed checksum, the wrong length or a key that is not a curve point.
+- **Where a site learns its owner**, in order: the build's environment variable `HIPPO_OWNER`, else the file `hippo.config.json` at the root of a copy of the repository: `{ "owner": "hippo1...", "android": { "package": "...", "certSha256": "..." } }` (both parts optional; `android` names the Android app for `/.well-known/assetlinks.json` when `HIPPO_ANDROID_PACKAGE` and `HIPPO_ANDROID_CERT_SHA256` are not set). The build refuses a malformed file or variable with one plain sentence. The original repository never contains this file; the copy updater never changes a copy's own (`scripts/hosting/README.md`).
+- The site publishes its owner id as `owner` in `hippo.json`. The website build embeds it. The Android app is built for one site: it embeds the id when the build knew it, and also reads its site's `hippo.json` through native HTTP after start (cached on the device, read again when older than 6 hours, and at once for a site chosen under Settings, Hippo site), so an app built before the claim learns it without a rebuild. `hippo.json` is hostile input: only a valid owner id is taken.
+- **Roles.** With no owner id, everyone is as before. With one, a device holding the site key whose public key is the owner id is the **owner**; every other device is a **visitor**. A visitor gets the front page at the site's address and the owner sign-in in place of every screen that adds or changes wishes, lists or settings. Share links (`#/l/...`) and lists shared with the visitor keep working. A wishlist made in the browser before the site was claimed stays on the device, with a way to save it as a backup file.
+- **Replace owner id**: a new site key, for a key that may have leaked. The front page under the old id is emptied (an empty event over its slot, retried until a relay accepts), every locker is rewritten, and the owner sets the new id on the site.
+- **Signing out** on a device (section 12.7) removes the site key and the passkey records from it, whether or not the wishes stay: that device is no longer the owner.
+- End-to-end tests cannot rebuild for each case, so on a loopback page `?owner=<owner id>` (or `?owner=none`) stands in for the built-in id for that tab, like `?site=` and `?relays=`.
+
+### 13.2 Front page
+
+The owner's devices keep one addressable event that tells visitors who the owner is and which lists the site shows.
+
+- Keys, from the owner id's public key with HKDF-SHA256, `salt = "hippo-front/v1"`, 32-byte outputs: `contentKey` (`info = "content"`) and `topic` (`info = "topic"`, hex). The slot is `d = "hippo-front:<topic>"`.
+- Event: kind `30078`, signed by the site key, exactly the tags `["d", ...]`, `["t", <topic>]` and `["expiration", ...]` (section 4's rule), content `encryptJson(contentKey, payload, d)` (section 2's envelope, padded):
+
+```ts
+interface FrontPayload {
+  v: 1
+  ownerName?: string            // max 40 characters, from the profile
+  lists: { name: string; link: string }[]   // at most 20; `link` is a share payload (section 3)
+  updatedAt: number
+}
+```
+
+- Only lists the owner turned on ("Show on this site's front page", off by default, per list) that are shared and whose current link a relay accepted are in it. The choice syncs in the `site` record (`front`).
+- **This is not secrecy.** Anyone can compute the keys from the public owner id; the encryption only keeps relays from indexing list names in plain text. A list on the front page can be opened by anyone who opens the site's address, as the owner was told when turning it on.
+- Visitors fetch `{ kinds: [30078], authors: [ownerPubkey], "#t": [topic] }` from the default relays and the device's own, and accept an event only if it passes section 5 rule 1 (shape, fresh copy, signature), is kind 30078 by the owner id, has exactly one `t` and one `d` with the values above, at most one unexpired `expiration`, content within 65,536 characters, decrypts with the slot as associated data, and validates strictly (every list link decodes exactly as a share link). The newest valid event wins (section 5 rule 8). An empty event means "no front page". No relay answering, relays answering with nothing, one list (the list is the page), several (a chooser) and none each have their own screen; the owner sign-in is always offered.
+- Claims, chip-ins and "bought" on a front page list are ordinary giver actions (sections 4 to 6). The owner's devices own those lists, so they never fetch the claims (FR-25, FR-17).
+- Upkeep: any device with the site key rewrites the event when its content changes (lists chosen, a list shared or stopped, the owner's name, a new owner id) and re-signs it when it expires within 60 days (section 8). It remembers what it last published (a hash, `created_at` and expiry) per device.
+
+### 13.3 Passkeys and lockers
+
+A passkey signs a new browser in as the owner without the recovery code and without a server.
+
+- **The passkey**: WebAuthn, made in the browser at the site's own address, `rp.id` = the site's host (when the website runs at another address of the same site, passkey steps send the person to the site's address); discoverable (`residentKey: "required"`), `userVerification: "required"`, a random user handle per passkey (so a provider never replaces one Hippo passkey with another), and the PRF extension with Hippo's fixed salt `SHA-256("hippo-passkey-prf/v1")`.
+- **PRF detection**: some authenticators return the PRF output when the passkey is made, some only report `prf.enabled` and return it on use, some have no PRF. Without an output at creation the new passkey is used once to get it. Without PRF either way the person is told plainly, nothing is kept, and the browser is asked to forget the new passkey where it supports that (`PublicKeyCredential.signalUnknownCredential`).
+- **Locker keys**, from the 32-byte PRF output with HKDF-SHA256, `salt = "hippo-locker/v1"`: `wrapKey` (`info = "wrap"`), a signing key (`info = "sign"`, then `sign/1`, ... as in section 12.1) and `topic` (`info = "topic"`, hex). The slot is `d = "hippo-locker:<topic>"`.
+- **The locker**: kind `30078`, signed by the locker key, the three usual tags, content `encryptJson(wrapKey, { v: 1, account: <account secret, 16 bytes hex>, site: <site key, 32 bytes hex>, at: <ms> }, d)` (padded, associated data = the slot), expiration and re-signing as section 4 and 8. Its author key and topic come from the PRF output alone, so nothing about a locker links it to the account, the site or another locker for an observer.
+- **Records**: per passkey, the account record `passkey` holds a label, when it was made, its credential id and its PRF output, so any signed-in device with the site key can rewrite its locker: when it expires within 60 days, and when the account secret (a recovery code change) or the site key (a new owner id) changes. Several passkeys are allowed (at most 20), for example one in Google Password Manager and one in iCloud Keychain. Removing one deletes its record and replaces its locker with an empty event (retried until a relay accepts). Passkey records are not in backup files.
+- **Signing in with a passkey**: the passkey's PRF output gives the locker keys; the device fetches the locker (author and topic filter), accepts it only after the same checks as 13.2 (with the locker key as author), opens it, checks that the site key's public key is this site's owner id, and only then signs in to the account (section 12.6) and stores the site key, so the device is the owner before its first sync. A passkey without a locker, one for another Hippo's site key, or a device signed in to another account changes nothing and says so. The browser then stays signed in until "Sign out on this device"; there is no per-session lock.
+- **Other ways in**: the recovery code (the device first reads the account's `site` record from the relays and signs in only when it owns this site) and a device link from a signed-in device (section 12.6) also make a device the owner. Anyone who holds the recovery code is the owner.
+
+### 13.4 The link preview function
+
+A site on Vercel has one stateless function, `/api/preview` (source `src/server/preview.ts` and `functions/`, committed as one bundle `api/preview.js`). It fetches a shop page for the owner and returns its name, picture and price, read by the same code as the app (`metadataFromHtml` in `page-metadata.ts`, with a DOM-free reader, `html-lite.ts`, whose answers are tested equal to `DOMParser`'s on the fixtures).
+
+- **Who it answers**: without an owner id (13.1; the function reads `HIPPO_OWNER`, else `hippo.config.json`) it answers 404 to everything. A `GET` answers `{ "service": "hippo-preview", "v": 1 }`, which is how the app knows the function is there (a static host answers something else, and the website then offers the opt-in Microlink lookup as before). A `POST` must carry `Authorization: Nostr <base64 of a signed event>`:
+
+| Part | Rule |
+|---|---|
+| kind | `27235` (the NIP-98 HTTP Auth shape), empty content |
+| author | the owner id's public key (the site key signs) |
+| `u` tag | the function's address; its path must equal the request's (the host is not compared: one deployment answers on several hosts) |
+| `method` tag | `POST` |
+| `payload` tag | hex SHA-256 of the request body exactly as sent (`{"url": "<cleaned link>"}`), which binds the shop link |
+| `created_at` | within 60 seconds of the function's clock, either way |
+
+  Anything else is refused (401, or 403 for another author) without any fetch. A captured request can be replayed only for the same link within that minute.
+- **What it fetches**: the link cleaned as for every lookup (https, public host, tracking parameters and fragment removed), then: https only, port 443, no user name or password; a public host name (no IP literal, no `localhost`, `.local` and similar); every address the name resolves to must be public (IPv4: no this-network, private, loopback, carrier-grade NAT, link-local including the cloud metadata address, IETF and documentation blocks, benchmarking, multicast, reserved or broadcast; IPv6: global unicast `2000::/3` only, without 6to4, Teredo, documentation, ORCHID and benchmarking, and a mapped or NAT64 address judged by its IPv4 part); the connection goes to the address that was checked (no second DNS lookup); at most 5 redirects, each checked the same way; 8 seconds for all of it; at most 1.5 MB read; only `text/html` or `application/xhtml+xml`; no cookies sent or kept; a fixed user agent (`HippoLinkPreview/1.0` with the project's address) that says nothing about the person.
+- **What it answers**: the same result the app's own lookup gives (`found` with a patch, `nothing-found`, `invalid-url`, `failed` with a reason), `Cache-Control: no-store`. The browser checks it again like any other input and fills only the fields the person has not touched.
+
+### 13.5 Between the browser and the Android app
+
+WebAuthn does not run inside the app's WebView for the site's host, so passkey steps happen in the phone's browser, and the account crosses with the device link (section 12.6: one use, 15 minutes, confirmed with a tap on the receiving side).
+
+- **Browser to app** ("This is my Hippo" or "Owner sign in" in the app): the app opens `<site>#/owner/app` in the browser (through a native call that hands the address only to a browser app, never back to Hippo). There the person signs in with their passkey if needed and taps "Open the Hippo app". That is an Android intent link that names the app's package and carries `hippo://open/t/<payload>`; the app confirms and signs in, and stays signed in.
+- **App to browser** (adding a passkey from the app): the app makes a device link for the site and opens `<site>#/owner/from-app/<payload>` in the browser. The page takes the payload out of the address before anything renders (as for `#/t/`), the person confirms the sign-in, and the passkey screen opens.
+- **What another app could get.** Any app can register the `hippo:` scheme. A plain `hippo://open/t/...` link would let such an app receive the device link and, within 15 minutes, read and change the whole account and act as the owner. Hippo therefore never hands a device link to the app through a plain `hippo:` link: the hand-off is always an intent link with the package named, which Android delivers only to the installed app with that package (if it is not installed, the browser stays on the page). A verified https App Link would bind the app's signing certificate as well, but Chrome does not hand a link to an app when the page that opens it is on the same site, which this always is, so it is not used for the hand-off. The remaining limit: a different app installed under Hippo's package name (only possible when the real app is not installed) would receive it. In the other direction the app opens the site only in a browser (an intent with a browser selector), and an incoming `hippo://open/t/...` from another app still needs the person's confirmation before anything is written.
+
+### 13.6 Who can see what
+
+| Who | Can see | Cannot see |
+|---|---|---|
+| Relay operator | Everything in section 12.8; one more key per site (the front page's author, the owner id) and its encrypted front page; one key and topic per passkey locker, with padded ciphertext; when each changes | Which locker belongs to which site or account; any locker's content |
+| Anyone who knows the site's address | The owner id (in `hippo.json`); the front page: the owner's name, the names of the lists on it and those lists, with every claim and chip-in on them (as anyone with their links) | Lists that are not on the front page; the owner's wishlist; anything in the account |
+| A visitor of the site | The same, and their own claims | Who they are to the owner, unless they give a nickname |
+| Someone with the passkey (unlocked) | The account and the site key: they are the owner | Claims on the owner's lists (owner devices never fetch them) |
+| Someone with the recovery code, a device link in its 15 minutes, or a backup file | The account (the backup file: everything but the account secret), and the site key: they are the owner | The same |
+| Vercel and the shop, when the owner adds a link on the website | The shop link (Vercel: in its request logs), the request from Vercel's servers | The owner's wishlist, the account, anything else |
+| The site's function | The shop link and the page | Anything else; it keeps nothing |

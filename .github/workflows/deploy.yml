@@ -44,6 +44,9 @@ jobs:
       - run: npm run test:e2e
         env:
           HIPPO_SITE_URL: ${{ steps.pages.outputs.base_url }}
+          # The site's owner id (README, "Make this site yours"), if set as a repository variable.
+          # hippo.config.json in the repository works too.
+          HIPPO_OWNER: ${{ vars.HIPPO_OWNER }}
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: dist

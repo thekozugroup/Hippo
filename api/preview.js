@@ -3887,10 +3887,6 @@ function parseHtmlLite(html) {
 	}
 	return new LiteDocument(elements);
 }
-// src/core/protocol/slots.ts
-var ID = "[0-9a-f]{32}";
-new RegExp(`^item:(${ID})$`);
-new RegExp(`^claim:(${ID})$`);
 // src/core/protocol/receive.ts
 var MAX_TAGS = 16;
 var MAX_TAG_VALUE = 512;

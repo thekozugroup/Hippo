@@ -14,6 +14,7 @@ People put their own copy of Hippo online with the "Deploy with Vercel" button (
 - A copy made with the button is a new private repository with one commit, authored by the owner, sharing no history with this one, and without `.github/` (Vercel leaves it out). So nothing runs in a copy until its owner adds a workflow.
 - A workflow's `GITHUB_TOKEN` cannot create or change files under `.github/workflows/`, and its pushes start no other workflow. The updater never writes under `.github/`. Vercel's Git integration still deploys the push; GitHub Pages copies have a `workflow_run` trigger in `deploy.yml` for it.
 - Vercel's Hobby plan deploys a commit to a private repository only when the Hobby team's owner authored it (<https://vercel.com/docs/git#using-hobby-teams>). So update commits are authored and committed as the copy's owner, never as a bot.
+- A copy may have its own settings file, `hippo.config.json`, at the top of the repository: the site's owner id and, optionally, its Android app (README, "Make this site yours"; PROTOCOL.md section 13.1). The original never has one (CI checks), so the file is always the copy's own.
 
 ## The channel
 
@@ -26,15 +27,15 @@ Everything a copy runs comes from `stable`. Before merging a change to this fold
 1. Refuses to run in the original repository, with uncommitted changes, or without the fetched channel.
 2. Finds the base: the version of the original the copy was last in step with.
    - The marker file `.hippo/upstream` (`commit <id>`), written by every update.
-   - Otherwise it walks back along the copy's own history (newest first, bounded) and takes the first commit whose files, ignoring `.github/` and `.hippo/`, equal a version in the channel's history, then in `main`'s (a copy made from a commit that had not reached `stable` yet).
+   - Otherwise it walks back along the copy's own history (newest first, bounded) and takes the first commit whose files, ignoring `.github/`, `.hippo/` and `hippo.config.json`, equal a version in the channel's history, then in `main`'s (a copy made from a commit that had not reached `stable` yet).
    - Otherwise, for a fork, the merge base of the copy and the channel.
    - Otherwise it stops (exit 4) and explains the two ways out: write the starting commit into `.hippo/upstream`, or run with "Replace my copy with the original".
 3. Base equals the channel's tip, or is newer: up to date, no commit.
-4. Builds the new files without touching the working folder. Every tree used has the copy's own `.github/` and `.hippo/` put in place of the original's, so those never change.
+4. Builds the new files without touching the working folder. Every tree used has the copy's own `.github/`, `.hippo/` and `hippo.config.json` put in place of the original's, so those never change. Adding `hippo.config.json` therefore does not count as an edit of the copy: a copy with only that file of its own is still updated as an exact copy.
    - Untouched copy (its files equal the base's): the new files are exactly the channel's tip. Deletions and renames follow.
    - Customised copy: a real three-way merge, `git merge-tree --write-tree --merge-base=<base>` of the copy and the tip, on throwaway commits. It works without shared history, detects renames and handles binary files. A clash changes nothing, exits 2, and lists the files with how to merge by hand or replace.
-   - Replace switch: the channel's tip, discarding the copy's own changes outside `.github/`.
-5. Adds `.hippo/upstream`, checks again that `.github/` is unchanged, and makes one commit: "Update Hippo to <version> (<short id>)" with the original's commit subjects since the base (at most 15, without WIP commits and commits that only touched `.github/`). Author and committer are the author of the copy's oldest commit that is not the original's (for a button copy, its root commit); `HIPPO_AUTHOR_NAME`/`HIPPO_AUTHOR_EMAIL` override it, and the person running the workflow is the last resort.
+   - Replace switch: the channel's tip, discarding the copy's own changes outside `.github/` and `hippo.config.json`.
+5. Adds `.hippo/upstream`, checks again that `.github/` and `hippo.config.json` are unchanged, and makes one commit: "Update Hippo to <version> (<short id>)" with the original's commit subjects since the base (at most 15, without WIP commits and commits that only touched `.github/`). Author and committer are the author of the copy's oldest commit that is not the original's (for a button copy, its root commit); `HIPPO_AUTHOR_NAME`/`HIPPO_AUTHOR_EMAIL` override it, and the person running the workflow is the last resort.
 6. Pushes with a plain push. A refused push (the branch moved, or it is protected) restores the local branch and exits 3: run again.
 
 Every outcome is printed and written to `$GITHUB_STEP_SUMMARY`. A failed run makes GitHub email the owner, so failure messages say what to do in plain words.

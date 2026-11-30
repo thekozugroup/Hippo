@@ -5,6 +5,7 @@ A private gift registry with no server, named after "I Want a Hippopotamus for C
 Keep one private wishlist. Link items from it into shared lists for each occasion. Send a list to family and friends as a link. They mark items as taken or chip in toward larger ones, and you see none of it until they tell you.
 
 - No sign-up and no password, for you or for the people you share with. An optional 13-word recovery code keeps your wishlist in step on your own devices.
+- Your own copy can be yours: visitors to its address see the lists you choose and can claim or chip in, and only you can add, signed in with a passkey (see [Make this site yours](#make-this-site-yours)).
 - No backend. Hippo is a static web app. Your wishlist lives on your device.
 - End-to-end encrypted sharing. Shared lists and claims are stored as ciphertext on public relays; the key is in the link you send.
 - Installable. Your browser installs Hippo as an app with its own icon. Setup shows the steps for your phone or computer, and Settings has them under Install Hippo. On Android there is also an app (see [Android app](#android-app)), built from the same code.
@@ -48,7 +49,8 @@ Hippo also comes as an Android app. It is the same app as the website, inside a 
 
 What the app adds:
 
-- Hippo is in Android's share sheet from the start. In a shop or browser, tap Share, then Hippo, and Add a wish opens with the link.
+- Hippo is in Android's share sheet from the start. In a shop or browser, tap Share, then Hippo, and Add a wish opens with the link. It also publishes a sharing shortcut, so Android can show Hippo in the row of suggestions at the top of the share sheet (Android decides when; it may take a few shares). Links shared as any kind of text work.
+- On a site with an owner it asks once, at the first start, whether this is your Hippo or you are here to see the list. The owner confirms the app once in the phone's browser with their passkey; the app then stays signed in (see [Make this site yours](#make-this-site-yours)).
 - It reads the name, picture and price of a shop page itself, on your phone, and fills the fields you left empty. Nothing is sent to anyone else. You can turn this off in Settings, under Shop pages.
 - The Back button and the back gesture close an open sheet first, then go back.
 - It draws under the status and navigation bars, has a splash screen and its own icon, and gives light haptic feedback when a gift is marked, a switch is turned or a deletion is confirmed (not under reduced motion, and not when touch feedback is off in Android settings).
@@ -194,7 +196,32 @@ The project has a `vercel.json`, so Vercel needs no settings. It builds the norm
 | `Permissions-Policy` | Turns off camera, microphone, location, payment, USB, Bluetooth, serial, HID, motion sensors and the topics API |
 | `Cache-Control` | Files in `assets/` are cached for a year, because their names change with each build. `sw.js`, `manifest.webmanifest` and `hippo.json` are always checked again. |
 
+It also has one function, `api/preview.js` (served as `/api/preview`), for the owner's link lookup (see [Make this site yours](#make-this-site-yours)). Until the site has an owner it answers "not found" to everything, and it needs no settings.
+
 The site's public address is taken from Vercel's production address (`VERCEL_PROJECT_PRODUCTION_URL`) when the build is the production one, so link previews and `hippo.json` carry it. To use another address, set `HIPPO_SITE_URL` under **Settings**, **Environment Variables** in Vercel. Preview builds, made for branches, never name themselves as the site. If you change the policy in `vite.config.ts`, change it in `vercel.json` too. A test fails when they differ.
+
+### Make this site yours
+
+By default anyone who opens your Hippo address gets a wishlist of their own there. Once the site has an owner, it shows visitors the lists you choose, they can say what they will get or chip in, and only you can add or change wishes. Nothing extra runs and nothing costs money: the owner is whoever holds a key that your Hippo account keeps (PROTOCOL.md section 13).
+
+1. Open your site in a browser, go through setup or skip it, and open **Settings**. Under **Your site** choose **Make this site mine**, then press **Make this site mine**. Hippo turns on your Hippo account if it is not on yet and shows your **owner id**, a line that starts with `hippo1`. Press **Copy owner id**.
+2. Put the owner id into your site. Choose one way:
+   - **Vercel**: open your project, **Settings**, **Environment Variables**. Add `HIPPO_OWNER` with the owner id as its value, for Production. Then **Deployments**, the menu next to the latest one, **Redeploy**.
+   - **Your copy of the repository** (also for GitHub Pages): add a file `hippo.config.json` at the top of the repository containing `{ "owner": "hippo1..." }` with your owner id, and commit it. Your host builds and publishes the site again. Automatic updates keep this file.
+3. Back on the Make this site mine screen, wait until it says **This site reports your owner id** (it checks every 15 seconds; **Check now** checks at once). The title changes to **This site is yours**.
+4. Press **Add a passkey**. Give it a name, for example where it is saved (Google Password Manager, iCloud Keychain), and press **Add a passkey**. Your phone or computer asks for your fingerprint, face or screen lock. Add one passkey for each passkey provider you use. If your provider cannot unlock Hippo (it lacks the PRF feature), Hippo says so and keeps nothing.
+5. Choose what visitors see: open a list (**Lists**), share it, and turn on **Show on this site's front page**. Anyone who opens your site's address can then see that list. With one list on the front page it opens straight away; with several, visitors choose; with none, they see that nothing is shared yet. Share links keep working for every list.
+6. On another browser, open your site and choose **Owner sign in**, then **Sign in with my passkey**. That browser stays signed in until you choose **Sign out on this device** in Settings. Your recovery code and **Add a device** also sign you in.
+7. The Android app: on its first start for your site it asks **This is my Hippo** or **I'm here to see the list**. Choose **This is my Hippo**, then **Confirm in the browser**. In the browser, sign in with your passkey if asked, press **Make the link**, then **Open the Hippo app**, and confirm in the app. The app stays signed in. An app built before you set the owner id learns it from your site within a few hours, or at once after **Settings**, **Hippo site**, **Check and use**.
+
+Good to know:
+
+- **The owner id is public** (your site's `hippo.json` shows it). What makes you the owner is the key behind it, which only your signed-in devices, your passkeys and your backup files hold. If one of those may have leaked, use **Replace owner id** on the same screen and set the new id on your site.
+- **Anyone who has your recovery code is the owner**, as is anyone with an unlocked passkey of yours or a device link in its 15 minutes. A backup file holds the site key too.
+- **The front page is not secret.** Its contents are encrypted on the relays, but with a key anyone can work out from the owner id; this only keeps relays from indexing list names. Put a list there only if anyone with the site's address may see it.
+- **A visitor's own old wishlist** (made in that browser before the site had an owner) stays on their device, and they can save it as a backup file.
+- **Link lookup on Vercel.** Your site also runs one small function, `/api/preview`, that opens a shop page for you when you add a link, and fills in its name, picture and price. It answers only requests signed with your owner key, refuses private and internal addresses, and keeps nothing. The shop sees a request from Vercel, and Vercel's logs can show the link. On GitHub Pages there is no function, and the opt-in Microlink lookup stays as before.
+- **To undo**, remove `HIPPO_OWNER` (or `hippo.config.json`) and redeploy. Everyone then gets their own wishlist again, as before.
 
 ### Connect the Android app to your site
 
@@ -301,6 +328,8 @@ GitHub switches off scheduled workflows after 60 days without any activity in th
 - **Android app.** The app asks for one permission, Internet. Its content policy is the website's without the parts it does not use (no service worker, no manifest, no Microlink). WebView debugging is off in release builds, and Capacitor's logging is off in every build, so share links and shared text never reach the device log. Reading a shop page fetches only `https` pages on public hosts, checks every redirect and every address the host name resolves to (no loopback, private, link-local or reserved ranges), stops after 8 seconds and 1.5 MB, sends no cookies, and reads only HTML. The page is parsed without running it, and only the name, picture and price are kept, validated like any other input. One limit: a host that gives a different DNS answer to the check and to the connection is not caught. Android's cloud backup and device-to-device transfer leave Hippo's data out.
 - **Adding a device with a device link** (Settings, Your devices, Add a device) sends everything a backup file holds, and the account's secret, encrypted with a random key that exists only in the link, to the same public relays as your lists, where it expires after 15 minutes. **Anyone who opens the link in those 15 minutes can read and change your wishlist and your lists**, so send it only to yourself. The receiving device checks every part (signature, order, length, a hash of the whole) and the backup inside with the same validation as a backup file, shows what it found and writes nothing until you confirm; it merges and never replaces lists already there. Once it has the data it asks the relays to delete the parts and overwrites them, so the link cannot be used again; Cancel link does the same. Backups larger than 2 MB after compression must be moved with a file. Details: `docs/PROTOCOL.md` sections 11 and 12.
 - **Removing a list shared with you** hides it on this device but keeps your guest key, so opening the link again lets you change or take back what you said you would get. Backups include hidden lists.
+- **The site's owner** (0.2.0). A passkey signs a browser in without a server: the passkey's PRF output (which only that passkey, unlocked, can produce) opens a "locker" on the relays that holds your account and site key, encrypted with a key only that output gives. A locker's key and address come from the passkey alone, so nothing on a relay links it to you or your site. A browser signs in only after checking that the site key in the locker matches the site's owner id. The Android app is confirmed in the phone's browser and receives your account through a device link inside an Android intent link that names the app's package, so Android gives it only to the installed Hippo app, never to another app that registers the `hippo:` scheme; the app still asks you to confirm. Details and limits: PROTOCOL.md section 13.
+- **The link preview function** checks a signed request (your site key, the function's path, the method, a hash of the body with the link, and a time within a minute) before it fetches anything; then only `https` on port 443, public host names whose every address is public (no private, loopback, link-local or cloud metadata addresses), the connection pinned to the address it checked, at most 5 redirects each checked again, 8 seconds, 1.5 MB, HTML only, no cookies, and a fixed user agent. Without an owner id it answers 404 to everything.
 
 ## Develop
 
@@ -315,6 +344,7 @@ npm run typecheck
 npm run build      # production build in dist/
 npm run test:e2e   # end-to-end tests in Chromium (builds first)
 npm run test:hosting  # the copy updater, against throwaway Git repositories
+npm run build:function  # rebuild api/preview.js (the link preview function) after changing its sources
 npm run relay-health  # test the default relays (needs internet)
 npm run android:apk   # Android debug APK (see Android app)
 ```
@@ -339,6 +369,7 @@ Source layout:
 | Pasting a link | A title guessed from the link | None |
 | Pasting a link or using the share sheet, with Link lookup turned on | Title and picture looked up for you | Microlink, see security notes |
 | Android app: the share sheet or a pasted link | Title, picture and price, read from the shop page by your phone | None |
+| Your own site on Vercel, signed in as its owner: a pasted or typed link | Title, picture and price, read by your site's own function | Vercel (it runs the function; see Make this site yours) |
 
 The bookmarklet and the Shortcut run inside the page you are viewing, so they can read its picture and price. They hand these to Hippo in the address, and no other site is contacted. This is the method that works without any third party. A static site cannot read another site's page by itself, which is why the other methods need either the sharing app's help or the optional Link lookup.
 

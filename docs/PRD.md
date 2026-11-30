@@ -2,7 +2,9 @@
 
 Hippo is a gift registry named after "I Want a Hippopotamus for Christmas". A person keeps one private wishlist, links items from it into shared lists, and sends each shared list to family and friends as a link. Givers mark items as taken or pledge part of the cost. The list owner does not see any of that.
 
-Status: v1 in development. License: MIT.
+From 0.2.0 a person who runs their own copy can make it theirs (section 4.7): visitors to the site's address see the lists the owner chooses and can claim or chip in, and only the owner, signed in with a passkey, the recovery code or another device, can add or change anything.
+
+Status: v1 in development (0.2.0). License: MIT.
 
 ## 1. Goals
 
@@ -19,7 +21,8 @@ Status: v1 in development. License: MIT.
 - Accounts in the usual sense (a server that holds them, email, passwords, resets), notifications by email or push. "Your Hippo account" (FR-6d) is only a secret the person keeps.
 - Price tracking, affiliate links, store integrations.
 - App-store distribution. Hippo is an installable PWA, and an Android app built from the same code (FR-10d) that is published as an APK on GitHub Releases. There is no iOS app.
-- Automatic fetching of product pages by the website itself (not possible from a static site because of CORS). On the website the only automatic lookup is the opt-in link preview in FR-10a, which asks a third-party service. The Android app reads the page on the phone instead (FR-10e).
+- Automatic fetching of product pages by a static website (not possible because of CORS). On a static host the only automatic lookup is the opt-in link preview in FR-10a, which asks a third-party service. The Android app reads the page on the phone instead (FR-10e), and a site on Vercel with an owner reads it with its own function, for the owner only (FR-35).
+- Roles other than owner and visitor, per-session locks, native passkeys in the Android app, and any database.
 
 ## 3. Personas
 
@@ -28,6 +31,8 @@ Status: v1 in development. License: MIT.
 | Owner | Capture wants quickly, organise them, share selected items per occasion, stay unspoiled |
 | Giver | Open a link, see what is wanted and what is still available, claim or chip in, undo |
 | Self-hoster | Press one button (Vercel) or fork and enable Pages, and have a working instance with no secrets or configuration; add one file to have it update itself; then point the Android app at it |
+| Site owner | Their own copy at their own address: visitors land on their list, only they can add (with a passkey on any new browser), the Android app built for their site confirms them once |
+| Visitor | Open the owner's site address and see the list at once, claim or chip in, never be asked to set anything up |
 
 ## 4. Functional requirements
 
@@ -59,6 +64,7 @@ Status: v1 in development. License: MIT.
 - FR-10e Reading shop pages (Android app only, on by default, a switch in Settings under Shop pages with the sentence "Hippo opens the shop page from your phone to read its name, picture and price; nothing is sent to anyone else."). For a link that was pasted, shared or prefilled, when the name, picture or price is empty, the phone fetches the page itself: `https` and public hosts only, every redirect and every resolved address checked, 8 seconds, 1.5 MB, no cookies, HTML only. Open Graph and product meta tags and JSON-LD `Product`/`Offer` data are read from an inert parsed copy, validated like any other input, and fill only empty fields; a newer link cancels the lookup. Microlink (FR-10a) is not offered in the app.
 - FR-10f Hippo site in the app: the website the app's links point at defaults to `HIPPO_SITE_URL` and can be changed at run time (Settings, Hippo site). An address is used only after the app has fetched its `hippo.json` through native HTTP and found a compatible Hippo site; its relays are adopted unless the person set their own. Before a list link is shown the app checks once per session that the site answers and says so beside the link when it does not; sharing is never blocked.
 - FR-10g Connect the app to a site. The two ways to point the app at a Hippo website are one component with two choices: "I have a Hippo site" (type the address, with or without `https://`; spaces and a page name are dropped; the check in FR-10f runs and its specific error is shown under the field; the host that was connected is named) and "Set one up, free, about two minutes" (three short steps and a button that opens the Vercel setup page for this project in the phone's browser; the person comes back and types the address). It is shown (a) before the link when the owner shares a list for the first time and the built-in site does not answer or none is set, after which sharing continues at once, with "Share anyway" to carry on with the not-reachable note, and (b) under "I already use Hippo", "Use my own Hippo site" and Settings, Hippo site. Adding wishes is never blocked. The setup page address and the project address come from one constant (`src/app/lib/hosting.ts`), so a fork can change them. The app's own screens say "your Hippo site", "web address" and "put it online". On the website there is nothing to connect: Settings, in the Deployment checks area, has one link, "Host your own copy of Hippo".
+- FR-10h Automatic link fill: in the wish form, a link that is pasted (in the link field, or a bare link pasted into the name field), typed (once the person pauses) or handed over is looked up at once, with a visible "looking up" line, and fills only the name, picture and price, and only fields the person has not touched. One lookup per link, no retries, a quiet line when nothing was found. Where it is looked up: the phone (Android app, FR-10e, on by default), the site's own function (website, for the site's owner where the site has it, FR-35, on by default), else the opt-in Microlink lookup (FR-10a). Before 0.2.0 it was not automatic on the website because Microlink is off by default, a typed link waited for the field to lose focus, and a link pasted into the name field was not noticed.
 - FR-10a Link preview (opt-in, off by default). For a wish added by pasting a link or through the Android share sheet, Hippo can ask one third-party service (Microlink, `api.microlink.io`) for the page's title and picture. It runs only after the user turns it on in Settings, sends only the link (tracking parameters and fragment removed, https only), times out after a few seconds, and fills only fields the user has left empty. Answers are validated like any other untrusted input. The bookmarklet and Shortcut read the page themselves and need no third party; they remain the recommended method.
 
 ### 4.3 Shared lists (owner)
@@ -87,7 +93,7 @@ Status: v1 in development. License: MIT.
 
 - FR-26 List content and claims are end-to-end encrypted. The decryption key travels only in the URL fragment of the share link. Relays store ciphertext.
 - FR-27 Only the owner's key can publish or change list content. Only a claim's author can change or withdraw that claim.
-- FR-28 The app makes no requests to third parties except the configured relays, item images that the owner chose to attach (loaded with `referrerpolicy="no-referrer"`, from any `https` host), only after the owner opts in (FR-10a), the link preview service, and, on the website only when the person running the copy presses "Check for a newer version" in Deployment checks, one request for the original's `stable` `package.json` on raw.githubusercontent.com (no cookies, no referrer). Its own host is asked for the time (a HEAD request to the app's address). The Android app also asks the public website for the time, and fetches the shop pages of links the person adds unless that is turned off (FR-10e); it never contacts Microlink.
+- FR-28 The app makes no requests to third parties except the configured relays, (for the owner of a site on Vercel) the site's own link preview function on the same address (FR-35), item images that the owner chose to attach (loaded with `referrerpolicy="no-referrer"`, from any `https` host), only after the owner opts in (FR-10a), the link preview service, and, on the website only when the person running the copy presses "Check for a newer version" in Deployment checks, one request for the original's `stable` `package.json` on raw.githubusercontent.com (no cookies, no referrer). Its own host is asked for the time (a HEAD request to the app's address). The Android app also asks the public website for the time, and fetches the shop pages of links the person adds unless that is turned off (FR-10e); it never contacts Microlink.
 - FR-29 Hippo refuses to run inside another site's frame (GitHub Pages cannot send `frame-ancestors`; Vercel sends it as a header, see section 6): before the app starts it shows a message with a link that opens Hippo in its own tab. The Android app is never framed and skips the check.
 - FR-30 Settings can show deployment checks: HTTPS, an origin of its own, not framed, service worker, storage, persistent storage and relay reachability, each with a plain-language finding and fix. The Android app leaves out the origin, service worker and persistent storage checks. On the website the section also shows the copy's version, "Check for a newer version" and the "Turn on automatic updates" helper (the owner types `name/repository`, checked strictly, and GitHub's new-file page opens with the update workflow filled in; the name is not stored), loaded only when the section is opened.
 
@@ -100,7 +106,9 @@ Threat model:
 | Someone who knows an account's topic only | The same as a relay | Everything else; they cannot change anything |
 | Giver with the link | List content, all claims and pledges, nicknames | Other givers' identities beyond nicknames |
 | Owner | Their own list content | Claims and pledges, as long as they use the app as intended, on every device signed in to their account |
-| Anyone with the recovery code (or an unused device link) | The whole account: wishes, lists and their keys, lists shared with the person and their gifts; they can change all of it | Claims on the person's own lists |
+| Anyone with the recovery code (or an unused device link) | The whole account: wishes, lists and their keys, lists shared with the person and their gifts; they can change all of it; on a site the person owns, they are its owner | Claims on the person's own lists |
+| Anyone with the owner's unlocked passkey | The same as the recovery code: they sign in as the owner | Claims on the owner's lists |
+| Anyone who opens an owned site's address | The owner id, the owner's name and the lists on its front page with their claims (as anyone with those links) | Lists not on the front page, the wishlist, the account |
 
 Known limitation: hiding claims from the owner is enforced by the app, not by cryptography. The owner created the link and could open it in another browser as a giver. This is true of any link-shared registry without giver accounts.
 
@@ -118,6 +126,14 @@ Your Hippo account: Hippo has no accounts in the usual sense and cannot reset an
 - Owner stops sharing or replaces the link: givers see that the list is no longer shared, with the titles of what they had said they would get or chip in on.
 - Lost device: the owner signs in on a new device with the recovery code (FR-6d), or restores from a backup file; if the sync servers have dropped the account's records, only a device or a backup file can bring them back.
 
+### 4.7 The site's owner (0.2.0)
+
+- FR-31 A site can have an owner: the owner id, from `HIPPO_OWNER` or `hippo.config.json` in the copy, published in `hippo.json` (PROTOCOL.md section 13.1). Without one, everything is as in 0.1.6. Settings, "Your site", on a person's own website without an owner: "Make this site mine" turns the account on if needed, makes the site key, shows the owner id with Copy and the two ways to set it (numbered steps), and says "This site is yours" once the site reports the id (it reads `hippo.json` every 15 seconds while open, and on "Check now"). Adding a passkey is the next step on the same screen and on Home's checklist. "Replace owner id" makes a new one, for a key that may have leaked.
+- FR-32 Visitors. On an owned site everyone but the owner is a visitor: no setup, no wishlist of their own, no Wishlist, Lists or Settings. The site's address shows the front page: one list opens straight away as the giver view; several show a chooser; none, or no sync server answering, show a plain message with Try again; the owner sign-in is always offered. Opening any owner screen shows the owner sign-in, not a broken screen. Claims, chip-ins and "bought" work as on a share link and stay hidden from the owner. Share links keep working for lists not on the front page. A wishlist made in that browser before the site had an owner stays on the device, with one sentence and "Save a backup".
+- FR-33 Owner sign-in: "Sign in with my passkey" (the website, at the site's own address; another address of the site sends the person there), "Use my recovery code" (checked against the site's owner before anything is written), and "I have a link from my other device". A wrong passkey, another Hippo's passkey or a device signed in to another account change nothing and say so. After signing in the browser stays signed in until "Sign out on this device". Settings, Passkeys: add (named, for example after the passkey provider), rename and remove; a provider without the PRF feature is told plainly and nothing is kept. Anyone who holds the recovery code is the owner.
+- FR-34 The Android app on an owned site asks once, at the first start: "This is my Hippo" or "I'm here to see the list". The owner confirms the app once in the phone's browser (passkey there, then "Open the Hippo app", which hands over a device link only the Hippo app can receive) and the app then stays signed in. Adding a passkey from the app opens the browser with a device link for the site. A share into the app on an owned site by someone who is not signed in as the owner is held, the person is told that only the owner can add, and after the owner signs in it continues into Add a wish. Hippo also publishes a sharing shortcut, so it can appear in the share sheet's Direct Share row, and accepts text shares of any text type.
+- FR-35 The front page and the link function. Per list, "Show on this site's front page" (off by default; the sentence says that anyone who opens the site's address can then see it). On Vercel the site also runs one function, `/api/preview`, that reads a shop page for the owner only (requests signed with the site key) with strict network rules (PROTOCOL.md 13.4); Settings, Link lookup says what it sends and to whom. A site without the function keeps the opt-in Microlink lookup.
+
 ## 5. Non-functional requirements
 
 - Works offline after first load; installable (FR-10c); share target registered in the manifest. Hippo asks the browser to keep its data (persistent storage) after the first wish or list, and suggests a backup when the browser declines. If storage cannot be opened at all, the app says so instead of loading forever.
@@ -128,7 +144,7 @@ Your Hippo account: Hippo has no accounts in the usual sense and cannot reset an
 
 ## 6. Architecture summary
 
-- Static PWA: React + TypeScript + Vite. Two hosting options, both with nothing to configure:
+- Static PWA: React + TypeScript + Vite. Two hosting options, both with nothing to configure (on Vercel, also one stateless function for the owner's link lookup, `api/preview.js`, which needs nothing either; it answers only once the site has an owner):
 
 | | Vercel (recommended) | GitHub Pages |
 |---|---|---|
@@ -148,7 +164,8 @@ Code layout:
 
 | Path | Contents |
 |---|---|
-| `src/core/` | Framework-free TypeScript: model, crypto, protocol, transports, database, services |
+| `src/core/` | Framework-free TypeScript: model, crypto, protocol, transports, database, services; `src/core/owner/` for the site's owner |
+| `src/server/`, `functions/`, `api/` | The link preview function: the handler (unit tested), its Node network, and the committed bundle Vercel runs |
 | `src/ui/` | Design system: tokens, styles, components |
 | `src/app/` | Screens, routing, hooks that bind `core` to `ui`; `src/app/native/` for the Android app |
 | `android/` | The Capacitor Android project |
@@ -173,4 +190,5 @@ Code layout:
 | M4 | Share target, deep link, bookmarklet, iOS Shortcut recipe | Done; the Shortcut recipe has not been checked on every iOS version |
 | M5 | Recovery code, multi-device sync, optional self-hosted relay | Recovery code and sync between devices built (FR-6d, FR-6e); self-hosted relay not started |
 | M6 | Android app: Capacitor shell, share target, on-device page reading, system bars, back, haptics, signed APK on Releases | Built; the APK compiles. The workflow's emulator check and behaviour on real phones are not yet confirmed |
+| M7 | The site's owner: owner id, front page, passkeys, link function, Android hand-off and Direct Share | Built (0.2.0); real passkey providers, a real Vercel deployment of the function and a real phone are not yet confirmed |
 | M5a | Weekly relay health check (`relay-health` workflow) with 1, 4 and 12 week retention probes | Done; needs several months of runs before retention numbers mean anything |
