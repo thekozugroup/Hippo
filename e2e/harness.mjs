@@ -144,3 +144,24 @@ export async function startPreview(port) {
   child.kill('SIGTERM')
   throw new Error(`vite preview did not start:\n${output}`)
 }
+
+/**
+ * Every page starts as a site without an owner, whatever the build was made with (a copy's
+ * hippo.config.json or HIPPO_OWNER on GitHub Pages), so the suite tests the same thing everywhere.
+ * A test that wants an owner opens a page with `?owner=<id>` (the loopback stand-in, kept for the
+ * tab), which this never overwrites.
+ */
+export function unownedByDefault(browser) {
+  const newContext = browser.newContext.bind(browser)
+  browser.newContext = async (...args) => {
+    const context = await newContext(...args)
+    await context.addInitScript(() => {
+      try {
+        if (!sessionStorage.getItem('hippo:owner-test')) sessionStorage.setItem('hippo:owner-test', 'none')
+      } catch {
+        // about:blank and downloads have no storage
+      }
+    })
+    return context
+  }
+}

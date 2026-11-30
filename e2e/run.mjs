@@ -3,7 +3,7 @@
 
 import { existsSync } from 'node:fs'
 import { startMockRelay } from '../src/core/testing/mock-relay.ts'
-import { applyStress, freePort, loadPlaywright, ROOT, startPreview, stressFromEnv, tests } from './harness.mjs'
+import { applyStress, freePort, loadPlaywright, ROOT, startPreview, stressFromEnv, tests, unownedByDefault } from './harness.mjs'
 import './flows.test.mjs'
 import './review.test.mjs'
 import './onboarding.test.mjs'
@@ -18,6 +18,7 @@ import './vercel.test.mjs'
 import './desktop.test.mjs'
 import './account.test.mjs'
 import './combined.test.mjs'
+import './owner.test.mjs'
 
 if (!existsSync(ROOT + 'dist/index.html')) {
   console.error('dist/ is missing: run `npm run build` first (npm run test:e2e does this).')
@@ -34,6 +35,7 @@ if (stress.relayMs) relay.setLatency(stress.relayMs)
 const preview = await startPreview(await freePort())
 const browser = await chromium.launch()
 applyStress(browser, stress)
+unownedByDefault(browser)
 if (stress.cpu || stress.netMs || stress.relayMs) console.log(`  stress: ${JSON.stringify(stress)}`)
 const state = {}
 
