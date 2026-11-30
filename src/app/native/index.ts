@@ -85,7 +85,7 @@ export async function openSiteInBrowser(url: string): Promise<boolean> {
   if (__HIPPO_NATIVE__ && isNativeApp()) {
     try {
       const { Browser } = await import('./plugins.ts')
-      await Browser.open({ url, siteHost: new URL(url).hostname })
+      await Browser.open({ url })
       return true
     } catch {
       return false

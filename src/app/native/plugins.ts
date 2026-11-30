@@ -31,8 +31,12 @@ export interface TouchFeedbackPlugin {
 }
 
 export interface BrowserPlugin {
-  /** Opens one of the site's https pages in the phone's browser, never in an app. Rejects with `blocked` for any other address. */
-  open(options: { url: string; siteHost: string }): Promise<void>
+  /**
+   * Opens one of the Hippo site's https pages in the phone's browser, never in an app. The native side
+   * decides which host is allowed (the one the app was built for, or one it checked is a Hippo site);
+   * rejects with `blocked` for any other address.
+   */
+  open(options: { url: string }): Promise<void>
 }
 
 export const SharedText = registerPlugin<SharedTextPlugin>('SharedText')
