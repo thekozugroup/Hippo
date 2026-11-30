@@ -28,6 +28,8 @@ export const OWNER_RECHECK_MS = 6 * 60 * 60 * 1000
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
 
 function isLoopbackPage(href: string): boolean {
+  // The Android app's own origin (https://localhost) is not a test page: no stand-ins there.
+  if (isNativeApp()) return false
   try {
     const u = new URL(href)
     return (u.protocol === 'http:' || u.protocol === 'https:') && LOOPBACK.has(u.hostname)
@@ -140,12 +142,12 @@ export function useConfiguredOwner(): string | undefined {
  * The Android app: asks its site's hippo.json for the owner, when the cached answer is older than
  * `OWNER_RECHECK_MS` (or `force`). The file is hostile: only a valid owner id is taken. Never throws.
  */
-export async function refreshOwnerFromSite(fetchFile: ((url: string) => Promise<{ status: number; body: string }>) | undefined, now = Date.now(), force = false): Promise<void> {
+export async function refreshOwnerFromSite(fetchFile: ((url: string) => Promise<{ status: number; body: string }>) | undefined, now = Date.now(), force = false, maxAgeMs = OWNER_RECHECK_MS): Promise<void> {
   if (!fetchFile) return
   const site = siteAddress()
   if (!site) return
   const cached = readCache()
-  if (!force && cached && cached.site === site && now - cached.checkedAt < OWNER_RECHECK_MS) return
+  if (!force && cached && cached.site === site && now - cached.checkedAt < maxAgeMs) return
   try {
     const file = await fetchFile(`${site}hippo.json`)
     if (file.status < 200 || file.status >= 300 || file.body.length > 16 * 1024) return

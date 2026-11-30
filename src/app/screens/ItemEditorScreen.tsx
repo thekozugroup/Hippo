@@ -53,6 +53,7 @@ import { CURRENCIES, IMPORTANCE_LABEL, moneyInputValue, parseMoneyInput, priceEx
 import { clearFormDraft, readFormDraft, writeFormDraft } from '../lib/form-draft.ts'
 import { isNativeApp, lookupOnDevice } from '../native/index.ts'
 import { useSiteRole, type SiteRole } from '../owner/site-owner.ts'
+import { previewRequestUrl } from '../../core/services/link-preview.ts'
 import { resyncItem, resyncLists } from '../lib/sync.ts'
 import './ItemEditorScreen.css'
 
@@ -237,6 +238,20 @@ async function lookupWay(role: SiteRole | undefined): Promise<LookupWay> {
   return 'microlink'
 }
 
+/**
+ * A typed link is looked up only when it is a complete public https address (a host with a dot and
+ * a top-level name of letters, as the lookup itself would accept), and only after a pause.
+ */
+function isCompleteShopLink(text: string): boolean {
+  const cleaned = previewRequestUrl(text)
+  if (!cleaned) return false
+  try {
+    return /\.[a-z]{2,63}$/i.test(new URL(cleaned).hostname)
+  } catch {
+    return false
+  }
+}
+
 /** A typed link is looked up once the person stops typing for this long. */
 const TYPED_LINK_DELAY_MS = 900
 
@@ -357,8 +372,35 @@ function useLinkLookup(f: FormState, setF: Dispatch<SetStateAction<FormState>>, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // What the link field promises depends on what is really on here.
+  const [available, setAvailable] = useState<{ way: LookupWay; on: boolean } | undefined>()
+  useEffect(() => {
+    let live = true
+    void (async () => {
+      const way = await lookupWay(role)
+      const on =
+        way === 'device'
+          ? await getPageLookupEnabled(core.db)
+          : way === 'site'
+            ? await (await import('../owner/site-lookup.ts')).getSiteLookupEnabled(core.db)
+            : await getLinkPreviewEnabled(core.db)
+      if (live) setAvailable({ way, on })
+    })()
+    return () => {
+      live = false
+    }
+  }, [core, role])
+  const idleHint = !available
+    ? 'Paste a link to the shop page.'
+    : available.on
+      ? available.way === 'microlink'
+        ? 'Paste a link and Hippo fills in the name and picture.'
+        : 'Paste a link and Hippo fills in the name, picture and price.'
+      : available.way === 'device'
+        ? 'Paste a link and Hippo suggests a name. To fill in the picture and price too, turn on Shop pages in Settings.'
+        : 'Paste a link and Hippo suggests a name. To fill in the picture too, turn on Link lookup in Settings.'
   const hint = note?.kind === 'off-hint' ? OFF_HINT : note?.text
-  return { start, cancel, hint, phase, pending: phase === 'pending' && note?.kind === 'pending' }
+  return { start, cancel, hint, idleHint, phase, pending: phase === 'pending' && note?.kind === 'pending' }
 }
 
 function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null }) {
@@ -438,7 +480,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
   const onTypeUrl = (value: string) => {
     clearTimeout(typedTimer.current)
     const typed = value.trim()
-    if (!/^https:\/\/[^\s/]+\.[^\s/]+/i.test(typed) || typed === (item?.url ?? draft?.url ?? '')) return
+    if (!isCompleteShopLink(typed) || typed === (item?.url ?? draft?.url ?? '')) return
     typedTimer.current = setTimeout(() => {
       const url = stripTrackingParams(typed)
       setF((prev) => ({ ...prev, title: prev.title.trim() ? prev.title : guessTitleFromUrl(url) }))
@@ -604,7 +646,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
           inputMode="url"
           autoComplete="off"
           placeholder="https://"
-          hint={lookup.hint ?? 'Paste a link and we will fill in what the page says.'}
+          hint={lookup.hint ?? lookup.idleHint}
           value={f.url}
           maxLength={LIMITS.url}
           aria-busy={lookup.pending || undefined}

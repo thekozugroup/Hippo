@@ -4,6 +4,7 @@
 // across with one tap (a device link to the new address). Pure parts here; the notice is lazy.
 
 import { PUBLIC_SITE_URL } from '../../lib/site-address.ts'
+import { isNativeApp } from '../../native/platform.ts'
 
 /**
  * End-to-end tests serve the same build on two loopback addresses and cannot rebuild it for each,
@@ -18,6 +19,8 @@ function isLoopbackHttp(u: URL): boolean {
 }
 
 export function applySiteOverrideFromUrl(href: string, store: Pick<Storage, 'setItem'> | undefined = safeSession()): void {
+  // The Android app's own origin is https://localhost: never a test page.
+  if (isNativeApp()) return
   try {
     const page = new URL(href)
     const raw = page.searchParams.get('site')
@@ -39,6 +42,7 @@ function safeSession(): Storage | undefined {
 
 /** The address this build was made for: the built-in one, or the loopback test stand-in on a loopback page. */
 export function builtSiteAddress(loc: Pick<Location, 'href'> = window.location): string {
+  if (isNativeApp()) return PUBLIC_SITE_URL
   try {
     const page = new URL(loc.href)
     const test = safeSession()?.getItem(SITE_TEST_STORAGE_KEY)

@@ -18,6 +18,7 @@ import { SiteMovedNotice } from './account/SiteMovedNotice.tsx'
 import { useSiteMoved } from './account/site-moved.ts'
 import { useClockNoteShowing } from '../core/clockNote.ts'
 import { useOwnerTasks } from '../owner/owner-tasks.ts'
+import { useHasSiteKey, useSiteRole } from '../owner/site-owner.ts'
 
 const RECENT_SHOWN = 4
 const LISTS_SHOWN = 3
@@ -62,6 +63,10 @@ export function HomeScreen() {
   const clockShowing = useClockNoteShowing()
   const keptInStep = account?.signedIn === true && account.codeSaved
   const ownerTasks = useOwnerTasks()
+  // The owner part-way through a change of owner id: the site does not report this device's id yet.
+  const siteRole = useSiteRole()
+  const hasSiteKey = useHasSiteKey()
+  const pendingId = siteRole === 'visitor' && hasSiteKey === true
   const checklist =
     !loading && settings
       ? setupChecklist({
@@ -93,6 +98,11 @@ export function HomeScreen() {
       }
     >
       {moved ? <SiteMovedNotice moved={moved} /> : null}
+      {pendingId ? (
+        <p className="app-banner" role="note">
+          This site does not report your owner id yet. Set it on your site and redeploy. <a href="#/owner/claim">Your owner id</a>
+        </p>
+      ) : null}
 
       <div className="home-layout">
       <section className="app-stack home-layout__main" aria-labelledby="home-wishlist">

@@ -25,7 +25,8 @@ if (isNativeApp() || !blockIfFramed(window, document, window.location.href)) {
   takeTransferFromLocation()
   // The Android app handing the owner to the browser to add a passkey (#/owner/from-app/...): the
   // same device link, held the same way, with the passkey screen next.
-  const fromApp = takeFromAppLink()
+  // Only on a site with an owner; elsewhere the address is left alone and leads nowhere.
+  const fromApp = configuredOwnerId() ? takeFromAppLink() : undefined
   if (fromApp) holdTransferPayload(fromApp)
   const core = getAppCore()
   handleStartupCapture()

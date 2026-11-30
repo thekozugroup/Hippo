@@ -5,18 +5,19 @@
 // - ClaimScreen (#/owner/claim): "Make this site mine", the owner id and how to set it.
 // - PasskeysScreen (#/owner/passkeys): add, rename and remove passkeys.
 // - OwnerAppScreen (#/owner/app): the browser side of confirming the Android app as the owner.
-// - AppChoiceScreen: the Android app's first question on an owned site.
+// - WelcomeScreen: the first visit on an owned site (also the Android app's first question).
 
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useLocation } from 'wouter'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Check, Copy, Download, ExternalLink, KeyRound, LogIn, Pencil, Plus, RefreshCw, Smartphone, Trash2, Users } from 'lucide-react'
-import { BottomSheet, Button, EmptyState, LinkButton, List, ListRow, SectionHeader, Skeleton, TextField, TwoTone } from '../../ui/index.ts'
+import { BottomSheet, Button, EmptyState, LinkButton, List, ListRow, SectionHeader, Skeleton, StepScreen, TextField, TwoTone } from '../../ui/index.ts'
 import { addGuestListFromLink, isHippoError, watchTransfer, type OutgoingTransfer } from '../../core/index.ts'
 import { encodeOwnerId } from '../../core/owner/owner-id.ts'
 import { fetchFrontPage, type FrontPayload } from '../../core/owner/front-page.ts'
 import { ownerRelays } from '../../core/owner/owner-sync.ts'
-import { addPasskey, claimSite, removePasskey, replaceOwnerId } from '../../core/owner/service.ts'
+import { addPasskey, claimSite, lockEveryoneOut, removePasskey, replaceOwnerId } from '../../core/owner/service.ts'
+import { SITE_KEY_LOST_KEY } from '../../core/owner/owner-state.ts'
 import { sanitizeSiteKey, SITE_SETTING_KEY } from '../../core/owner/site-key.ts'
 import { cleanPasskeyLabel, listPasskeys, PASSKEY_LABEL_MAX, renamePasskey } from '../../core/owner/passkeys.ts'
 import { useCore } from '../core/context.ts'
@@ -26,17 +27,19 @@ import { startAccountSync } from '../core/account.ts'
 import { AppScreen } from '../layout/AppScreen.tsx'
 import { ScreenMessage } from '../layout/ScreenMessage.tsx'
 import { downloadBackup } from '../lib/backup-file.ts'
-import { formatAdded } from '../lib/format.ts'
+import { formatAdded, possessive } from '../lib/format.ts'
 import { openInAppHref } from '../lib/app-route.ts'
-import { isNativeApp, openSiteInBrowser } from '../native/index.ts'
+import { offersOpenInApp } from '../pwa/open-in-app.ts'
+import { installGuideFor, readInstallEnv } from '../pwa/guide.ts'
+import { isNativeApp, openSiteInBrowser, siteFileFetcher } from '../native/index.ts'
+import { reloadIntoNewBuild } from '../pwa/reload.ts'
 import { makeDeviceLink } from '../screens/account/device-link.ts'
 import { GiverPlaceContext } from '../screens/giver/place.ts'
 import { addPasskeyUrl, canonicalSite, ownerConfirmUrl, passkeyPlace } from './handoff.ts'
 import { OwnerSignIn } from './OwnerSignIn.tsx'
 import { startOwnerSync } from './owner-boot.ts'
 import { createPasskey, passkeyErrorText, PasskeyError, passkeysAvailable } from './passkey.ts'
-import { setAppChoice } from './app-choice.ts'
-import { configuredOwnerId, configuredOwnerPubkey, useConfiguredOwner, useSiteRole } from './site-owner.ts'
+import { configuredOwnerId, configuredOwnerPubkey, refreshOwnerFromSite, useConfiguredOwner, useSiteRole } from './site-owner.ts'
 import './owner.css'
 
 const GiverScreen = lazy(() => import('../screens/giver/GiverScreen.tsx').then((m) => ({ default: m.GiverScreen })))
@@ -58,14 +61,22 @@ function Loading({ title }: { title: string }) {
 
 // ------------------------------------------------------------------ front page (visitors)
 
-/** For a browser that had its own wishes here before the site had an owner: they stay, and can be saved. */
+/**
+ * For a browser that had its own wishes here before the site had an owner: they stay, and can be
+ * saved. Never on a device that holds the site key or is signed in to an account: what it holds may
+ * be the owner's (the owner's own sign-out removes the owner's data, PROTOCOL.md 13.1).
+ */
 function KeptDataNote() {
   const core = useCore()
   const notify = useNotify()
   const items = useItems(true)
   const lists = useSharedLists()
+  const foreign = useLiveQuery(async () => {
+    const [site, account] = await core.db.settings.bulkGet(['site', 'account'])
+    return site === undefined && account === undefined
+  }, [core])
   const [busy, setBusy] = useState(false)
-  if (!items || !lists || items.length + lists.length === 0) return null
+  if (!items || !lists || !foreign || items.length + lists.length === 0) return null
   const save = async () => {
     setBusy(true)
     try {
@@ -82,7 +93,7 @@ function KeptDataNote() {
       <h2 id="owner-kept" className="app-section-title">
         Your own wishlist on this browser
       </h2>
-      <p className="app-note">This browser has a wishlist that was made here before this site had an owner. It is still on this device, but this site no longer opens it. Save a backup to keep it, then import it into a Hippo of your own.</p>
+      <p className="app-note">This browser has a wishlist that was made here before this site had an owner. It is still on this device, but this site no longer opens it. Save a backup to keep it. You can import the backup into your own copy of Hippo later.</p>
       <div>
         <Button variant="secondary" size="md" icon={<Download />} loading={busy} onClick={() => void save()}>
           Save a backup
@@ -176,7 +187,7 @@ export function FrontPageScreen() {
         <section className="app-stack" aria-labelledby="front-lists">
           <SectionHeader title={<span id="front-lists">Choose a list</span>} />
           {state.payload.lists.length === 0 ? (
-            <EmptyState title={<TwoTone muted="Nothing" bright="shared here yet" />} description="The owner has not put a list on this site yet. Check back later." />
+            <EmptyState title="Nothing is shared here yet" description="The owner has not put a list on this site yet. Check back later." />
           ) : (
             <List aria-label="Lists on this site">
               {state.payload.lists.map((l) => (
@@ -295,9 +306,18 @@ async function copyText(text: string): Promise<boolean> {
 /** Does the site's hippo.json report `ownerId` (the redeploy finished)? Never throws. */
 async function siteReports(ownerId: string): Promise<boolean> {
   try {
-    const res = await fetch(new URL('hippo.json', window.location.href).href, { cache: 'no-store', credentials: 'omit' })
-    if (!res.ok) return false
-    const text = await res.text()
+    // In the Android app the site is elsewhere: ask it through the app's hardened fetch.
+    const nativeFetch = isNativeApp() ? siteFileFetcher() : undefined
+    let text: string
+    if (nativeFetch) {
+      const file = await nativeFetch(`${canonicalSite()}hippo.json`)
+      if (file.status < 200 || file.status >= 300) return false
+      text = file.body
+    } else {
+      const res = await fetch(new URL('hippo.json', window.location.href).href, { cache: 'no-store', credentials: 'omit' })
+      if (!res.ok) return false
+      text = await res.text()
+    }
     if (text.length > 16 * 1024) return false
     const info = JSON.parse(text) as { owner?: unknown }
     return typeof info.owner === 'string' && info.owner.trim().toLowerCase() === ownerId
@@ -341,20 +361,36 @@ export function ClaimScreen() {
   const role = useSiteRole()
   const site = useSiteKeyLive()
   const passkeys = useLiveQuery(() => listPasskeys(core.db), [core])
+  const lost = useLiveQuery(async () => (await core.db.settings.get(SITE_KEY_LOST_KEY))?.value as { pubkey?: string } | undefined, [core])
   const [busy, setBusy] = useState(false)
-  const [replacing, setReplacing] = useState(false)
-  const [sheet, setSheet] = useState(false)
+  const [working, setWorking] = useState(false)
+  const [sheet, setSheet] = useState<'none' | 'replace' | 'lockout'>('none')
+  const [lockedOut, setLockedOut] = useState(false)
   const ownerId = site ? encodeOwnerId(site.pubkey) : undefined
   const configured = configuredOwnerId()
   const deployed = useDeployedOwner(role === 'owner' ? undefined : ownerId)
+  // The site reports this id, but this page is the build from before: load the new one.
+  const olderBuild = deployed.matches && configured !== ownerId
   const yours = role === 'owner' || deployed.matches
+  useEffect(() => {
+    if (!olderBuild) return
+    if (isNativeApp()) void refreshOwnerFromSite(siteFileFetcher(), Date.now(), true)
+    else void reloadIntoNewBuild()
+  }, [olderBuild])
 
   const claim = async () => {
     setBusy(true)
     try {
+      // Another device may have claimed the site already: read the account first when signed in.
+      if (await core.db.settings.get('account')) {
+        await startAccountSync(core)
+        const { syncAccountNow } = await import('../core/account-runtime.ts')
+        await Promise.race([syncAccountNow(), new Promise((r) => setTimeout(r, 8000))])
+      }
       await claimSite(core)
       await startAccountSync(core)
       startOwnerSync(core)
+      window.requestAnimationFrame(() => document.getElementById('claim-id')?.focus())
     } catch {
       notify('Could not make the owner id. Please try again.')
     } finally {
@@ -363,23 +399,63 @@ export function ClaimScreen() {
   }
 
   const replace = async () => {
-    setReplacing(true)
+    setWorking(true)
     try {
       await replaceOwnerId(core)
       startOwnerSync(core)
-      setSheet(false)
+      setSheet('none')
       notify('New owner id made. Set it on your site, then redeploy.')
     } catch {
       notify('Could not make a new owner id. Please try again.')
     } finally {
-      setReplacing(false)
+      setWorking(false)
+    }
+  }
+
+  const lockOut = async () => {
+    setWorking(true)
+    try {
+      await lockEveryoneOut(core)
+      await startAccountSync(core)
+      startOwnerSync(core)
+      setSheet('none')
+      setLockedOut(true)
+      window.requestAnimationFrame(() => document.getElementById('claim-locked')?.focus())
+    } catch {
+      notify('This did not work. Nothing was changed. Please try again.')
+    } finally {
+      setWorking(false)
     }
   }
 
   if (site === undefined || role === undefined) return <Loading title="Make this site mine" />
+  const snippet = `{ "owner": "${ownerId ?? ''}" }`
 
   return (
     <AppScreen area="settings" title={yours ? 'This site is yours' : 'Make this site mine'} back="#/settings" backLabel="Back to Settings">
+      {lockedOut ? (
+        <div className="app-banner" role="status">
+          <div className="app-banner__body">
+            <p className="app-banner__title" id="claim-locked" tabIndex={-1}>
+              Two things to do now
+            </p>
+            <ol className="app-steps">
+              <li>Save your new recovery code. The old one no longer works.</li>
+              <li>Set your new owner id (below) on your site and redeploy. Until then this site does not know this device as its owner.</li>
+            </ol>
+            <div>
+              <LinkButton href="#/account/code" variant="primary" size="md">
+                Show the new recovery code
+              </LinkButton>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {lost?.pubkey && site ? (
+        <p className="app-banner" role="note">
+          Another of your devices made an owner id for this site first. This device now uses that one, shown below.
+        </p>
+      ) : null}
       {!site ? (
         <section className="app-stack" aria-labelledby="claim-how">
           <h2 id="claim-how" className="app-section-title">
@@ -389,6 +465,7 @@ export function ClaimScreen() {
             <li>Everyone who opens this site sees the lists you choose and can say what they will get. They cannot add or change anything.</li>
             <li>Only you can add wishes, on any device where you sign in as the owner.</li>
             <li>Hippo makes an owner id for you. You put it into your site&apos;s settings once.</li>
+            <li>It also turns on your Hippo account if it is not on yet, so your devices stay in step.</li>
           </ul>
           <div>
             <Button variant="primary" icon={<KeyRound />} loading={busy} onClick={() => void claim()} data-testid="claim-site">
@@ -399,7 +476,7 @@ export function ClaimScreen() {
       ) : (
         <>
           <section className="app-stack" aria-labelledby="claim-id">
-            <h2 id="claim-id" className="app-section-title">
+            <h2 id="claim-id" className="app-section-title" tabIndex={-1}>
               Your owner id
             </h2>
             <p className="app-code owner-id" translate="no" data-testid="owner-id">
@@ -411,7 +488,11 @@ export function ClaimScreen() {
               </Button>
             </div>
             <p className="owner-status" role="status" data-testid="claim-status">
-              {yours ? (
+              {olderBuild ? (
+                <>
+                  <Check aria-hidden="true" size={18} /> This site reports your owner id. Loading its new version on this page…
+                </>
+              ) : yours ? (
                 <>
                   <Check aria-hidden="true" size={18} /> This site reports your owner id. Visitors now see your front page.
                 </>
@@ -420,9 +501,16 @@ export function ClaimScreen() {
               ) : deployed.checking ? (
                 'Checking the site…'
               ) : (
-                'Waiting for the site to report this owner id. Hippo checks every few seconds while this page is open.'
+                'Waiting for the site to report this owner id. Hippo checks about every 15 seconds while this page is open.'
               )}
             </p>
+            {olderBuild && !isNativeApp() ? (
+              <div>
+                <Button variant="primary" size="md" icon={<RefreshCw />} onClick={() => void reloadIntoNewBuild()}>
+                  Reload this page to finish
+                </Button>
+              </div>
+            ) : null}
           </section>
 
           {yours ? null : (
@@ -444,11 +532,17 @@ export function ClaimScreen() {
                 <li>
                   Add a file named <code>hippo.config.json</code> at the top of your repository.
                 </li>
-                <li>
-                  Put this in it: <code translate="no">{`{ "owner": "${ownerId ?? ''}" }`}</code>
-                </li>
-                <li>Commit it. Your host builds and publishes the site again. Updates from Hippo keep this file.</li>
+                <li>Put this in it:</li>
               </ol>
+              <pre className="app-code owner-config" translate="no" data-testid="owner-config">
+                {snippet}
+              </pre>
+              <div>
+                <Button variant="secondary" size="md" icon={<Copy />} onClick={() => void copyText(snippet).then((ok) => notify(ok ? 'File contents copied.' : 'Copy did not work here. Select the text and copy it.'))}>
+                  Copy file contents
+                </Button>
+              </div>
+              <p className="app-note">Commit it. Your host builds and publishes the site again. Updates from Hippo keep this file.</p>
               <div>
                 <Button variant="ghost" size="md" icon={<RefreshCw />} loading={deployed.checking} onClick={deployed.check}>
                   Check now
@@ -473,34 +567,63 @@ export function ClaimScreen() {
             </div>
           </section>
 
-          <section className="app-stack" aria-labelledby="claim-replace">
-            <h2 id="claim-replace" className="app-section-title">
-              If your owner id may have leaked
-            </h2>
-            <p className="app-note">The owner id itself is public. What makes you the owner is the key behind it, which your devices keep. If someone may have that key (a lost backup file, a device you no longer control), make a new owner id and set it on your site.</p>
-            <div>
-              <Button variant="ghost" size="md" icon={<RefreshCw />} onClick={() => setSheet(true)}>
-                Replace owner id
-              </Button>
-            </div>
-          </section>
+          <LockOutSection onLockOut={() => setSheet('lockout')} onReplace={() => setSheet('replace')} />
         </>
       )}
 
-      <BottomSheet open={sheet} onClose={() => setSheet(false)} title="Replace your owner id?">
+      <BottomSheet open={sheet === 'lockout'} onClose={() => setSheet('none')} title="Lock everyone else out?">
         <div className="app-stack">
-          <p className="app-note">Your site stops recognising this device as the owner until you set the new id on the site and redeploy. Your front page is published again under the new id; the old one is emptied. Your passkeys keep working.</p>
+          <p className="app-note">{LOCK_OUT_EFFECT}</p>
           <div className="app-row app-row--fill">
-            <Button variant="danger" fullWidth loading={replacing} onClick={() => void replace()}>
+            <Button variant="danger" fullWidth loading={working} onClick={() => void lockOut()} data-testid="lock-out-confirm">
+              Lock everyone else out
+            </Button>
+            <Button variant="secondary" fullWidth disabled={working} onClick={() => setSheet('none')}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      </BottomSheet>
+
+      <BottomSheet open={sheet === 'replace'} onClose={() => setSheet('none')} title="Replace only your owner id?">
+        <div className="app-stack">
+          <p className="app-note">This makes a new owner id. Your site stops treating this device as its owner until you set the new id on it and redeploy. The front page is published again under the new id and the old one is emptied. Your passkeys keep working.</p>
+          <p className="app-note app-note--warning">It does not change your recovery code. Anyone who had your recovery code, a device link or one of your signed-in devices still has your Hippo account. If that may be so, use Lock everyone else out instead.</p>
+          <div className="app-row app-row--fill">
+            <Button variant="danger" fullWidth loading={working} onClick={() => void replace()}>
               Make a new owner id
             </Button>
-            <Button variant="secondary" fullWidth disabled={replacing} onClick={() => setSheet(false)}>
+            <Button variant="secondary" fullWidth disabled={working} onClick={() => setSheet('none')}>
               Cancel
             </Button>
           </div>
         </div>
       </BottomSheet>
     </AppScreen>
+  )
+}
+
+/** What "Lock everyone else out" does, in one place for the sheet and Settings. */
+export const LOCK_OUT_EFFECT =
+  'Hippo makes a new recovery code and a new owner id. The old code, any device link and every other signed-in device stop working: sign your own devices in again with the new code. Then set the new owner id on your site and redeploy. Until you do, this site does not treat this device as its owner, and whoever had access can still change what your passkeys open.'
+
+/** "If someone else may have had access": the lock-out, and replacing only the owner id. */
+function LockOutSection({ onLockOut, onReplace }: { onLockOut: () => void; onReplace: () => void }) {
+  return (
+    <section className="app-stack" aria-labelledby="claim-lockout">
+      <h2 id="claim-lockout" className="app-section-title">
+        If someone else may have had access
+      </h2>
+      <p className="app-note">If someone else may have had your recovery code, a device link or one of your signed-in devices, change both your recovery code and your owner id, then redeploy your site with the new id. Changing only one of them does not lock them out.</p>
+      <div className="app-row">
+        <Button variant="danger" size="md" onClick={onLockOut} data-testid="lock-out">
+          Lock everyone else out
+        </Button>
+        <Button variant="ghost" size="md" icon={<RefreshCw />} onClick={onReplace}>
+          Replace only the owner id
+        </Button>
+      </div>
+    </section>
   )
 }
 
@@ -584,7 +707,7 @@ export function PasskeysScreen() {
     setBusy('remove')
     try {
       await removePasskey(core, removing.id)
-      notify(`${removing.label} removed. It can no longer sign anyone in.`)
+      notify(`${removing.label} removed. A new browser can no longer sign in with it.`)
       setRemoving(null)
     } catch {
       notify('Could not remove the passkey. Please try again.')
@@ -711,7 +834,8 @@ export function PasskeysScreen() {
 
       <BottomSheet open={removing !== null} onClose={() => setRemoving(null)} title={`Remove ${removing?.label ?? 'this passkey'}?`}>
         <div className="app-stack">
-          <p className="app-note">It can no longer sign anyone in as the owner. Browsers already signed in stay signed in. Remove it from your passkey provider too.</p>
+          <p className="app-note">Hippo empties what this passkey opens on the sync servers, on every device of yours, so a new browser can no longer sign in with it. Browsers already signed in stay signed in. Remove it from your passkey provider too.</p>
+          <p className="app-note app-note--warning">If someone else may have this passkey, or used it already, removing it is not enough: they may have kept a copy that still opens your Hippo. Use Lock everyone else out (Settings, Your site, Owner id) to change your recovery code and owner id.</p>
           <div className="app-row app-row--fill">
             <Button variant="danger" fullWidth loading={busy === 'remove'} onClick={() => void remove()}>
               Remove passkey
@@ -733,6 +857,8 @@ export function OwnerAppScreen() {
   const role = useSiteRole()
   const [transfer, setTransfer] = useState<OutgoingTransfer | null>(null)
   const [phase, setPhase] = useState<'idle' | 'making' | 'waiting' | 'moved' | 'cancelled' | 'failed'>('idle')
+  // Only an Android phone's browser can hand the account to the app.
+  const [phone] = useState(() => offersOpenInApp(installGuideFor(readInstallEnv(false))))
   useEffect(() => {
     if (!transfer) return
     return watchTransfer(core, transfer, (p) => {
@@ -740,7 +866,36 @@ export function OwnerAppScreen() {
       else if (p === 'cancelled') setPhase('cancelled')
     })
   }, [core, transfer])
+  // On the phone the link is made as the page opens, so the one press is "Open the Hippo app"
+  // (the app still asks the person to confirm before it signs in).
+  const autoMake = phone && role === 'owner' && phase === 'idle'
+  useEffect(() => {
+    if (!autoMake) return
+    let live = true
+    void makeDeviceLink(core, canonicalSite()).then(
+      (t) => {
+        if (!live) return
+        setTransfer(t)
+        setPhase('waiting')
+      },
+      () => {
+        if (live) setPhase('failed')
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [autoMake, core])
   if (role === undefined) return <Loading title="Open the Hippo app" />
+  if (!phone) {
+    return (
+      <AppScreen title="Open the Hippo app" back="#/" backLabel="Home">
+        <ScreenMessage>
+          <p>This step is done on your Android phone. In the Hippo app, choose This is my Hippo, then Confirm in the browser. The phone&apos;s browser opens this page and hands your Hippo to the app.</p>
+        </ScreenMessage>
+      </AppScreen>
+    )
+  }
   if (role !== 'owner') {
     return (
       <AppScreen title="Confirm the Hippo app" back="#/" backLabel="Home">
@@ -782,59 +937,58 @@ export function OwnerAppScreen() {
             </a>
           </div>
         </section>
+      ) : phase === 'failed' || phase === 'cancelled' ? (
+        <div>
+          <Button variant="primary" icon={<Smartphone />} onClick={() => void make()}>
+            Try again
+          </Button>
+        </div>
       ) : phase === 'moved' ? null : (
-        <section className="app-stack" aria-labelledby="owner-make">
-          <h2 id="owner-make" className="app-section-title">
-            You are signed in as the owner
-          </h2>
-          <p className="app-note">Hippo makes a one-time link that signs the app on this phone in to your Hippo. The app then stays signed in.</p>
-          <div>
-            <Button variant="primary" icon={<Smartphone />} loading={phase === 'making'} onClick={() => void make()}>
-              Make the link
-            </Button>
-          </div>
-        </section>
+        <p className="app-note" role="status">
+          Preparing the link for the app…
+        </p>
       )}
     </AppScreen>
   )
 }
 
-// ------------------------------------------------------------------ the app's first question on an owned site
+// ------------------------------------------------------------------ the welcome (first visit on an owned site)
 
-export function AppChoiceScreen({ onChoose }: { onChoose: () => void }) {
+/**
+ * The first thing a browser (or the Android app) that has not chosen yet sees on an owned site: the
+ * owner's name, one sentence, "See the list" and a smaller "Owner sign in". Only the front page is
+ * read here (no claims): the giver view, which downloads who is getting what, opens only after "See
+ * the list", so the owner's own way to sign in never passes through it. The choice to see the list
+ * is remembered per browser; in the app, either choice is.
+ */
+export function WelcomeScreen({ onSeeList, onOwner }: { onSeeList: () => void; onOwner: () => void }) {
+  const core = useCore()
+  const [name, setName] = useState<string | undefined>()
+  useEffect(() => {
+    const pub = configuredOwnerPubkey()
+    if (!pub) return
+    let live = true
+    void ownerRelays(core.db)
+      .then((relays) => fetchFrontPage(core.transports(relays), pub, core.now, 4000))
+      .then((got) => {
+        if (live && got.kind === 'found' && got.payload.ownerName) setName(got.payload.ownerName)
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [core])
+  const native = isNativeApp()
   return (
-    <AppScreen title={<TwoTone tone="on-hero" muted="Welcome to" bright="this Hippo" />}>
-      <section className="app-stack" aria-labelledby="choice-who">
-        <h2 id="choice-who" className="app-section-title">
-          Who are you here?
-        </h2>
-        <div className="app-stack">
-          <Button
-            variant="primary"
-            fullWidth
-            icon={<KeyRound />}
-            onClick={() => {
-              setAppChoice('owner')
-              onChoose()
-            }}
-          >
-            This is my Hippo
-          </Button>
-          <p className="app-note">You are the owner. You confirm the app once with your passkey, in the phone&apos;s browser.</p>
-          <Button
-            variant="secondary"
-            fullWidth
-            icon={<Users />}
-            onClick={() => {
-              setAppChoice('visitor')
-              onChoose()
-            }}
-          >
-            I&apos;m here to see the list
-          </Button>
-          <p className="app-note">See the owner&apos;s list and say what you will get or chip in.</p>
-        </div>
-      </section>
-    </AppScreen>
+    <StepScreen
+      className="owner-welcome"
+      title={name ? `${possessive(name)} gift list` : 'A gift list for you'}
+      description={
+        <p>{`Pick a gift and say you will get it, or chip in toward a bigger one. ${name ?? 'The owner'} will not see who is getting what.`}</p>
+      }
+      continueLabel={native ? "I'm here to see the list" : 'See the list'}
+      onContinue={onSeeList}
+      secondaryAction={{ label: native ? 'This is my Hippo' : 'Owner sign in', onClick: onOwner }}
+    />
   )
 }

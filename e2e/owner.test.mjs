@@ -66,19 +66,23 @@ async function authenticator(page) {
   return { cdp, authenticatorId }
 }
 
-async function shots(page, name, sizes = [[390, 844], [1440, 900]]) {
+async function shots(page, name, scrollTo, sizes = [[390, 844], [1024, 768], [1440, 900]]) {
   if (!SHOTS) return
   mkdirSync(SHOTS, { recursive: true })
   // A toast from the step before would cover the screen: close it.
   for (const b of await page.locator('.toast button').all()) await b.click().catch(() => undefined)
   await page.locator('.toast').first().waitFor({ state: 'detached', timeout: 3000 }).catch(() => undefined)
   for (const [w, h] of sizes) {
-    await page.setViewportSize({ width: w, height: h })
-    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
-    await animationsDone(page)
-    await page.screenshot({ path: `${SHOTS}/${name}-${w}-light.png` })
+    for (const scheme of ['light', 'dark']) {
+      await page.setViewportSize({ width: w, height: h })
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' })
+      await animationsDone(page)
+      if (scrollTo) await scrollTo.evaluate((el) => el.scrollIntoView({ block: 'start' }))
+      await page.screenshot({ path: `${SHOTS}/${name}-${w}-${scheme}.png` })
+    }
   }
   await page.setViewportSize({ width: 390, height: 844 })
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' })
 }
 
 async function skipSetup(page) {
@@ -171,21 +175,44 @@ test('owner: claim the site, add a passkey, sign out, sign back in with the pass
   await a.page.getByRole('link', { name: 'Make this site mine' }).click()
   await h1(a.page, 'Make this site mine').waitFor()
   await a.page.getByTestId('claim-site').click()
+  // Focus moves to the new owner id's heading, not to the page.
+  await a.page.waitForFunction(() => document.activeElement?.id === 'claim-id')
   const ownerId = (await a.page.getByTestId('owner-id').textContent())?.trim() ?? ''
   assert.match(ownerId, /^hippo1[02-9ac-hj-np-z]{58}$/)
   await a.page.getByText('HIPPO_OWNER', { exact: true }).waitFor()
   await a.page.getByText('hippo.config.json', { exact: true }).first().waitFor()
+  // The file's contents wrap inside their block and have their own copy button.
+  assert.equal((await a.page.getByTestId('owner-config').textContent())?.trim(), `{ "owner": "${ownerId}" }`)
+  await a.page.getByRole('button', { name: 'Copy file contents' }).waitFor()
+  assert.ok(await a.page.getByTestId('owner-config').evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'the file contents fit their block at 390')
   await shots(a.page, 'owner-claim')
   await axe(a.page, 'make this site mine')
-  // The redeploy: the site's hippo.json now names this owner.
+  // The redeploy: the site's hippo.json names this owner, and the new build carries it (here the
+  // loopback stand-in, applied on the next load as a rebuilt page would carry it).
   await a.context.route('**/hippo.json', async (route) => {
     const res = await route.fetch()
     const info = await res.json()
     await route.fulfill({ response: res, json: { ...info, owner: ownerId } })
   })
+  await a.context.addInitScript((id) => {
+    try {
+      sessionStorage.setItem('hippo:owner-test', id)
+    } catch {
+      // about:blank and downloads have no storage
+    }
+  }, ownerId)
+  const reloaded = a.page.waitForEvent('load', { timeout: 30000 })
   await a.page.getByRole('button', { name: 'Check now' }).click()
-  await a.page.getByTestId('claim-status').getByText(/This site reports your owner id/).waitFor({ timeout: 20000 })
-  await h1(a.page, 'This site is yours').waitFor()
+  // This page is the older build: it loads the new one by itself.
+  await reloaded
+  await h1(a.page, 'This site is yours').waitFor({ timeout: 20000 })
+  await a.page.getByTestId('claim-status').getByText(/Visitors now see your front page/).waitFor()
+  // Every surface agrees after the reload: Home asks for a passkey, Settings says you are the owner.
+  await a.page.goto(L + '#/')
+  await a.page.getByRole('link', { name: /Add a passkey/ }).waitFor()
+  assert.equal(await a.page.getByText(/Finish making this site yours/).count(), 0)
+  await a.page.goto(L + '#/settings')
+  await a.page.getByText('You are the owner of this Hippo.', { exact: false }).waitFor()
   await a.context.unroute('**/hippo.json')
   state.siteOwner = { ...a, ownerId, L }
 
@@ -203,6 +230,19 @@ test('owner: claim the site, add a passkey, sign out, sign back in with the pass
   await shots(a.page, 'owner-passkeys')
   await axe(a.page, 'passkeys')
 
+  // On a computer, the page that hands the account to the Android app says the step is done on the phone.
+  await a.page.goto(at(L, '/owner/app', ownerId))
+  await h1(a.page, 'Open the Hippo app').waitFor()
+  await a.page.getByText(/This step is done on your Android phone/).waitFor()
+  await shots(a.page, 'owner-app-computer')
+  await axe(a.page, 'owner app page')
+
+  // Settings names the relays "Sync servers" in plain words.
+  await a.page.goto(at(L, '/settings', ownerId))
+  await a.page.getByRole('heading', { name: 'Sync servers' }).waitFor()
+  await a.page.getByText(/^Shared lists travel encrypted through public sync servers, which cannot read them\./).waitFor()
+  await shots(a.page, 'owner-settings-sync-servers', a.page.getByRole('heading', { name: 'Sync servers' }))
+
   // Home leads there: the passkey task is done now.
   await a.page.goto(L + '#/')
   await h1(a.page, /wishlist/i).waitFor()
@@ -217,14 +257,36 @@ test('owner: claim the site, add a passkey, sign out, sign back in with the pass
   await h1(a.page, 'Owner sign in').waitFor()
   await shots(a.page, 'owner-sign-in')
   await axe(a.page, 'owner sign in')
+  // "Use my recovery code" puts focus in the field.
+  await a.page.getByRole('button', { name: 'Use my recovery code' }).click()
+  await a.page.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA')
+
+  // Someone else's wish is in this browser: owner sign-in stops and asks; nothing merges by default.
+  await a.page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const q = indexedDB.open('hippo')
+        q.onsuccess = () => {
+          const t = q.result.transaction('items', 'readwrite')
+          t.objectStore('items').put({ id: 'ab'.repeat(16), title: 'Someone else wish', quantity: 1, importance: 'want', categoryIds: [], allowContributions: false, createdAt: 1, updatedAt: 1 })
+          t.oncomplete = () => resolve(undefined)
+          t.onerror = () => reject(t.error)
+        }
+      }),
+  )
 
   // Back in with the passkey alone.
   await a.page.getByTestId('owner-passkey').click()
+  await a.page.getByRole('heading', { name: 'This browser has wishes or lists of its own' }).waitFor({ timeout: 20000 })
+  const download = a.page.waitForEvent('download')
+  await a.page.getByTestId('owner-local-remove').click()
+  await download
   await a.page.waitForURL((url) => url.hash === '#/item/new', { timeout: 20000 })
   await h1(a.page, 'Add a wish').waitFor()
   await addItem(a.page, L, { title: 'Copper pan', price: '80' })
   await a.page.goto(L + '#/wishlist')
   await a.page.getByText('Copper pan').waitFor()
+  assert.equal(await a.page.getByText('Someone else wish').count(), 0, 'the other wish was saved to a file and removed, not merged')
   // The passkey is still there after signing in (it came back with the account).
   await a.page.goto(L + '#/owner/passkeys')
   await a.page.getByTestId('passkey-list').getByText('Test key').waitFor({ timeout: 20000 })
@@ -260,8 +322,17 @@ test('owner: the front page shows chosen lists; visitors claim and chip in but c
   await v.page.goto(at(L, '/', 'none'))
   await skipSetup(v.page)
   await addItem(v.page, L, { title: 'My own old wish' })
-  // Now the site has an owner: no setup, no wishlist of their own; the list is the page.
+  // Now the site has an owner: no setup, no wishlist of their own. First a welcome, with nothing
+  // about claims fetched yet.
+  const giverFilters = () => relay.filters.filter((f) => !f.authors && f['#t']).length
+  const giverBefore = giverFilters()
   await v.page.goto(at(L, '/', ownerId))
+  await h1(v.page, 'A gift list for you').waitFor({ timeout: 30000 })
+  await shots(v.page, 'owner-welcome')
+  await axe(v.page, 'welcome')
+  assert.equal(giverFilters(), giverBefore, 'the welcome fetches no claims')
+  assert.equal(await v.page.evaluate(() => new Promise((r) => { const q = indexedDB.open('hippo'); q.onsuccess = () => { const t = q.result.transaction('guestLists').objectStore('guestLists').count(); t.onsuccess = () => r(t.result) } })), 0)
+  await v.page.getByRole('button', { name: 'See the list' }).click()
   await h1(v.page, 'Winter wishes').waitFor({ timeout: 30000 })
   assert.equal(await v.page.getByRole('button', { name: 'Get started' }).count(), 0)
   // Their old wishlist is kept, with a way to save it.
@@ -429,6 +500,46 @@ test('owner: a pasted or typed link fills the wish form through the site functio
   assert.equal(await name.inputValue(), 'My own name', 'a name the person typed is never replaced')
   assert.equal(await page.getByRole('textbox', { name: 'Price' }).inputValue(), '64.50')
   await page.context().unroute('**/api/preview')
+  assertNoProblems(a.problems)
+})
+
+test('owner: from the welcome, "Owner sign in" downloads nothing about claims', async ({ browser, relay, state }) => {
+  const { L, ownerId } = need(state, 'siteOwner', 'owner: claim the site, add a passkey')
+  const w = await newUser(browser, relay, 'owner-new-browser', state)
+  const giverFilters = () => relay.filters.filter((f) => !f.authors && f['#t']).length
+  const before = giverFilters()
+  await w.page.goto(at(L, '/', ownerId))
+  await w.page.getByRole('button', { name: 'Owner sign in' }).click()
+  await h1(w.page, 'Owner sign in').waitFor()
+  await w.page.waitForFunction(() => document.activeElement?.tagName === 'H1')
+  await w.page.waitForTimeout(1000)
+  assert.equal(giverFilters(), before)
+  // Not remembered: the welcome comes back for the next visit.
+  await w.page.goto(at(L, '/', ownerId))
+  await w.page.getByRole('button', { name: 'See the list' }).waitFor()
+  assertNoProblems(w.problems)
+  await w.context.close()
+})
+
+test('owner: "Lock everyone else out" makes a new recovery code and owner id, and says what is left to do', async ({ state }) => {
+  const a = need(state, 'siteOwner', 'owner: claim the site, add a passkey')
+  const { page, L, ownerId } = a
+  await page.goto(L + '#/owner/claim')
+  await h1(page, 'This site is yours').waitFor()
+  await page.getByTestId('lock-out').click()
+  await page.getByRole('dialog', { name: 'Lock everyone else out?' }).waitFor()
+  await page.getByTestId('lock-out-confirm').click()
+  await page.getByText('Two things to do now').waitFor({ timeout: 20000 })
+  const newId = (await page.getByTestId('owner-id').textContent())?.trim()
+  assert.notEqual(newId, ownerId)
+  await page.getByTestId('claim-status').getByText(/reports a different owner id/).waitFor()
+  await shots(page, 'owner-lockout')
+  await axe(page, 'lock everyone else out')
+  // Still the owner's screens on this device, with what is left to do on Home.
+  await page.goto(L + '#/')
+  await page.getByText('This site does not report your owner id yet.', { exact: false }).waitFor()
+  await page.goto(L + '#/account/code')
+  await h1(page, 'Your recovery code').waitFor()
   assertNoProblems(a.problems)
 })
 

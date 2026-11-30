@@ -321,7 +321,10 @@ function ListEditor({ list }: { list: SharedList }) {
     if (!focusShare.current || busy !== null || list.status !== 'published') return
     const id = window.requestAnimationFrame(() => {
       const active = document.activeElement
-      const free = !active || active === document.body || active.hasAttribute('data-share-retry') || active.hasAttribute('data-share-copy')
+      // The heading holds focus only when the app parked it there (it is not in the Tab order),
+      // as it does when the pressed "Share list" goes away: still free to move.
+      const free =
+        !active || active === document.body || active.tagName === 'H1' || active.hasAttribute('data-share-retry') || active.hasAttribute('data-share-copy')
       if (!free) {
         focusShare.current = false
         return

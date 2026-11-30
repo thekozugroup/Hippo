@@ -72,7 +72,11 @@ export function BackupImport({ children, mergeOnly = false, onImported }: Backup
         const shared = (await listSharedLists(db)).filter((l) => l.status === 'published').map((l) => l.id)
         resyncLists(core, shared, notify)
       }
-      notify(`Imported ${cameIn(r.items, r.sharedLists + r.guestLists)}.`)
+      notify(
+        r.siteKey === 'kept'
+          ? `Imported ${cameIn(r.items, r.sharedLists + r.guestLists)}. The file has a different owner id for your site; this device kept its current one.`
+          : `Imported ${cameIn(r.items, r.sharedLists + r.guestLists)}.`,
+      )
       onImported?.(r)
     } catch (e) {
       setError(

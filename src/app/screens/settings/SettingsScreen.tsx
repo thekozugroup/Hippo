@@ -415,11 +415,11 @@ function RelaySection() {
       .filter(Boolean)
     const bad = lines.filter((l) => !isRelayInput(l))
     if (bad.length > 0) {
-      setError(`Not a valid relay address: ${bad.slice(0, 2).join(', ')}. Use public addresses that start with wss://`)
+      setError(`Not a valid sync server address: ${bad.slice(0, 2).join(', ')}. Use public addresses that start with wss://`)
       return
     }
     if (lines.length === 0) {
-      setError('Add at least one relay, or use Reset to go back to the defaults.')
+      setError('Add at least one sync server, or use Reset to go back to the defaults.')
       return
     }
     setError(undefined)
@@ -427,9 +427,9 @@ function RelaySection() {
     try {
       await setRelayOverride(core.db, lines)
       setText(null)
-      notify('Relays saved. New lists will use them.')
+      notify('Sync servers saved. New lists will use them.')
     } catch {
-      setError('Could not save the relays. Please try again.')
+      setError('Could not save the sync servers. Please try again.')
     } finally {
       setSaving(false)
     }
@@ -442,9 +442,9 @@ function RelaySection() {
       await setRelayOverride(core.db, undefined)
       setText(null)
       setError(undefined)
-      notify('Back to the default relays.')
+      notify('Back to the default sync servers.')
     } catch {
-      setError('Could not reset the relays. Please try again.')
+      setError('Could not reset the sync servers. Please try again.')
     } finally {
       setSaving(false)
     }
@@ -453,10 +453,10 @@ function RelaySection() {
   return (
     <section className="app-stack" aria-labelledby="set-relays">
       <h2 id="set-relays" className="app-section-title">
-        Relays
+        Sync servers
       </h2>
       <p className="app-note">
-        Shared lists travel as encrypted data through public Nostr relays, which cannot read them. Changes apply to lists you create from now on; existing links keep their relays.
+        Shared lists travel encrypted through public sync servers, which cannot read them. Changes apply to lists you create from now on; existing links keep their sync servers.
       </p>
       {core.forcedRelays ? (
         <p className="app-banner" role="note">
@@ -464,7 +464,7 @@ function RelaySection() {
         </p>
       ) : null}
       <TextArea
-        label="Relay addresses, one per line"
+        label="Sync server addresses, one per line"
         value={value}
         rows={6}
         spellCheck={false}
@@ -475,7 +475,7 @@ function RelaySection() {
       />
       <div className="app-row app-row--fill">
         <Button variant="secondary" size="md" fullWidth onClick={() => void save()} loading={saving} disabled={text === null}>
-          Save relays
+          Save sync servers
         </Button>
         <Button variant="ghost" size="md" fullWidth onClick={() => void reset()} disabled={!settings?.relays && text === null}>
           Reset to defaults

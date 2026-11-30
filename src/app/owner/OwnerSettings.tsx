@@ -71,6 +71,7 @@ export function OwnerSection() {
           Owner id
         </LinkButton>
       </div>
+      <p className="app-note">If someone else may have had your recovery code, a device link or one of your signed-in devices, open Owner id and use Lock everyone else out.</p>
     </section>
   )
 }

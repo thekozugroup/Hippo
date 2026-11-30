@@ -166,7 +166,7 @@ export function passkeyErrorText(reason: PasskeyFailure): string {
     case 'unsupported':
       return 'This browser cannot use passkeys here. Use a current version of Chrome, Edge, Safari or Firefox, or sign in with your recovery code.'
     case 'no-prf':
-      return 'This passkey provider cannot unlock Hippo: it does not support the passkey feature Hippo needs (PRF). Nothing was saved. Try Google Password Manager, iCloud Keychain or a recent security key.'
+      return 'This passkey cannot be used to sign in to Hippo. Nothing was saved. Try a passkey saved in Google Password Manager or iCloud Keychain, or a recent security key.'
     case 'cancelled':
       return 'The passkey prompt was closed. Nothing changed.'
     case 'exists':

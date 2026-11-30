@@ -31,7 +31,7 @@ import { isNativeApp } from './native/platform.ts'
 import { takeTransferFromLocation } from './lib/transfer-inbox.ts'
 import { useHasSiteKey, useOwnerRefresh, useSiteRole } from './owner/site-owner.ts'
 import { siteFileFetcher } from './native/index.ts'
-import { appChoice } from './owner/app-choice.ts'
+import { appChoice, setAppChoice } from './owner/app-choice.ts'
 
 // Setup's step order depends on where installing fits on this device; it is fixed for the page's life.
 // Inside the Android app Hippo is already an app: there is no install step.
@@ -60,7 +60,7 @@ const OwnerSignInScreen = lazyScreen(() => import('./owner/OwnerScreens.tsx').th
 const ClaimScreen = lazyScreen(() => import('./owner/OwnerScreens.tsx').then((m) => m.ClaimScreen))
 const PasskeysScreen = lazyScreen(() => import('./owner/OwnerScreens.tsx').then((m) => m.PasskeysScreen))
 const OwnerAppScreen = lazyScreen(() => import('./owner/OwnerScreens.tsx').then((m) => m.OwnerAppScreen))
-const AppChoiceScreen = lazyScreen(() => import('./owner/OwnerScreens.tsx').then((m) => m.AppChoiceScreen))
+const WelcomeScreen = lazyScreen(() => import('./owner/OwnerScreens.tsx').then((m) => m.WelcomeScreen))
 const GalleryScreen = lazy(() => import('./screens/GalleryScreen.tsx'))
 const UpdatePrompt = lazy(() => import('./pwa/UpdatePrompt.tsx'))
 
@@ -147,17 +147,67 @@ function RouteFocus() {
     // Leaving Home or setup: whatever shows now has its own background.
     if (!location.startsWith('/welcome/') && location !== '/') endBoot()
     const arrival = watchArrival()
-    const id = window.requestAnimationFrame(() => {
-      arrival.stop()
+    // A screen whose code or data is still loading has no heading yet (or only a placeholder's):
+    // keep looking for a little while, frame by frame, until its heading is there.
+    const until = performance.now() + 2000
+    let id = 0
+    const tick = () => {
       // Someone who already moved on to a control on the new screen (Tab, a tap, typing) keeps it.
-      if (arrival.acted()) return
-      document.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true })
-    })
+      if (arrival.acted()) {
+        arrival.stop()
+        return
+      }
+      const h1 = document.querySelector<HTMLElement>('main h1, h1')
+      if (h1) {
+        arrival.stop()
+        h1.focus({ preventScroll: true })
+        return
+      }
+      if (performance.now() < until) id = window.requestAnimationFrame(tick)
+      else arrival.stop()
+    }
+    id = window.requestAnimationFrame(tick)
     return () => {
       window.cancelAnimationFrame(id)
       arrival.stop()
     }
   }, [location])
+  return null
+}
+
+/**
+ * When the screen replaces the element that had focus without a route change (a loading state
+ * becoming the content, a button that disappears once pressed), focus would fall to the page itself.
+ * Then it goes to the screen's heading. Focus the person put somewhere (a field, a click on the page)
+ * is never moved: this acts only when the focused element left the page and nothing else took focus.
+ */
+function FocusKeeper() {
+  useEffect(() => {
+    let last: Element | null = null
+    const onIn = (e: FocusEvent) => {
+      last = e.target instanceof Element ? e.target : null
+    }
+    let frame = 0
+    const check = () => {
+      frame = 0
+      const active = document.activeElement
+      if (active && active !== document.body) return
+      if (!last || last.isConnected) return
+      if (document.querySelector('dialog[open]')) return
+      last = null
+      document.querySelector<HTMLElement>('main h1, h1')?.focus({ preventScroll: true })
+    }
+    const observer = new MutationObserver(() => {
+      if (!frame) frame = window.requestAnimationFrame(check)
+    })
+    document.addEventListener('focusin', onIn, true)
+    observer.observe(document.body, { childList: true, subtree: true })
+    return () => {
+      document.removeEventListener('focusin', onIn, true)
+      observer.disconnect()
+      if (frame) window.cancelAnimationFrame(frame)
+    }
+  }, [])
   return null
 }
 
@@ -273,11 +323,23 @@ function StorageGate({ children }: { children: ReactNode }) {
  * site without an owner, and for the owner, the screen itself.
  */
 function OwnerOnly({ children }: { children: ReactNode }) {
-  const role = useSiteRole()
+  const role = useEffectiveRole()
   const [location] = useLocation()
   if (role === undefined) return <Loading />
   if (role === 'visitor') return <OwnerSignInScreen after={location} />
   return children
+}
+
+/**
+ * The role screens follow. A device that holds a site key the site does not report (yet) is the
+ * owner part-way through a change (a new owner id not deployed yet): it keeps the owner's screens,
+ * and Home says what is left to do.
+ */
+function useEffectiveRole(): ReturnType<typeof useSiteRole> {
+  const role = useSiteRole()
+  const hasKey = useHasSiteKey()
+  if (role === 'visitor') return hasKey === undefined ? undefined : hasKey ? 'owner' : 'visitor'
+  return role
 }
 
 /**
@@ -293,23 +355,39 @@ function ClaimRoute() {
 }
 
 /**
- * Home on a site with an owner, for everyone but the owner: the owner's front page. Inside the
- * Android app the first visit asks who the person is ("This is my Hippo" or "I'm here to see the
- * list"); the owner then confirms the app in the browser.
+ * Home on a site with an owner, for everyone but the owner: a welcome on the first visit (nothing
+ * about claims is fetched before "See the list"), then the owner's front page. In the Android app
+ * the welcome is the first question ("This is my Hippo" or "I'm here to see the list").
  */
 function VisitorHome() {
-  const [choice, setChoice] = useState(() => (isNativeApp() ? appChoice() : 'visitor'))
+  const [, navigate] = useLocation()
+  const [choice, setChoice] = useState(() => appChoice())
   useLayoutEffect(() => {
     endBoot()
   }, [])
-  if (choice === undefined) return <AppChoiceScreen onChoose={() => setChoice(appChoice())} />
+  if (choice === undefined) {
+    return (
+      <WelcomeScreen
+        onSeeList={() => {
+          setAppChoice('visitor')
+          setChoice('visitor')
+        }}
+        onOwner={() => {
+          if (isNativeApp()) {
+            setAppChoice('owner')
+            setChoice('owner')
+          } else navigate('/owner')
+        }}
+      />
+    )
+  }
   if (choice === 'owner') return <OwnerSignInScreen />
   return <FrontPageScreen />
 }
 
 /** Home: the owner's front page for visitors on an owned site, else the owner's Home (or first-run setup). */
 function HomeRoute() {
-  const role = useSiteRole()
+  const role = useEffectiveRole()
   if (role === undefined) return <Loading />
   if (role === 'visitor') return <VisitorHome />
   return <OwnerHomeRoute />
@@ -406,6 +484,7 @@ export function App({ core }: { core?: Core }) {
                 <OwnerRefresh />
                 <InstallRecorder />
                 <RouteFocus />
+                <FocusKeeper />
                 <BootFlag />
                 <DocumentTitle />
                 <SkipLink />

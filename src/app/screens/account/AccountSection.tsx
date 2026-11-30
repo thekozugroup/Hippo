@@ -14,6 +14,7 @@ import { startAccountSync } from '../../core/account.ts'
 import { accountEngine, syncAccountNow, type AccountSyncStatus } from '../../core/account-runtime.ts'
 import { writeSetupHint } from '../../core/setupHint.ts'
 import { statusLine } from './account-text.ts'
+import { useHasSiteKey } from '../../owner/site-owner.ts'
 import './account.css'
 
 const OFF: AccountSyncStatus = { state: 'off' }
@@ -29,6 +30,9 @@ export function AccountSection() {
   const notify = useNotify()
   const [, navigate] = useLocation()
   const summary = useLiveQuery(() => accountSummary(core.db), [core])
+  // The site's owner (a device with the site key): sign-out always removes this device's copy, and
+  // changing the code alone does not lock anyone out of the site (PROTOCOL.md 12.7, 13.1).
+  const isOwner = useHasSiteKey() === true
   const live = useEngineStatus()
   const [sheet, setSheet] = useState<'none' | 'change' | 'signout'>('none')
   const [busy, setBusy] = useState<'none' | 'change' | 'keep' | 'remove' | 'sync'>('none')
@@ -164,6 +168,11 @@ export function AccountSection() {
       <BottomSheet open={sheet === 'change'} onClose={() => setSheet('none')} title="Change your recovery code?">
         <div className="app-stack">
           <p className="app-note">Do this if someone else may have seen your code. The old code stops working, and your other devices stop syncing until you sign them in with the new one.</p>
+          {isOwner ? (
+            <p className="app-note app-note--warning">
+              This does not change your owner id. Whoever had your recovery code, a device link or one of your signed-in devices can still act as this site&apos;s owner, and change what your passkeys open, until you also replace the owner id. To change both, use Lock everyone else out (Your site, Owner id).
+            </p>
+          ) : null}
           <div className="app-row app-row--fill">
             <Button variant="danger" fullWidth loading={busy === 'change'} onClick={() => void changeCode()}>
               Make a new code
@@ -179,16 +188,25 @@ export function AccountSection() {
         <div className="app-stack">
           {summary.unsent > 0 ? <p className="app-note app-note--warning">Some changes made here have not reached your other devices yet.</p> : null}
           <p className="app-note">Your other devices keep everything. To use your Hippo here again later, sign in with your recovery code.</p>
-          <div className="account-choices">
-            <Button variant="secondary" fullWidth loading={busy === 'keep'} disabled={busy === 'remove'} onClick={() => void signOut(false)}>
-              Sign out, keep this copy
-            </Button>
-            <p className="app-note">Your wishes stay here but no longer change with your other devices.</p>
-            <Button variant="danger" fullWidth loading={busy === 'remove'} disabled={busy === 'keep'} onClick={() => void signOut(true)}>
-              Sign out and remove this copy
-            </Button>
-            <p className="app-note">Your wishes, lists and their links are removed from this device only.</p>
-          </div>
+          {isOwner ? (
+            <div className="account-choices">
+              <p className="app-note">This device is the owner of this site. Signing out removes your wishes, lists and their links from this device, and it is no longer the owner here. Nothing is removed on your other devices.</p>
+              <Button variant="danger" fullWidth loading={busy === 'remove'} onClick={() => void signOut(true)}>
+                Sign out and remove this copy
+              </Button>
+            </div>
+          ) : (
+            <div className="account-choices">
+              <Button variant="secondary" fullWidth loading={busy === 'keep'} disabled={busy === 'remove'} onClick={() => void signOut(false)}>
+                Sign out, keep this copy
+              </Button>
+              <p className="app-note">Your wishes stay here but no longer change with your other devices.</p>
+              <Button variant="danger" fullWidth loading={busy === 'remove'} disabled={busy === 'keep'} onClick={() => void signOut(true)}>
+                Sign out and remove this copy
+              </Button>
+              <p className="app-note">Your wishes, lists and their links are removed from this device only.</p>
+            </div>
+          )}
         </div>
       </BottomSheet>
     </section>

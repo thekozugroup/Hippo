@@ -1,6 +1,7 @@
-// The Android app's first question on an owned site (PRD FR-34): "This is my Hippo" or "I'm here to
-// see the list". Remembered on this device only; the owner choice leads to owner sign-in until the
-// app is confirmed, the visitor choice to the site's front page.
+// The first visit on an owned site (PRD FR-32, FR-34): the welcome asks "See the list" or "Owner
+// sign in" (in the Android app: "I'm here to see the list" or "This is my Hippo"). Remembered on this
+// device only: the visitor choice everywhere, the owner choice in the app (it leads to owner sign-in
+// until the app is confirmed). On the website "Owner sign in" is not remembered.
 
 const KEY = 'hippo:app-choice'
 export type AppChoice = 'owner' | 'visitor'

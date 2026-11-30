@@ -7,10 +7,13 @@ export function startOwnerSync(core: Core): void {
   void import('./owner-runtime.ts').then((m) => m.startOwnerRuntime(core)).catch(() => undefined)
 }
 
-/** At app start: only a device that holds a site key loads the runtime. */
+/** At app start: only a device that holds a site key, or still has a clean-up to send, loads the runtime. */
 export function bootOwner(core: Core): void {
   void core.db.settings
-    .get('site')
-    .then((row) => (row ? startOwnerSync(core) : undefined))
+    .bulkGet(['site', 'lockerCleanup', 'frontCleanup'])
+    .then(([site, lockers, front]) => {
+      const cleanup = [lockers, front].some((r) => Array.isArray(r?.value) && r.value.length > 0)
+      if (site || cleanup) startOwnerSync(core)
+    })
     .catch(() => undefined)
 }

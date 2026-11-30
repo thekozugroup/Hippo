@@ -4,10 +4,10 @@
 import { applyRelayOverrideFromUrl, createCore, retryPendingSync, TimeSync, type Core } from '../../core/index.ts'
 import { startSyncRetry, type SyncRetry } from '../lib/sync-retry.ts'
 import { siteAddress } from '../lib/site-address.ts'
-import { clockFetch, isNativeApp } from '../native/index.ts'
+import { clockFetch, isNativeApp, siteFileFetcher } from '../native/index.ts'
 import { bootAccount, resumeAccount } from './account.ts'
 import { applySiteOverrideFromUrl } from '../screens/account/address.ts'
-import { applyOwnerOverrideFromUrl } from '../owner/site-owner.ts'
+import { applyOwnerOverrideFromUrl, refreshOwnerFromSite } from '../owner/site-owner.ts'
 import { bootOwner } from '../owner/owner-boot.ts'
 
 let instance: Core | null = null
@@ -76,6 +76,9 @@ export function appResumed(): void {
   retry?.resume()
   resumeAccount()
   void timeSync?.refreshIfOlderThan(VISIBLE_REFRESH_MS)
+  // The site may have been claimed or redeployed meanwhile: read its owner again if the answer is
+  // more than a few minutes old (every screen follows at once, no restart).
+  void refreshOwnerFromSite(siteFileFetcher(), Date.now(), false, 10 * 60 * 1000)
 }
 
 /** Asks the background retry to run soon, e.g. after a change could not be sent. No-op in tests that pass their own core. */
