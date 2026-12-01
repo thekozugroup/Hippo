@@ -81,7 +81,7 @@ describe('giver wish card states', () => {
   it('conflict: my later claim is not counted and I can take it back', () => {
     const card = renderCard(item(), [claim(OTHER, { quantity: 1 }, T), claim(ME, { quantity: 1 }, T + 5000)])
     expect(within(card).getByText('Not counted')).toBeInTheDocument()
-    expect(within(card).getByRole('note')).toHaveTextContent('Someone else said they would get this first')
+    expect(within(card).getByRole('note')).toHaveTextContent('Someone else picked this first')
     expect(within(card).getByRole('button', { name: 'Take back' })).toBeInTheDocument()
     expect(within(card).queryByRole('button', { name: 'Mark bought' })).toBeNull()
     expect(within(card).getByText('You are getting this (not counted)')).toBeInTheDocument()
@@ -89,7 +89,7 @@ describe('giver wish card states', () => {
 
   it('contributions closed after a pledge: no "Cover the rest" or "Chip in", my pledge can still change', () => {
     const card = renderCard(item({ ...priced, allowContributions: false }), [claim(ME, { kind: 'pledge', amount: { amount: 5000, currency: 'USD' } })])
-    expect(within(card).getByText(/Closed to new contributions\. You can still lower your amount/)).toBeInTheDocument()
+    expect(within(card).getByText(/Closed to new contributions\. You can lower yours/)).toBeInTheDocument()
     expect(within(card).queryByRole('button', { name: 'Cover the rest' })).toBeNull()
     expect(within(card).queryByRole('button', { name: 'Chip in' })).toBeNull()
     expect(within(card).queryByRole('button', { name: "I'll get this" })).toBeNull()
@@ -149,7 +149,7 @@ describe('giver: my gifts on wishes no longer on the list', () => {
   it('unpublished list talks about the list no longer being shared, not about removal', () => {
     render(<GiverRemovedSection view={viewWith('unpublished', 'Wool socks')} onRequest={() => undefined} />)
     expect(screen.getByRole('heading', { name: 'Your gifts from this list' })).toBeInTheDocument()
-    expect(screen.getByText(/no longer sharing this list/)).toBeInTheDocument()
+    expect(screen.getByText(/stopped sharing this list/)).toBeInTheDocument()
     const card = screen.getByRole('article', { name: 'Wool socks' })
     expect(within(card).getByText('No longer shared')).toBeInTheDocument()
     expect(screen.queryByText(/Removed by the owner|A removed wish/)).toBeNull()

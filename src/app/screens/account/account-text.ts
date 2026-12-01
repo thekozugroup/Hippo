@@ -19,8 +19,8 @@ function timeOf(ms: number, now: number, locale?: string): string {
 
 /** One line for Settings: is everything on the other devices, and since when. */
 export function statusLine(s: AccountSummary, live: { offline: boolean; syncing: boolean }, now: number = Date.now(), locale?: string): StatusLine {
-  if (s.phase === 'replaced') return { tone: 'warn', text: 'Your recovery code was changed on another device. Sign in again with the new code to keep this device in step.' }
-  if (s.phase === 'off') return { tone: 'off', text: 'Sync is off on this device. Changes here stay here.' }
+  if (s.phase === 'replaced') return { tone: 'warn', text: 'Your recovery code changed on another device. Sign in again with the new code.' }
+  if (s.phase === 'off') return { tone: 'off', text: 'Sync is off on this device.' }
   if (s.waitingForFirstSync) return { tone: 'busy', text: live.offline ? 'Waiting for a connection to bring your wishes here.' : 'Bringing your wishes here…' }
   if (live.offline) return { tone: 'warn', text: s.unsent > 0 ? `Waiting for a connection. ${plural(s.unsent, 'change', 'changes')} will be sent then.` : 'Waiting for a connection.' }
   if (s.unsent > 0) return { tone: 'busy', text: `Sending ${plural(s.unsent, 'change', 'changes')}…` }
@@ -37,7 +37,7 @@ export function codeProblemText(r: Extract<RecoveryCodeResult, { ok: false }>): 
     case 'word':
       return `Word ${r.position}, “${r.word.slice(0, 20)}”, is not in a recovery code. Check its spelling.`
     case 'checksum':
-      return 'These words do not add up to a recovery code. One of them may be wrong, or two may be swapped.'
+      return 'These words are not a recovery code. A word may be wrong or swapped.'
   }
 }
 
@@ -48,7 +48,7 @@ export function recoveryFileText(words: readonly string[], site: string): string
     '',
     words.map((w, i) => `${String(i + 1).padStart(2, ' ')}. ${w}`).join('\n'),
     '',
-    'Use it to open your wishlist and lists on another phone or browser: Hippo, I already use Hippo, Sign in with my recovery code.',
+    'Use it to sign in on another phone or browser: in Hippo, choose I already use Hippo, then Use recovery code.',
     'Anyone with this code can read and change your wishlist. Hippo cannot recover it or reset it for you.',
     site ? `Your Hippo site: ${site}` : '',
   ]

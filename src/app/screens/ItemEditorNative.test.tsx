@@ -61,7 +61,7 @@ describe('wish editor in the Android app', () => {
     expect(field('Picture link')).toHaveValue('https://img.example/kettle.jpg')
     expect(screen.getByRole('textbox', { name: /Price/ })).toHaveValue('34.99')
     expect(native.lookupOnDevice).toHaveBeenCalledWith(LINK, expect.objectContaining({ db: core.db }))
-    expect((await screen.findAllByText('Filled in the title, picture and price. Check it before saving.')).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('Filled in the title, picture and price. Check before saving.')).length).toBeGreaterThan(0)
     // Nothing went to the third-party service.
     expect(fetchMock).not.toHaveBeenCalled()
   })

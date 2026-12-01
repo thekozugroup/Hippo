@@ -241,21 +241,21 @@ async function checkRelays(env: DeploymentEnv): Promise<DeploymentCheck> {
     return {
       id: 'relays',
       status: 'problem',
-      finding: 'No relays are configured, so shared lists and claims cannot be stored.',
+      finding: 'No sync servers are configured, so shared lists cannot be stored.',
       fix: 'Add relays to DEFAULT_RELAYS in src/core/config.ts and publish again.',
     }
   }
   if (!env.createWebSocket) {
-    return { id: 'relays', status: 'unknown', finding: 'This environment cannot open WebSocket connections, so relays were not tested.', fix: 'Run the check in a current browser.' }
+    return { id: 'relays', status: 'unknown', finding: 'This browser cannot open WebSocket connections, so sync servers were not tested.', fix: 'Run the check in a current browser.' }
   }
   if (env.navigator.onLine === false) {
-    return { id: 'relays', status: 'unknown', finding: 'The device is offline, so relays were not tested.', fix: 'Connect to the internet and run the check again.' }
+    return { id: 'relays', status: 'unknown', finding: 'The device is offline, so sync servers were not tested.', fix: 'Connect to the internet and run the check again.' }
   }
   const timeout = Math.min(Math.max(env.relayTimeoutMs ?? DEFAULT_RELAY_TIMEOUT_MS, 100), 30_000)
   const create = env.createWebSocket
   const results = await Promise.all(env.relays.map((r) => probeRelay(create, r, timeout)))
   const answered = results.filter(Boolean).length
-  const noun = (n: number): string => (n === 1 ? 'relay' : 'relays')
+  const noun = (n: number): string => (n === 1 ? 'sync server' : 'sync servers')
   const counts = `${answered} of ${total} ${noun(total)} answered`
   if (answered === total) return { id: 'relays', status: 'ok', finding: `${counts}.`, fix: '' }
   if (answered === 0) {
@@ -263,14 +263,14 @@ async function checkRelays(env: DeploymentEnv): Promise<DeploymentCheck> {
       id: 'relays',
       status: 'problem',
       finding: `${counts}, so shared lists cannot be saved or read right now.`,
-      fix: 'Check your internet connection, then see the relay health check in the repository Actions tab and update the relay list in src/core/config.ts.',
+      fix: 'Check the connection, then the relay health check in the repository Actions tab, and update DEFAULT_RELAYS in src/core/config.ts.',
     }
   }
   return {
     id: 'relays',
     status: 'warning',
     finding: `${counts}; the others did not respond in time.`,
-    fix: 'If this stays, check the weekly relay health check in the repository Actions tab and replace dead relays in src/core/config.ts.',
+    fix: 'If this stays, see the weekly relay health check in the Actions tab and replace dead entries in src/core/config.ts.',
   }
 }
 

@@ -39,9 +39,9 @@ function sheetDescription(r: SheetRequest): string {
     case 'edit':
       return r.view.item.title
     case 'withdraw':
-      return `${r.title}. Others will see it as available again.`
+      return `${r.title}. Others will see it as open again.`
     case 'nickname':
-      return 'Friends with the link see it next to the wishes you are getting or chipping in on.'
+      return 'Friends with the link see it next to your gifts.'
   }
 }
 
@@ -83,7 +83,7 @@ function Body({ request, session, onDone }: { request: SheetRequest; session: Gi
             setError(`Choose a number from 1 to ${maxQty}.`)
             break
           }
-          finish([await session.claim(request.view.item.id, q)], `Thank you! Others now see that you are getting ${title}.`)
+          finish([await session.claim(request.view.item.id, q)], `You are getting ${title}.`)
           break
         }
         case 'pledge': {
@@ -93,11 +93,11 @@ function Body({ request, session, onDone }: { request: SheetRequest; session: Gi
             setError(`Enter an amount like ${priceExample(price.currency)}.`)
             break
           }
-          finish([await session.pledge(request.view.item.id, m.amount)], `Thank you! You chipped in ${moneyText(m)}.`)
+          finish([await session.pledge(request.view.item.id, m.amount)], `You chipped in ${moneyText(m)}.`)
           break
         }
         case 'cover':
-          finish([await session.coverTheRest(request.view.item.id)], `Thank you! ${title} is now fully covered.`)
+          finish([await session.coverTheRest(request.view.item.id)], `${title} is now covered.`)
           break
         case 'edit': {
           if (request.row.kind === 'full') {
@@ -115,7 +115,7 @@ function Body({ request, session, onDone }: { request: SheetRequest; session: Gi
               break
             }
             if (pledgeCap && m.amount > pledgeCap.amount) {
-              setError(`New contributions are closed, so you can only lower your amount (up to ${moneyText(pledgeCap)}).`)
+              setError(`Contributions are closed: you can only lower yours (up to ${moneyText(pledgeCap)}).`)
               break
             }
             finish([await session.updateClaim(request.row.claimId, { amount: m.amount })], `Updated to ${moneyText(m)}.`)
@@ -123,7 +123,7 @@ function Body({ request, session, onDone }: { request: SheetRequest; session: Gi
           break
         }
         case 'withdraw':
-          finish([await session.withdraw(request.claimId)], 'Taken back. Others see it as available again.')
+          finish([await session.withdraw(request.claimId)], 'Taken back. Others see it as open again.')
           break
         case 'nickname': {
           const n = nickname.trim()
@@ -163,7 +163,7 @@ function Body({ request, session, onDone }: { request: SheetRequest; session: Gi
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
           placeholder="20"
-          hint={state?.remainingAmount !== undefined ? `${moneyText({ amount: state.remainingAmount, currency: price.currency })} still needed. Hippo only records it; you settle up between yourselves.` : undefined}
+          hint={state?.remainingAmount !== undefined ? `${moneyText({ amount: state.remainingAmount, currency: price.currency })} still needed. Settle up between yourselves.` : undefined}
           {...(error ? { error } : {})}
         />
       ) : null}
@@ -193,7 +193,7 @@ function Body({ request, session, onDone }: { request: SheetRequest; session: Gi
             currency={request.row.amount?.currency ?? price?.currency ?? 'USD'}
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
-            {...(pledgeCap ? { hint: 'New contributions are closed, so you can lower your amount but not raise it.' } : {})}
+            {...(pledgeCap ? { hint: 'Contributions are closed: you can lower your amount, not raise it.' } : {})}
             {...(error ? { error } : {})}
           />
         )
@@ -211,7 +211,7 @@ function Body({ request, session, onDone }: { request: SheetRequest; session: Gi
             hint="Leave empty to appear as Someone."
             {...(error ? { error } : {})}
           />
-          <Checkbox label="Also show it on wishes I am already getting or chipping in on" checked={applyExisting} onChange={(e) => setApplyExisting(e.target.checked)} />
+          <Checkbox label="Also show it on my earlier gifts" checked={applyExisting} onChange={(e) => setApplyExisting(e.target.checked)} />
         </>
       ) : null}
 

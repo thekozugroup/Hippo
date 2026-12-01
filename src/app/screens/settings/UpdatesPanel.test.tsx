@@ -26,14 +26,14 @@ describe('UpdatesPanel', () => {
   })
 
   it.each([
-    [{ status: 'behind', latest: '0.1.6' }, 'Version 0.1.6 is available. This copy has 0.1.5.'],
-    [{ status: 'current', latest: '0.1.5' }, 'This copy is up to date.'],
+    [{ status: 'behind', latest: '0.1.6' }, 'Version 0.1.6 is out; this copy has 0.1.5.'],
+    [{ status: 'current', latest: '0.1.5' }, 'Up to date: 0.1.5 is the newest version.'],
     [{ status: 'ahead', latest: '0.1.4' }, 'is newer than the newest stable version (0.1.4)'],
-    [{ status: 'failed', reason: 'offline' }, 'GitHub could not be reached.'],
+    [{ status: 'failed', reason: 'offline' }, 'GitHub did not answer.'],
     [{ status: 'failed', reason: 'unreadable' }, 'GitHub did not send a version.'],
   ] as const)('announces the result of a check: %j', async (result, text) => {
     const { user } = setup(async () => result)
-    await user.click(screen.getByRole('button', { name: 'Check for a newer version' }))
+    await user.click(screen.getByRole('button', { name: 'Check for updates' }))
     const live = (await screen.findByText(text, { exact: false })).closest('[aria-live]')
     expect(live).toHaveAttribute('aria-live', 'polite')
   })
@@ -41,7 +41,7 @@ describe('UpdatesPanel', () => {
   it('opens the prefilled GitHub page for a valid repository and says what to do there', async () => {
     const { user, openUrl } = setup()
     await user.type(screen.getByRole('textbox', { name: 'Your repository' }), ' ada/hippo ')
-    await user.click(screen.getByRole('button', { name: /Open GitHub to add the file/ }))
+    await user.click(screen.getByRole('button', { name: /Add the file/ }))
     expect(openUrl).toHaveBeenCalledWith(newWorkflowFileUrl('ada/hippo', template))
     expect(screen.getByText(/Press Commit changes there/)).toBeInTheDocument()
   })
@@ -50,7 +50,7 @@ describe('UpdatesPanel', () => {
     const { user, openUrl } = setup()
     const field = screen.getByRole('textbox', { name: 'Your repository' })
     await user.type(field, 'hippo')
-    await user.click(screen.getByRole('button', { name: /Open GitHub to add the file/ }))
+    await user.click(screen.getByRole('button', { name: /Add the file/ }))
     expect(openUrl).not.toHaveBeenCalled()
     expect(field).toHaveAttribute('aria-invalid', 'true')
     expect(screen.getByText(/Use exactly one slash/)).toBeInTheDocument()

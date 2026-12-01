@@ -31,7 +31,7 @@ import { getPasskeyPrf, passkeyErrorText, PasskeyError, passkeysAvailable } from
 import { configuredOwnerPubkey } from './site-owner.ts'
 import './owner.css'
 
-const OTHER_ACCOUNT = 'This browser is signed in to a different Hippo. Sign out of it here first. Its wishes stay in that Hippo and on its other devices, and are removed from this browser.'
+const OTHER_ACCOUNT = 'This browser is signed in to another Hippo. Sign out of it first: its wishes stay in that Hippo and leave this browser.'
 
 type Pending = { account: string; site: Parameters<typeof signInAsOwner>[2]; message: string }
 
@@ -118,10 +118,10 @@ export function OwnerSignIn({ after }: { after?: string }) {
     try {
       const { prf } = await getPasskeyPrf(place.rpId)
       const opened = await openLocker(core, prf, owner)
-      if (opened.kind === 'not-found') setError('This passkey is not set up for this Hippo. Use the passkey you added under Settings, Passkeys, or your recovery code.')
-      else if (opened.kind === 'offline') setError('Hippo cannot reach its sync servers right now. Check the connection and try again.')
-      else if (opened.kind === 'other-site') setError('This passkey belongs to a different Hippo, not to the owner of this site. Nothing was changed.')
-      else if (await signIn(opened.account, opened.site, 'Signed in as the owner. This browser stays signed in.')) await done('Signed in as the owner. This browser stays signed in.')
+      if (opened.kind === 'not-found') setError('This passkey is not set up for this Hippo. Use another passkey or your recovery code.')
+      else if (opened.kind === 'offline') setError('Hippo cannot reach its sync servers. Check the connection and try again.')
+      else if (opened.kind === 'other-site') setError('This passkey belongs to another Hippo, not this site’s owner. Nothing was changed.')
+      else if (await signIn(opened.account, opened.site, 'Signed in as the owner.')) await done('Signed in as the owner.')
     } catch (e) {
       setError(passkeyErrorText(e instanceof PasskeyError ? e.reason : 'failed'))
     } finally {
@@ -141,8 +141,8 @@ export function OwnerSignIn({ after }: { after?: string }) {
     setBusy('code')
     try {
       const peek = await peekAccountSite(core, r.secret)
-      if (peek.kind === 'offline') setCodeError('Hippo cannot reach its sync servers right now. Check the connection and try again.')
-      else if (peek.kind === 'no-site' || peek.site.pubkey !== owner) setCodeError('This recovery code belongs to a Hippo that does not own this site. Nothing was changed.')
+      if (peek.kind === 'offline') setCodeError('Hippo cannot reach its sync servers. Check the connection and try again.')
+      else if (peek.kind === 'no-site' || peek.site.pubkey !== owner) setCodeError('This recovery code belongs to another Hippo, not this site’s owner. Nothing was changed.')
       else if (await signIn(r.secret, peek.site, 'Signed in as the owner.')) await done('Signed in as the owner.')
     } finally {
       setBusy('none')
@@ -162,7 +162,7 @@ export function OwnerSignIn({ after }: { after?: string }) {
       setOtherAccount(false)
       setUnsentWarning(false)
       setError(undefined)
-      notify('Signed out of the other Hippo and removed its wishes from this browser. Now sign in as the owner.')
+      notify('Signed out of the other Hippo. Now sign in.')
     } catch {
       setError('Signing out did not work. Please try again.')
     } finally {
@@ -174,14 +174,14 @@ export function OwnerSignIn({ after }: { after?: string }) {
     setBusy('browser')
     const ok = await openSiteInBrowser(ownerConfirmUrl())
     setBusy('none')
-    if (!ok) setError('The browser could not be opened. Open your Hippo site in a browser and choose Owner sign in there.')
+    if (!ok) setError('The browser did not open. Open your Hippo site there and choose Owner sign in.')
   }
 
   return (
     <div className="app-stack owner-signin">
       {captureWaiting ? (
         <p className="app-banner" role="note">
-          Only the owner of this Hippo can add wishes. Sign in as the owner to add what you shared.
+          Only the owner can add wishes. Sign in to add what you shared.
         </p>
       ) : null}
 
@@ -190,7 +190,7 @@ export function OwnerSignIn({ after }: { after?: string }) {
           <h2 id="owner-app" className="app-section-title">
             Confirm with your passkey
           </h2>
-          <p className="app-note">The owner confirms this app once, in the phone&apos;s browser. There, use your passkey, then tap Open the Hippo app. This app then stays signed in.</p>
+          <p className="app-note">Use your passkey once in the phone&apos;s browser, then tap Open the Hippo app. This app then stays signed in.</p>
           <div>
             <Button variant="primary" icon={<ExternalLink />} loading={busy === 'browser'} onClick={() => void confirmInBrowser()}>
               Confirm in the browser
@@ -202,7 +202,7 @@ export function OwnerSignIn({ after }: { after?: string }) {
           <h2 id="owner-elsewhere" className="app-section-title">
             Passkeys work at {place.host}
           </h2>
-          <p className="app-note">{`A passkey belongs to one web address. This Hippo's address is ${place.host}; sign in there.`}</p>
+          <p className="app-note">A passkey works at one address only.</p>
           <div>
             <LinkButton href={`${place.url}#/owner`} variant="primary" icon={<ExternalLink />}>
               {`Go to ${place.host}`}
@@ -212,12 +212,12 @@ export function OwnerSignIn({ after }: { after?: string }) {
       ) : (
         <section className="app-stack" aria-labelledby="owner-passkey">
           <h2 id="owner-passkey" className="app-section-title">
-            Use your passkey
+            With a passkey
           </h2>
-          <p className="app-note">Use the passkey you added for this Hippo. Your phone or computer asks for your fingerprint, face or screen lock. This browser then stays signed in until you sign out on it.</p>
+          <p className="app-note">Your device asks for your fingerprint, face or screen lock. This browser then stays signed in until you sign out.</p>
           <div>
             <Button variant="primary" icon={<KeyRound />} loading={busy === 'passkey'} disabled={!passkeysAvailable()} onClick={() => void withPasskey()} data-testid="owner-passkey">
-              Sign in with my passkey
+              Use my passkey
             </Button>
           </div>
           {passkeysAvailable() ? null : <p className="app-note">{passkeyErrorText('unsupported')}</p>}
@@ -227,16 +227,16 @@ export function OwnerSignIn({ after }: { after?: string }) {
       {pending ? (
         <section className="app-stack owner-local" aria-labelledby="owner-local">
           <h2 id="owner-local" className="app-section-title" tabIndex={-1}>
-            This browser has wishes or lists of its own
+            This browser has its own wishes
           </h2>
-          <p className="app-note">Before you sign in as the owner, choose what happens to them. Hippo does not add them to your Hippo unless you say so.</p>
+          <p className="app-note">Choose what happens to them. Hippo adds them to yours only if you say so.</p>
           <div className="owner-choices">
             <Button variant="secondary" fullWidth loading={busy === 'passkey'} onClick={() => void finishPending('remove')} data-testid="owner-local-remove">
-              Save a backup and remove them
+              Back up and remove
             </Button>
-            <p className="app-note">Choose this on a browser someone else used: their wishes leave this browser, in a file you can give them.</p>
+            <p className="app-note">If someone else used this browser: their wishes leave it, in a file you can give them.</p>
             <Button variant="secondary" fullWidth disabled={busy === 'passkey'} onClick={() => void finishPending('merge')} data-testid="owner-local-merge">
-              Add them to my Hippo
+              Add to my Hippo
             </Button>
             <p className="app-note">Only if they are yours: they join your wishlist on all your devices.</p>
             <Button variant="ghost" fullWidth disabled={busy === 'passkey'} onClick={() => setPending(null)}>
@@ -253,10 +253,10 @@ export function OwnerSignIn({ after }: { after?: string }) {
           </p>
           {otherAccount ? (
             <div className="app-stack app-stack--tight">
-              {unsentWarning ? <p className="app-note app-note--warning">Some changes made in this browser have not reached that Hippo yet. Signing out removes them. Press again to sign out anyway.</p> : null}
+              {unsentWarning ? <p className="app-note app-note--warning">Some changes here have not reached that Hippo yet, and signing out removes them. Press again to sign out anyway.</p> : null}
               <div>
                 <Button variant="secondary" size="md" loading={busy === 'signout'} onClick={() => void signOutOther()}>
-                  Sign out of the other Hippo
+                  Sign out of it
                 </Button>
               </div>
             </div>
@@ -287,7 +287,7 @@ export function OwnerSignIn({ after }: { after?: string }) {
               autoCorrect="off"
               spellCheck={false}
               translate="no"
-              hint="Hippo first checks that this code belongs to the owner of this site."
+              hint="Hippo checks it belongs to this site's owner first."
               onChange={(e) => {
                 setCode(e.target.value)
                 if (codeError) setCodeError(undefined)
@@ -303,16 +303,16 @@ export function OwnerSignIn({ after }: { after?: string }) {
         ) : (
           <div>
             <Button variant="ghost" size="md" icon={<LogIn />} onClick={() => setShowCode(true)}>
-              Use my recovery code
+              Use recovery code
             </Button>
           </div>
         )}
         <div>
           <Button variant="ghost" size="md" icon={<Link2 />} onClick={() => navigate('/move/receive')}>
-            I have a link from my other device
+            Use a device link
           </Button>
         </div>
-        <p className="app-note">Anyone who has your recovery code can sign in as the owner. Keep it private.</p>
+        <p className="app-note">Anyone with your recovery code is the owner. Keep it private.</p>
       </section>
     </div>
   )

@@ -376,7 +376,7 @@ export function whyInstall(g: InstallGuide): string {
   if (g.kind === 'in-app') return `From ${g.realBrowser}, Hippo can go on your ${g.place === 'apps' ? 'computer' : g.place} and open like an app.`
   if (g.place === 'Home Screen') return 'Added to your Home Screen, Hippo opens full screen like an app.'
   if (g.place === 'Dock') return 'Added to the Dock, Hippo opens in its own window like an app.'
-  if (g.platform === 'android') return 'Installed, Hippo opens from your home screen like an app and shows up when you tap Share in other apps.'
+  if (g.platform === 'android') return 'Installed, Hippo opens like an app and appears in Share.'
   return 'Installed, Hippo opens in its own window like an app.'
 }
 
@@ -390,15 +390,15 @@ export function ownStorageReason(g: InstallGuide): string | undefined {
   if (!g.ownStorage) return undefined
   if (g.kind === 'in-app') return `Wishes added inside this app stay here, so open Hippo in ${g.realBrowser} before you start.`
   const where = g.place === 'Dock' ? 'the Dock app' : 'the Home Screen app'
-  return `On ${g.platform === 'mac' ? 'a Mac' : deviceName(g.platform)}, ${where} keeps its own copy of your wishes, so it is best to add it before you start.`
+  return `On ${g.platform === 'mac' ? 'a Mac' : deviceName(g.platform)}, ${where} keeps its own wishes, so add it before you start.`
 }
 
 /** For later (Settings, the checklist): how to bring wishes from the browser into the installed app. */
 export function moveWishesNote(g: InstallGuide): string | undefined {
   if (!g.ownStorage || g.kind === 'in-app') return undefined
-  if (g.kind === 'installed') return 'This app keeps its own copy of your wishes, apart from the browser. To bring wishes from the browser, use Export backup in Settings there, then Import backup here.'
+  if (g.kind === 'installed') return 'This app keeps its own wishes, apart from the browser. To bring them over, use Export backup in the browser, then Import backup here.'
   const app = g.place === 'Dock' ? 'the Dock app' : 'the Home Screen app'
-  return `${app === 'the Dock app' ? 'The Dock app' : 'The Home Screen app'} keeps its own copy of your wishes. To move wishes you added in this browser, use Export backup in Settings, then open ${app} and use Import backup in its Settings.`
+  return `${app === 'the Dock app' ? 'The Dock app' : 'The Home Screen app'} keeps its own wishes. To move them, use Export backup here, then Import backup in ${app}.`
 }
 
 /** Reads the environment from the browser. Kept apart so everything above stays testable. */

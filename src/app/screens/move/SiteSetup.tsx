@@ -36,7 +36,7 @@ export interface SiteSetupProps {
 
 const CHOICES = [
   { value: 'have', label: 'I have a Hippo site' },
-  { value: 'new', label: 'Set one up, free, about two minutes' },
+  { value: 'new', label: 'Set one up, free' },
 ] as const
 
 export function SiteSetup({ intro, onConnected, skip, initialChoice = 'have', fetchFile }: SiteSetupProps) {
@@ -99,9 +99,9 @@ export function SiteSetup({ intro, onConnected, skip, initialChoice = 'have', fe
       ) : (
         <div className="app-stack">
           <ol className="app-steps">
-            <li>Open the setup page and sign in with GitHub. It is free.</li>
-            <li>Follow the steps there. Vercel makes your own copy of Hippo and puts it online.</li>
-            <li>Come back here, choose I have a Hippo site, and type the address it gives you.</li>
+            <li>Open the setup page and sign in with GitHub.</li>
+            <li>Follow the steps. Vercel puts your copy online.</li>
+            <li>Come back, choose I have a Hippo site, and enter its address.</li>
           </ol>
           <div className="app-row">
             <a className="btn btn--primary btn--md" href={DEPLOY_URL} target="_blank" rel="noopener noreferrer">

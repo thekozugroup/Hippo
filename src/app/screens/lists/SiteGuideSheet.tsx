@@ -20,7 +20,7 @@ export default function SiteGuideSheet({ open, onClose, onConnected, onShareAnyw
   return (
     <BottomSheet open={open} onClose={onClose} title="Where will your list open?" data-testid="site-guide">
       <SiteSetup
-        intro="The people you share with open your list in a web browser, so Hippo needs a web address for it. The one built in does not answer right now."
+        intro="Friends open your list in a browser, and the built-in address does not answer."
         onConnected={onConnected}
         skip={{ label: 'Share anyway', onSkip: onShareAnyway }}
       />

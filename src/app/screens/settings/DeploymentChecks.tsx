@@ -105,7 +105,7 @@ export function DeploymentChecks({ run }: DeploymentChecksProps) {
           <ChevronDown className="settings-deploy__chevron" aria-hidden="true" />
         </summary>
         <div className="app-stack settings-deploy__body">
-          <p className="app-note">For whoever set up this copy of Hippo. A relay is a sync server that carries shared lists.</p>
+          <p className="app-note">For whoever set up this copy of Hippo.</p>
           {isNativeApp() ? null : (
             <p className="app-note">
               <a href={HOSTING_GUIDE_URL} target="_blank" rel="noopener noreferrer">

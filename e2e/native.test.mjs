@@ -122,7 +122,7 @@ test('app build: inside the app, setup has no install step and the app-only part
     const field = page.getByRole('textbox', { name: 'Open a list from a link' })
     await field.fill('https://shop.example/scarf')
     await page.getByRole('button', { name: 'Open list' }).click()
-    await page.getByText('This is not a Hippo list link. Paste the whole link you were sent.').first().waitFor()
+    await page.getByText('Not a Hippo list link. Paste the whole link.').first().waitFor()
     const payload = encodeSharePayload({ ownerPubkey: publicKeyOf(generateSigningKey()), listSecret: generateListSecret() })
     await field.fill(`Here is my list: ${SITE}#/l/${payload}`)
     await page.getByRole('button', { name: 'Open list' }).click()

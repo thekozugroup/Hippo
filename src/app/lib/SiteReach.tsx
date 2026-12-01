@@ -9,7 +9,7 @@ export function SiteReachNote({ id, what = 'this link' }: { id?: string; what?: 
   if (reach !== 'unreachable') return null
   return (
     <p className="app-note app-note--warning" id={id} role="status" data-testid="site-unreachable">
-      {`The Hippo site at ${hostLabel(site)} is not reachable yet, so ${what} will not open for other people until it is.`}
+      {`${hostLabel(site)} does not answer yet, so ${what} will not open for others until it does.`}
     </p>
   )
 }

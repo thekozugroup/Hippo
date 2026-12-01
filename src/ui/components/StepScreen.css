@@ -71,6 +71,7 @@
   font-weight: 500;
   letter-spacing: -0.03em;
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 .step-screen__title:focus {
   outline: none;

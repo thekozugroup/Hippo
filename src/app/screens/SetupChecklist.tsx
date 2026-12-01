@@ -32,16 +32,16 @@ export function SetupChecklist({
   const draft = lists.find((l) => l.status !== 'published')
   const text: Record<ChecklistTask['id'], { title: string; secondary?: string; href?: string }> = {
     install: install?.openHref
-      ? { title: 'Open Hippo in the app', secondary: 'It is installed on this phone', href: install.openHref }
+      ? { title: 'Open Hippo in the app', secondary: 'It is on this phone', href: install.openHref }
       : {
           title: install ? installTaskName(install.guide) : 'Install Hippo',
           secondary: install?.guide.kind === 'in-app' ? `Open Hippo in ${install.guide.realBrowser} first` : 'Opens like an app',
         },
     wishes: { title: 'Add three wishes', secondary: `${Math.min(wishes, CHECKLIST_WISHES)} of ${CHECKLIST_WISHES}`, href: '#/item/new' },
     share: { title: 'Share your list', secondary: 'Friends get a private link', href: draft ? `#/list/${draft.id}` : '#/list/new' },
-    recovery: { title: 'Save your recovery code', secondary: 'Opens your wishlist on your other devices', href: '#/account/code' },
-    claim: { title: 'Finish making this site yours', secondary: 'Set your owner id on the site', href: '#/owner/claim' },
-    passkey: { title: 'Add a passkey', secondary: 'Sign in as the owner on a new browser', href: '#/owner/passkeys' },
+    recovery: { title: 'Save your recovery code', secondary: 'Signs you in on other devices', href: '#/account/code' },
+    claim: { title: 'Set your owner id', secondary: 'On your site, then redeploy', href: '#/owner/claim' },
+    passkey: { title: 'Add a passkey', secondary: 'Sign in on a new browser', href: '#/owner/passkeys' },
   }
   return (
     <section className="app-stack app-stack--tight" aria-labelledby="setup-checklist">

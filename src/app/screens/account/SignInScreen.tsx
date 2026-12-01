@@ -39,16 +39,16 @@ export default function SignInScreen() {
       await signInToAccount(core, r.secret, { codeSaved: true })
       writeSetupHint(true, core.db.name)
       await startAccountSync(core)
-      notify('Signed in. Your wishes and lists are on their way.')
+      notify('Signed in. Your wishes are on their way.')
       navigate('/', { replace: true })
     } catch (e) {
-      setError(isAccountError(e, 'other-account') ? 'This device is signed in to a different Hippo. Sign out on this device in Settings first.' : 'Signing in did not work. Please try again.')
+      setError(isAccountError(e, 'other-account') ? 'This device is signed in to another Hippo. Sign out in Settings first.' : 'Signing in did not work. Please try again.')
       setBusy(false)
     }
   }
 
   return (
-    <AppScreen {...(inSetup ? {} : { area: 'settings' as const })} title="Sign in with your recovery code" back={inSetup ? '#/existing' : '#/settings'} backLabel="Back">
+    <AppScreen {...(inSetup ? {} : { area: 'settings' as const })} title="Sign in with your code" back={inSetup ? '#/existing' : '#/settings'} backLabel="Back">
       <form
         className="app-stack"
         noValidate
@@ -57,7 +57,7 @@ export default function SignInScreen() {
           void submit()
         }}
       >
-        <p className="app-note">Enter the 13 words from your other device or from where you saved them. Wishes and lists already on this device stay, and are added to the rest.</p>
+        <p className="app-note">Enter your 13 words. Wishes already on this device stay and join the rest.</p>
         <TextArea
           label="Recovery code"
           value={text}

@@ -18,6 +18,8 @@
 
 .app-hero__title {
   overflow-wrap: anywhere;
+  /* No single word left alone on the last line of a title. */
+  text-wrap: balance;
 }
 .app-hero__title:focus {
   outline: none;

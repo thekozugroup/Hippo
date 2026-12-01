@@ -100,7 +100,7 @@ describe('claimResultMessage', () => {
   it('thanks the giver only when other devices would count it', () => {
     expect(claimResultMessage([{ claim, result: ok, outcome: { kind: 'counted' } }], 'Thank you!')).toBe('Thank you!')
     expect(claimResultMessage([{ claim, result: ok, outcome: { kind: 'not-counted', reason: 'taken' } }], 'Thank you!')).toBe(
-      'Someone else got there first, so yours is not counted. You can take it back.',
+      'Someone else got there first, so yours does not count. You can take it back.',
     )
     expect(claimResultMessage([{ claim, result: ok, outcome: { kind: 'rejected', reason: 'future' } }], 'Thank you!')).toBe("Others cannot see this: fix this device's clock and try again.")
     expect(claimResultMessage([{ claim, result: { ok: false, relays: [] }, outcome: { kind: 'counted' } }], 'Thank you!')).toBe(OFFLINE_SAVED_NOTE)

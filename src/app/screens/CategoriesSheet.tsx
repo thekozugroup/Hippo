@@ -54,7 +54,7 @@ function CategoryRow({ category, index, total, all }: { category: Category; inde
       await updateCategory(db, category.id, { name: trimmed })
       setBase(trimmed)
       setError(undefined)
-      notify(elsewhere ? `Renamed to ${trimmed}. It had also been renamed somewhere else; your name replaced that.` : `Renamed to ${trimmed}`)
+      notify(elsewhere ? `Renamed to ${trimmed}.` : `Renamed to ${trimmed}`)
     } catch (e) {
       setError(isHippoError(e, 'invalid-input') ? `Use up to ${LIMITS.categoryName} characters.` : 'Could not rename this category.')
     }
@@ -76,7 +76,7 @@ function CategoryRow({ category, index, total, all }: { category: Category; inde
   const remove = () =>
     once(async () => {
       await deleteCategory(db, category.id)
-      notify(`Deleted ${category.name}. Wishes in it were kept.`)
+      notify(`Deleted ${category.name}. Its wishes stay.`)
     }, `Could not delete ${category.name}. Please try again.`)
 
   return (

@@ -41,7 +41,7 @@ test('desktop owner: setup (slide only on step 1), wishes from the sidebar, a li
   // No navigation during setup: it is its own composition, not a page with a sidebar.
   assert.equal(await sidebar(page).count(), 0)
   await page.getByRole('button', { name: 'Get started' }).click()
-  await h1(page, /call you/).waitFor()
+  await h1(page, /your name/).waitFor()
   assert.equal(await page.locator('.slide-btn').count(), 0)
   // Typing straight away, while the step is still arriving, is kept (the heading does not take focus
   // from the field), and Enter continues.

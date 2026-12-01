@@ -27,7 +27,7 @@ test('settings: the deployment checks are collapsed at the bottom, open on deman
     await page.waitForFunction(() => /checks passed|need attention|could not be checked/.test(document.querySelector('.settings-deploy__status')?.textContent ?? ''), null, { timeout: 15000 })
     assert.equal(await page.locator('.settings-check').count(), 7, 'one line per check')
     // The test relay is the only one in use, and it answers: a plain line with no mark.
-    const relayLine = page.locator('.settings-check', { hasText: '1 of 1 relay answered.' })
+    const relayLine = page.locator('.settings-check', { hasText: '1 of 1 sync server answered.' })
     assert.equal(await relayLine.count(), 1)
     assert.equal(await relayLine.locator('.status-pill').count(), 0)
     assert.doesNotMatch(await page.locator('.settings-checks').innerText(), /could not run/i)
@@ -67,7 +67,7 @@ test('updates: the version check asks GitHub only when pressed, the policy allow
     const row = page.getByText('Deployment checks', { exact: true })
     await row.scrollIntoViewIfNeeded()
     await row.click()
-    const check = page.getByRole('button', { name: 'Check for a newer version' })
+    const check = page.getByRole('button', { name: 'Check for updates' })
     await check.waitFor()
     const version = JSON.parse(await (await page.request.get(baseUrl + 'hippo.json')).text()).version
     assert.ok(await page.getByText(version, { exact: true }).isVisible(), 'shows the version from hippo.json')
@@ -75,22 +75,22 @@ test('updates: the version check asks GitHub only when pressed, the policy allow
     assert.deepEqual(toGitHub, [], 'nothing goes to GitHub until asked')
 
     await check.click()
-    await page.getByText('Version 99.0.0 is available.', { exact: false }).waitFor()
+    await page.getByText('Version 99.0.0 is out', { exact: false }).waitFor()
     assert.deepEqual(toGitHub, ['https://raw.githubusercontent.com/thekozugroup/Hippo/stable/package.json'])
 
     const field = page.getByRole('textbox', { name: 'Your repository' })
     await field.fill('not a repository')
-    await page.getByRole('button', { name: /Open GitHub to add the file/ }).click()
+    await page.getByRole('button', { name: /Add the file/ }).click()
     assert.equal(await field.getAttribute('aria-invalid'), 'true')
     await field.fill('ada/hippo')
-    const [popup] = await Promise.all([context.waitForEvent('page'), page.getByRole('button', { name: /Open GitHub to add the file/ }).click()])
+    const [popup] = await Promise.all([context.waitForEvent('page'), page.getByRole('button', { name: /Add the file/ }).click()])
     await popup.waitForLoadState()
     const opened = new URL(popup.url())
     assert.equal(opened.origin + opened.pathname, 'https://github.com/ada/hippo/new/main')
     assert.equal(opened.searchParams.get('filename'), '.github/workflows/hippo-update.yml')
     assert.match(opened.searchParams.get('value') ?? '', /^# Keeps this copy of Hippo up to date/)
     assert.equal(await popup.evaluate(() => window.opener), null, 'opened without a link back to Hippo')
-    await page.getByText('GitHub opened in a new tab for ada/hippo.', { exact: false }).waitFor()
+    await page.getByText('GitHub opened for ada/hippo.', { exact: false }).waitFor()
 
     await animationsDone(page)
 
@@ -129,14 +129,14 @@ test('link lookup: while the setting is off no request ever goes to the preview 
 
     // Off by default: Settings shows the switch unchecked.
     await page.goto(baseUrl + '#/settings')
-    const sw = page.getByRole('switch', { name: 'Look up the title and picture of links' })
+    const sw = page.getByRole('switch', { name: 'Look up link titles and pictures' })
     await sw.waitFor()
     assert.equal(await sw.isChecked(), false)
 
     // A pasted link: the name is guessed from the address, one hint appears, nothing is sent.
     await page.goto(baseUrl + '#/item/new')
     await paste(LINK)
-    await page.waitForFunction(() => document.querySelector('.field__hint')?.textContent?.includes('bookmarklet'))
+    await page.waitForFunction(() => document.querySelector('.field__hint')?.textContent?.includes('turn on Link lookup'))
     assert.equal(await page.getByRole('textbox', { name: 'Name' }).inputValue(), 'Steel kettle')
     // A share-target link (prefilled) is not looked up either.
     await page.goto(baseUrl + `?title=&url=${encodeURIComponent(LINK)}`)
@@ -177,7 +177,7 @@ test('setup: "Get started" works within 200 ms of the first step, while the larg
       window.addEventListener('pointermove', () => window.__introAtPress.push(document.querySelector('.logo--intro') !== null), { capture: true, once: true })
     })
     await start.click()
-    await page.getByRole('heading', { level: 1, name: /What should we\s*call you\?/ }).waitFor()
+    await page.getByRole('heading', { level: 1, name: /What is\s*your name\?/ }).waitFor()
     assert.deepEqual(await page.evaluate(() => window.__introAtPress), [true], 'the press came while the intro played, and the step changed without waiting for it')
     assert.equal(await page.locator('.logo--intro').count(), 0, 'the press ended the intro')
     // One logo in the accessibility tree, always.
@@ -196,7 +196,7 @@ test('setup: the logo intro plays once; going back to step 1 and reloading show 
     await page.getByRole('button', { name: 'Get started' }).waitFor()
     assert.equal(await page.locator('.logo--intro').count(), 1)
     await page.getByRole('button', { name: 'Get started' }).click()
-    await page.getByRole('heading', { level: 1, name: /What should we\s*call you\?/ }).waitFor()
+    await page.getByRole('heading', { level: 1, name: /What is\s*your name\?/ }).waitFor()
     await page.getByRole('button', { name: 'Back' }).click()
     await page.getByRole('button', { name: 'Get started' }).waitFor()
     await page.waitForTimeout(150)

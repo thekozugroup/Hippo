@@ -121,7 +121,7 @@ function validate(f: FormState): { errors: Errors; price: Money | null; quantity
   if (price === undefined) errors.price = `Enter a price like ${priceExample(f.currency)}, or leave it empty.`
   const quantity = Number(f.quantity)
   if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > LIMITS.quantity) errors.quantity = `Enter a whole number from 1 to ${LIMITS.quantity}.`
-  if (f.allowContributions && !price) errors.allowContributions = 'Add a price so friends can see how much is still needed.'
+  if (f.allowContributions && !price) errors.allowContributions = 'Add a price so friends see what is still needed.'
   return { errors, price: price ?? null, quantity }
 }
 
@@ -200,22 +200,22 @@ type LookupNote = { kind: 'pending' | 'done'; text: string } | { kind: 'off-hint
 /** Where the latest lookup is, on the form as data-lookup (read by the Android emulator check). */
 type LookupPhase = 'idle' | 'off' | 'pending' | 'filled' | 'nothing' | 'failed'
 
-const OFF_HINT = 'Pictures come automatically when you add with the bookmarklet or Shortcut. You can also turn on Link lookup in Settings.'
+const OFF_HINT = 'For pictures, turn on Link lookup in Settings.'
 const FAILURE_TEXT: Record<'rate-limited' | 'other', string> = {
-  'rate-limited': 'The free lookup service has no lookups left for now. You can add the title and picture yourself.',
-  other: 'Could not look up this link. You can add the title and picture yourself.',
+  'rate-limited': 'No lookups left for now. Add the title and picture yourself.',
+  other: 'Could not look up this link. Add the details yourself.',
 }
 
 /** Inside the Android app the page is read on the phone; on the owner's site, by the site itself. Either way a price can come with it. */
 const DEVICE_TEXT = {
   pending: 'Reading the shop page\u2026',
-  nothing: 'No name, picture or price found on this page. You can add them yourself.',
-  failed: 'Could not read this page. You can add the details yourself.',
+  nothing: 'Nothing found on this page. Add the details yourself.',
+  failed: 'Could not read this page. Add the details yourself.',
 } as const
 const SITE_TEXT = {
   pending: 'Looking up the name, picture and price\u2026',
   nothing: DEVICE_TEXT.nothing,
-  failed: 'Could not look up this page. You can add the details yourself.',
+  failed: 'Could not look up this page. Add the details yourself.',
 } as const
 
 /** Words for what a lookup filled in. */
@@ -223,7 +223,7 @@ function filledText(patch: { title?: string; imageUrl?: string; price?: Money })
   const parts = [patch.title ? 'title' : '', patch.imageUrl ? 'picture' : '', patch.price ? 'price' : ''].filter(Boolean)
   if (parts.length === 0) return ''
   const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
-  return `Filled in the ${list}. Check it before saving.`
+  return `Filled in the ${list}. Check before saving.`
 }
 
 /** Which lookup this form uses: the phone (app), the owner's own site (website with the function), or the opt-in Microlink. */
@@ -352,7 +352,7 @@ function useLinkLookup(f: FormState, setF: Dispatch<SetStateAction<FormState>>, 
         const filled = filledText(patch)
         setNote(filled ? { kind: 'done', text: filled } : undefined)
       } else if (result.kind === 'nothing-found') {
-        setNote({ kind: 'done', text: words ? words.nothing : 'No title or picture found for this link. You can add them yourself.' })
+        setNote({ kind: 'done', text: words ? words.nothing : 'Nothing found for this link. Add the details yourself.' })
       } else if (result.kind === 'failed') {
         setNote({ kind: 'done', text: words ? words.failed : FAILURE_TEXT[result.reason === 'rate-limited' ? 'rate-limited' : 'other'] })
       } else {
@@ -397,8 +397,8 @@ function useLinkLookup(f: FormState, setF: Dispatch<SetStateAction<FormState>>, 
         ? 'Paste a link and Hippo fills in the name and picture.'
         : 'Paste a link and Hippo fills in the name, picture and price.'
       : available.way === 'device'
-        ? 'Paste a link and Hippo suggests a name. To fill in the picture and price too, turn on Shop pages in Settings.'
-        : 'Paste a link and Hippo suggests a name. To fill in the picture too, turn on Link lookup in Settings.'
+        ? 'Hippo suggests a name. For picture and price, turn on Shop pages in Settings.'
+        : 'Hippo suggests a name. For a picture, turn on Link lookup in Settings.'
   const hint = note?.kind === 'off-hint' ? OFF_HINT : note?.text
   return { start, cancel, hint, idleHint, phase, pending: phase === 'pending' && note?.kind === 'pending' }
 }
@@ -554,7 +554,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
         if (Object.keys(patch).length > 0) resyncItem(core, item.id, notify)
         notify(
           r.changedElsewhere.length > 0
-            ? `Changes saved. This wish was also changed somewhere else; your ${joinWords(r.changedElsewhere.map((k) => FIELD_WORDS[k]))} replaced that.`
+            ? `Saved. Your ${joinWords(r.changedElsewhere.map((k) => FIELD_WORDS[k]))} replaced a change made elsewhere.`
             : 'Changes saved',
         )
       } else {
@@ -586,7 +586,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
     try {
       if (item.archivedAt === undefined) {
         await archiveItem(core.db, item.id, core.now())
-        notify('Archived. It stays in your wishlist but is left off shared lists.')
+        notify('Archived. It is left off shared lists.')
       } else {
         await unarchiveItem(core.db, item.id, core.now())
         notify('Back in your wishlist')
@@ -630,7 +630,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
       ) : null}
       {draft && !item ? (
         <p className="app-banner" role="note">
-          We filled in what the page shared. Check the details before saving.
+          Filled in from the page. Check before saving.
         </p>
       ) : null}
       {errors.form ? (
@@ -721,7 +721,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
         max={LIMITS.quantity}
         value={f.quantity}
         onChange={(e) => set('quantity', e.target.value)}
-        hint="For things you would like more than one of."
+        hint="For things you want more than one of."
         {...err('quantity')}
       />
 
@@ -779,7 +779,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
       <div className="app-stack">
         <Switch
           label="Let friends chip in"
-          description="Friends can chip in part of the price instead of buying the whole thing."
+          description="Friends can pay part of the price."
           checked={f.allowContributions}
           onChange={(e) => set('allowContributions', e.target.checked)}
           aria-invalid={errors.allowContributions ? true : undefined}
@@ -797,7 +797,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
         value={f.notes}
         maxLength={LIMITS.notes}
         placeholder="Size, colour, where to find it"
-        hint="Shown to friends unless you hide notes on a list."
+        hint="Friends see these unless a list hides notes."
         onChange={(e) => set('notes', e.target.value)}
       />
 
@@ -814,7 +814,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
             touched.current.add('imageUrl')
             set('imageUrl', e.target.value)
           }}
-          hint="Optional. Shown instead of the letter tile."
+          hint="Optional."
           {...err('imageUrl')}
         />
         <Thumb name={f.title || '?'} src={safeUrl(f.imageUrl.trim())} size="lg" />
@@ -855,7 +855,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
           open={confirmDelete}
           onClose={() => setConfirmDelete(false)}
           title="Delete this wish?"
-          description={`${item.title} will be removed from your wishlist and from any shared list. This cannot be undone.`}
+          description={`${item.title} leaves your wishlist and every shared list. This cannot be undone.`}
         >
           <div className="app-stack">
             <Button variant="danger" fullWidth loading={busy === 'delete'} onClick={() => void remove()}>

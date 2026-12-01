@@ -336,8 +336,8 @@ function SetupFlow({ initial, step }: { initial: Flow; step: WelcomeStep }) {
       return (
         <StepScreen
           {...common}
-          title={<TwoTone tone="on-hero" muted="Make a wishlist, share one link," bright="and friends pick gifts without spoiling the surprise." />}
-          description={<p>No account needed. Setting up takes about a minute.</p>}
+          title={<TwoTone tone="on-hero" muted="Make a wishlist and share it." bright="You will not see who gets what." />}
+          description={<p>No account needed. Takes about a minute.</p>}
           continueLabel="Get started"
           continueStyle="slide"
           onContinue={goNext}
@@ -352,8 +352,8 @@ function SetupFlow({ initial, step }: { initial: Flow; step: WelcomeStep }) {
       return (
         <StepScreen
           {...common}
-          title={<TwoTone tone="on-hero" muted="What should we" bright="call you?" />}
-          description={<p>Your first name or a nickname is enough.</p>}
+          title={<TwoTone tone="on-hero" muted="What is" bright="your name?" />}
+          description={<p>A first name or nickname is enough.</p>}
           continueLabel="Continue"
           onContinue={() => void run(saveName)}
           secondaryAction={{ label: 'Skip', onClick: () => skip({ name: '' }) }}
@@ -366,7 +366,7 @@ function SetupFlow({ initial, step }: { initial: Flow; step: WelcomeStep }) {
             enterKeyHint="next"
             maxLength={LIMITS.ownerName * 2}
             onChange={(e) => answer({ name: e.target.value })}
-            hint={name ? `Friends you share a list with see “${possessive(name)} list”.` : 'Friends you share a list with see it at the top of the list.'}
+            hint={name ? `Friends see “${possessive(name)} list”.` : 'Friends see it at the top of your lists.'}
             {...(errors.name ? { error: errors.name } : {})}
           />
           {formError}
@@ -410,8 +410,8 @@ function SetupFlow({ initial, step }: { initial: Flow; step: WelcomeStep }) {
             onChange={(e) => answer({ date: e.target.value })}
             hint={
               flow.answers.occasion === 'christmas'
-                ? 'Christmas Day is filled in. Change it or clear it.'
-                : 'Add it if you know it. Friends see it on the list.'
+                ? 'Christmas Day is filled in.'
+                : 'Friends see it on the list.'
             }
           />
           {formError}
@@ -426,7 +426,7 @@ function SetupFlow({ initial, step }: { initial: Flow; step: WelcomeStep }) {
         <StepScreen
           {...common}
           title={<TwoTone tone="on-hero" muted="What is one thing" bright={`you would love${phrase ? ` ${phrase}` : ''}?`} />}
-          description={<p>Type it, or paste a link from any shop. Price and notes can come later.</p>}
+          description={<p>Type it or paste a shop link.</p>}
           continueLabel="Save wish"
           onContinue={() => void run(saveWish)}
           secondaryAction={{ label: 'Skip', onClick: () => skip({ wish: '' }) }}
@@ -437,7 +437,7 @@ function SetupFlow({ initial, step }: { initial: Flow; step: WelcomeStep }) {
             enterKeyHint="done"
             maxLength={LIMITS.url + LIMITS.title}
             onChange={(e) => answer({ wish: e.target.value })}
-            hint={host && draft ? `Saves the link from ${host} as “${draft.title}”.` : 'A shop link is saved with the wish, so friends can find it.'}
+            hint={host && draft ? `Saves the link from ${host} as “${draft.title}”.` : 'A link helps friends find it.'}
             {...(errors.wish ? { error: errors.wish } : {})}
           />
           {!flow.answers.wish.trim() ? (
@@ -524,7 +524,7 @@ function InstallStep({ common, onNext }: { common: CommonProps; onNext: () => vo
     main = { label: 'Open in the app', run: () => window.location.assign(openInAppLink(HOME_ROUTE)) }
     secondary = { label: 'Carry on here', onClick: onNext }
     title = { muted: 'Hippo is already', bright: 'on this phone' }
-    why = 'Open the Hippo app, or carry on here in the browser.'
+    why = 'Open the app, or carry on here.'
   } else if (webAppHere) {
     // The web app is here. A browser tab cannot open it, so say where it is.
     main = { label: 'Continue', run: onNext }
@@ -541,7 +541,7 @@ function InstallStep({ common, onNext }: { common: CommonProps; onNext: () => vo
     secondary = { label: 'Skip', onClick: onNext }
   } else if (first) {
     main = { label: 'I added it', run: () => setAdded(true) }
-    secondary = { label: 'Carry on in the browser', onClick: onNext }
+    secondary = { label: 'Carry on here', onClick: onNext }
   } else {
     main = { label: 'Continue', run: onNext }
     secondary = { label: 'Skip', onClick: onNext }
@@ -564,7 +564,7 @@ function InstallStep({ common, onNext }: { common: CommonProps; onNext: () => vo
     >
       {here?.androidApp || webAppHere ? null : <InstallGuide guide={guide} installed={installedHere} tone="hero" actions={false} />}
       <p className="setup-saved setup-status" role="status">
-        {added ? `Now open Hippo from your ${guide.place}. Setup starts there, and you can close this page.` : ''}
+        {added ? `Now open Hippo from your ${guide.place}. You can close this page.` : ''}
       </p>
     </StepScreen>
   )
@@ -589,7 +589,7 @@ function CaptureStep({ common, flow, onFinish, onSettings }: { common: CommonPro
   if (method === 'shortcut') {
     how = (
       <>
-        <p>On iPhone and iPad, a Shortcut adds the page you are looking at in Safari. It takes about two minutes to set up.</p>
+        <p>A Shortcut adds the Safari page you are on. It takes two minutes to set up.</p>
         <div>
           <button type="button" className="setup-action" onClick={onSettings}>
             Show me how
@@ -600,14 +600,14 @@ function CaptureStep({ common, flow, onFinish, onSettings }: { common: CommonPro
   } else if (method === 'share') {
     how =
       isNativeApp() || isStandalone() || wasInstalledHere() ? (
-        <p>Use Share in any shop or browser and pick Hippo.</p>
+        <p>Use Share in any shop and pick Hippo.</p>
       ) : (
-        <p>Once Hippo is on your home screen, use Share in any shop or browser and pick Hippo. Settings shows how to add it.</p>
+        <p>Once Hippo is on your home screen, use Share in any shop and pick Hippo.</p>
       )
   } else {
     how = (
       <>
-        <p>Drag this button to your bookmarks bar. On any shop page, click it to add that page to Hippo.</p>
+        <p>Drag this button to your bookmarks bar, then click it on any shop page.</p>
         <div>
           <a ref={linkRef} className="setup-action" draggable="true" onClick={(e) => e.preventDefault()} aria-describedby="setup-bm-hint">
             <Bookmark aria-hidden="true" size={20} />
@@ -615,7 +615,7 @@ function CaptureStep({ common, flow, onFinish, onSettings }: { common: CommonPro
           </a>
         </div>
         <p id="setup-bm-hint" className="setup-small">
-          The bookmark only works from your bookmarks bar. Other ways are in Settings.
+          It works only from the bookmarks bar.
         </p>
       </>
     )

@@ -59,7 +59,7 @@ test('setup: a new owner answers each step with the keyboard and lands on Home w
   await page.keyboard.press('Enter')
 
   // 2. Name: typed, shown back in the hint, Enter continues.
-  await h1(page, /call you/).waitFor()
+  await h1(page, /your name/).waitFor()
   await page.waitForFunction(() => document.activeElement?.tagName === 'H1')
   assert.equal(await page.title(), 'Your name, step 2 of 5 - Hippo')
   assert.equal(await page.locator('.slide-btn').count(), 0, 'later steps continue with an ordinary button')
@@ -122,11 +122,11 @@ test('setup: a new owner answers each step with the keyboard and lands on Home w
   // Dark theme scan of the steps, through the replay in Settings.
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.goto(baseUrl + '#/settings')
-  await page.getByRole('button', { name: 'Go through setup again' }).click()
+  await page.getByRole('button', { name: 'Run setup again' }).click()
   await h1(page, /Make a wishlist/).waitFor()
   violations.push(...(await axe(page, 'dark step 1')))
   await page.getByRole('button', { name: 'Get started' }).click()
-  await h1(page, /call you/).waitFor()
+  await h1(page, /your name/).waitFor()
   assert.equal(await page.getByRole('textbox', { name: 'Your name' }).inputValue(), 'Ann') // prefilled
   violations.push(...(await axe(page, 'dark step 2')))
   await page.getByRole('button', { name: 'Continue' }).click()
@@ -153,7 +153,7 @@ test('setup: skipping the occasion still saves the wish, with no list', async ({
   const { page } = u
   await page.goto(baseUrl)
   await page.getByRole('button', { name: 'Get started' }).click()
-  await h1(page, /call you/).waitFor()
+  await h1(page, /your name/).waitFor()
   await page.getByRole('button', { name: 'Skip' }).click()
   await h1(page, /what is/i).waitFor()
   await page.getByRole('button', { name: 'Skip' }).click()
@@ -196,7 +196,7 @@ test('setup: closing the app mid-flow resumes at the same step with the answers 
   assert.equal(await page.getByRole('textbox', { name: 'What is the occasion?' }).inputValue(), 'Moving house')
   // Escape goes back a step (here past where this tab started, so the entry is replaced).
   await page.locator('body').press('Escape')
-  await h1(page, /call you/).waitFor()
+  await h1(page, /your name/).waitFor()
   assert.equal(await page.getByRole('textbox', { name: 'Your name' }).inputValue(), 'Sam')
   // Going forward again edits the list it made instead of adding another.
   await page.getByRole('button', { name: 'Continue' }).click()
@@ -223,7 +223,7 @@ test('a giver on a fresh device goes straight to the list: owner name in the hea
   await page.getByText('Ann’s list').waitFor()
   const intro = page.getByRole('region', { name: 'How this works' })
   await intro.waitFor()
-  await intro.getByText('Hippo hides this from Ann.').waitFor()
+  await intro.getByText('Ann will not see who gets what.').waitFor()
   // Two short lines, and the first wish is at least partly on the first screen (390x844).
   const firstWish = await page.getByRole('article').first().boundingBox()
   assert.ok(firstWish && firstWish.y < (page.viewportSize()?.height ?? 844) - 40, `first wish starts at ${firstWish?.y}`)

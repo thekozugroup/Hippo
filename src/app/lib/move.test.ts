@@ -23,7 +23,7 @@ describe('transfer wording', () => {
       expect(text).not.toMatch(/relay|event|key|—/i)
     }
     expect(transferErrorText(new TransferError('used'))).toContain('already used')
-    expect(transferStartError(new TransferError('too-large'))).toContain('Export backup')
+    expect(transferStartError(new TransferError('too-large'))).toContain('backup file')
     expect(timeLeftText(14 * 60_000 + 5)).toBe('Works for 15 more minutes.')
     expect(timeLeftText(30_000)).toBe('Works for less than a minute more.')
   })

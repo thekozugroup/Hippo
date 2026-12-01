@@ -38,7 +38,7 @@ export default function AddressNotice({ site, onDismiss }: { site: string; onDis
   return (
     <section className="site-notice" aria-labelledby="site-moved" data-testid="site-notice">
       <h2 id="site-moved" className="site-notice__text">{`This Hippo site now lives at ${host}`}</h2>
-      <p className="app-note">Your wishes are saved at this address. Bring them to the new one and sign in there in one step.</p>
+      <p className="app-note">Your wishes are at this address. Bring them over in one step.</p>
       <div className="app-row">
         <Button variant="primary" size="md" icon={<ArrowRight />} loading={busy} onClick={() => void go()}>
           {`Go to ${host}`}

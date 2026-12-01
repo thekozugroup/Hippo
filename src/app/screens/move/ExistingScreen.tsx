@@ -31,26 +31,26 @@ export default function ExistingScreen() {
   return (
     <StepScreen
       title={<TwoTone tone="on-hero" muted="Bring your" bright="Hippo here" />}
-      description={<p>Choose where your wishes are now. You can do this later in Settings too.</p>}
+      description={<p>Choose where your wishes are now.</p>}
       onBack={() => window.history.back()}
       backLabel="Back to setup"
     >
       <div className="existing-choices" role="list">
         {/* Your Hippo account: sign in first, a file last. */}
         <div role="listitem">
-          <Choice icon={<KeyRound />} title="Sign in with my recovery code" line="The 13 words you saved. Your wishes come here and stay in step." onClick={() => navigate('/account/sign-in')} />
+          <Choice icon={<KeyRound />} title="Use recovery code" line="The 13 words you saved." onClick={() => navigate('/account/sign-in')} />
         </div>
         <div role="listitem">
-          <Choice icon={<Smartphone />} title="I have a link from my other device" line="Choose Add a device in Settings there, then open its link here." onClick={() => navigate('/move/receive')} />
+          <Choice icon={<Smartphone />} title="Use a device link" line="From Add a device on your other device." onClick={() => navigate('/move/receive')} />
         </div>
         <div role="listitem">
           <BackupImport mergeOnly onImported={() => navigate('/', { replace: true })}>
-            {(pick, busy) => <Choice icon={<FileUp />} title="From a backup file" line="Pick the file you saved with Export backup." onClick={pick} busy={busy} />}
+            {(pick, busy) => <Choice icon={<FileUp />} title="From a backup file" line="The file from Export backup." onClick={pick} busy={busy} />}
           </BackupImport>
         </div>
         {app ? (
           <div role="listitem">
-            <Choice icon={<Globe />} title="Use my own Hippo site" line="For a Hippo website you run yourself, or one that moved to its own address." onClick={() => navigate('/site')} />
+            <Choice icon={<Globe />} title="Use my own Hippo site" line="A Hippo website you run, or one that moved." onClick={() => navigate('/site')} />
           </div>
         ) : null}
       </div>

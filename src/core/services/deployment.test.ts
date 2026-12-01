@@ -184,7 +184,7 @@ describe('checkDeployment', () => {
       const closed: string[] = []
       const c = await check(good({ relays, createWebSocket: socketFactory({ 'wss://a.example': 'open', 'wss://b.example': 'open', 'wss://c.example': 'open' }, [], closed) }), 'relays')
       expect(c.status).toBe('ok')
-      expect(c.finding).toBe('3 of 3 relays answered.')
+      expect(c.finding).toBe('3 of 3 sync servers answered.')
       expect(closed.sort()).toEqual(relays)
     })
     it('warning when some answer; error, close, throw and hang all count as failures', async () => {
@@ -193,13 +193,13 @@ describe('checkDeployment', () => {
         'relays',
       )
       expect(c.status).toBe('warning')
-      expect(c.finding).toContain('1 of 5 relays answered')
+      expect(c.finding).toContain('1 of 5 sync servers answered')
     })
     it('problem when none answer, and does not hang on a silent relay', async () => {
       const started = Date.now()
       const c = await check(good({ relays: ['wss://a.example'], createWebSocket: socketFactory({}), relayTimeoutMs: 150 }), 'relays')
       expect(c.status).toBe('problem')
-      expect(c.finding).toContain('0 of 1 relay answered')
+      expect(c.finding).toContain('0 of 1 sync server answered')
       expect(Date.now() - started).toBeLessThan(2000)
     })
     it('problem when no relays are configured', async () => {

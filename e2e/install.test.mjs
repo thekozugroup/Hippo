@@ -104,7 +104,7 @@ test('install: on iPhone Safari the Home Screen step comes before the name quest
     await h1(page, /Put Hippo on\s*your Home Screen/).waitFor()
     await page.waitForFunction(() => document.activeElement?.tagName === 'H1')
     assert.equal(await page.title(), 'Install Hippo, step 2 of 6 - Hippo')
-    await page.getByText('On iPhone, the Home Screen app keeps its own copy of your wishes, so it is best to add it before you start.').waitFor()
+    await page.getByText('On iPhone, the Home Screen app keeps its own wishes, so add it before you start.').waitFor()
     const steps = page.getByRole('list').getByRole('listitem')
     assert.equal(await steps.count(), 3)
     assert.match(await steps.nth(0).innerText(), /Tap Share/)
@@ -115,8 +115,8 @@ test('install: on iPhone Safari the Home Screen step comes before the name quest
     await page.getByRole('button', { name: 'I added it' }).click()
     await page.getByRole('status').filter({ hasText: 'Now open Hippo from your Home Screen' }).waitFor()
 
-    await page.getByRole('button', { name: 'Carry on in the browser' }).click()
-    await h1(page, /call you/).waitFor()
+    await page.getByRole('button', { name: 'Carry on here' }).click()
+    await h1(page, /your name/).waitFor()
     assert.equal(await page.getByText('Step 3 of 6').count(), 1)
     await page.getByRole('textbox', { name: 'Your name' }).fill('Ivy')
     await page.getByRole('button', { name: 'Continue' }).click()
@@ -126,7 +126,7 @@ test('install: on iPhone Safari the Home Screen step comes before the name quest
     await page.getByRole('button', { name: 'Skip' }).click()
     // No second install step: the last step is the Shortcut.
     await h1(page, /from anywhere/).waitFor()
-    await page.getByText(/a Shortcut adds the page/).waitFor()
+    await page.getByText(/A Shortcut adds the Safari page/).waitFor()
     assert.equal(await page.getByText('Step 6 of 6').count(), 1)
     await page.getByRole('button', { name: 'Finish' }).click()
     await page.waitForURL(/#\/$/)
@@ -145,7 +145,7 @@ test('install: on Android Chrome the step comes late; when the browser offers it
   try {
     await page.goto(baseUrl)
     await page.getByRole('button', { name: 'Get started' }).click()
-    await h1(page, /call you/).waitFor()
+    await h1(page, /your name/).waitFor()
     assert.equal(await page.getByText('Step 2 of 6').count(), 1)
     await page.getByRole('button', { name: 'Skip' }).click()
     await h1(page, /what is/i).waitFor()
@@ -156,7 +156,7 @@ test('install: on Android Chrome the step comes late; when the browser offers it
 
     await h1(page, /Put Hippo on\s*your home screen/).waitFor()
     assert.equal(await page.getByText('Step 5 of 6').count(), 1)
-    await page.getByText('shows up when you tap Share in other apps', { exact: false }).waitFor()
+    await page.getByText('appears in Share', { exact: false }).waitFor()
     // No prompt yet: the browser menu route.
     await page.getByRole('list').getByText('Add to home screen').waitFor()
     assert.equal(await page.getByRole('button', { name: 'Install Hippo' }).count(), 0)
@@ -172,7 +172,7 @@ test('install: on Android Chrome the step comes late; when the browser offers it
     await page.getByRole('button', { name: 'Continue' }).click()
 
     await h1(page, /from anywhere/).waitFor()
-    await page.getByText('Use Share in any shop or browser and pick Hippo.').waitFor()
+    await page.getByText('Use Share in any shop and pick Hippo.').waitFor()
     await page.getByRole('button', { name: 'Finish' }).click()
     await page.waitForURL(/#\/$/)
     // Installed from this page: ticked on the checklist.
@@ -211,7 +211,7 @@ test('install: running installed (display-mode standalone) skips the step and le
     await h1(page, /Make a wishlist/).waitFor()
     assert.equal(await page.getByText('Step 1 of 5').count(), 1)
     await page.getByRole('button', { name: 'Get started' }).click()
-    await h1(page, /call you/).waitFor()
+    await h1(page, /your name/).waitFor()
     await page.getByRole('button', { name: 'Skip' }).click()
     await h1(page, /what is/i).waitFor()
     await page.getByRole('button', { name: 'Skip' }).click()
@@ -219,7 +219,7 @@ test('install: running installed (display-mode standalone) skips the step and le
     await page.getByRole('button', { name: 'Skip' }).click()
     await h1(page, /from anywhere/).waitFor()
     assert.equal(await page.getByText('Step 5 of 5').count(), 1)
-    await page.getByText('Use Share in any shop or browser and pick Hippo.').waitFor()
+    await page.getByText('Use Share in any shop and pick Hippo.').waitFor()
     // An old address for the install step goes on to the next step.
     await page.goto(baseUrl + '#/welcome/install')
     await h1(page, /from anywhere/).waitFor()
@@ -265,7 +265,7 @@ test('install: on a phone, after skipping setup, the checklist offers installing
   }
 })
 
-test('install: on a computer there is no install step, no checklist item and no Open in the app; Settings keeps a quiet Install Hippo', async ({ browser, relay, baseUrl, state }) => {
+test('install: on a computer there is no install step, no checklist item, no Open in the app and no install steps in Settings', async ({ browser, relay, baseUrl, state }) => {
   const u = await deviceUser(browser, relay, 'i-desktop', 'computer', state)
   const { page } = u
   try {
@@ -281,9 +281,11 @@ test('install: on a computer there is no install step, no checklist item and no 
     await page.goto(baseUrl + '#/welcome/install')
     await page.waitForURL(/#\/$|welcome\/(?!install)/)
     await page.goto(baseUrl + '#/settings')
-    // The browser offered its prompt on this page, so Settings offers its button (quietly, on request).
-    const section = page.getByRole('region', { name: 'Install Hippo' })
-    await section.getByRole('button', { name: 'Install Hippo' }).waitFor()
+    // Install guidance is for phones and tablets: even with the browser's prompt on offer, Settings has none.
+    await page.getByRole('heading', { level: 1, name: 'Settings' }).waitFor()
+    await page.getByRole('heading', { name: 'Backup' }).waitFor()
+    assert.equal(await page.getByRole('region', { name: 'Install Hippo' }).count(), 0)
+    assert.equal(await page.getByRole('button', { name: 'Install Hippo' }).count(), 0)
     assert.equal(await page.getByRole('link', { name: 'Open in the Hippo app' }).count(), 0)
     assertNoProblems(u.problems)
   } finally {

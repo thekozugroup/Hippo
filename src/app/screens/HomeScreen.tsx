@@ -28,9 +28,9 @@ function HowItWorks() {
     <section className="app-stack app-stack--tight" aria-labelledby="how-title">
       <SectionHeader title={<span id="how-title">How it works</span>} />
       <ol className="app-steps">
-        <li>Add things you would love. Your wishlist stays on this device.</li>
-        <li>Put some on a list for an occasion and send the link.</li>
-        <li>Friends say &quot;I&apos;ll get this&quot; or chip in. Hippo hides who is getting what from you.</li>
+        <li>Add things you would love.</li>
+        <li>Put some on a list and send the link.</li>
+        <li>Friends pick gifts. You do not see who gets what.</li>
       </ol>
     </section>
   )
@@ -96,7 +96,7 @@ export function HomeScreen() {
       {moved ? <SiteMovedNotice moved={moved} /> : null}
       {pendingId ? (
         <p className="app-banner" role="note">
-          This site does not report your owner id yet. Set it on your site and redeploy. <a href="#/owner/claim">Your owner id</a>
+          This site does not report your owner id yet. <a href="#/owner/claim">Your owner id</a>
         </p>
       ) : null}
 
@@ -178,7 +178,7 @@ export function HomeScreen() {
 
       {core.forcedRelays ? (
         <p className="app-note" role="note">
-          Test mode: sharing uses a local test server only.
+          Test mode: sharing uses a local test server.
         </p>
       ) : null}
       </div>

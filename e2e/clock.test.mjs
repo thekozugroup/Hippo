@@ -49,7 +49,7 @@ test('clock: givers with clocks an hour fast, an hour slow and a day fast agree 
   assert.equal(await fast.page.evaluate(() => Math.round((Date.now() - performance.timeOrigin - performance.now()) / 60_000)), 60)
   await card(fast.page, 'Clock scarf').getByRole('button', { name: "I'll get this" }).click()
   await fast.page.getByRole('dialog', { name: 'Get this gift' }).getByRole('button', { name: "I'll get this" }).click()
-  await fast.page.getByText('Thank you! Others now see that you are getting Clock scarf.').waitFor()
+  await fast.page.getByText('You are getting Clock scarf.').waitFor()
   await taken(fast.page, 'Clock scarf', 'me').waitFor()
 
   // An hour slow: sees the fast giver's claim (it is not dropped as dated in the future), and gets the lamp.
@@ -59,7 +59,7 @@ test('clock: givers with clocks an hour fast, an hour slow and a day fast agree 
   await taken(slow.page, 'Clock scarf', 'someone').waitFor()
   await card(slow.page, 'Clock lamp').getByRole('button', { name: "I'll get this" }).click()
   await slow.page.getByRole('dialog', { name: 'Get this gift' }).getByRole('button', { name: "I'll get this" }).click()
-  await slow.page.getByText('Thank you! Others now see that you are getting Clock lamp.').waitFor()
+  await slow.page.getByText('You are getting Clock lamp.').waitFor()
 
   // A day fast and a correct clock: the same picture everywhere.
   const dayFast = await skewedUser(browser, relay, 'clock-day', state, 24 * HOUR)

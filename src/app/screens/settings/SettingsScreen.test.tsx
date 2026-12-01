@@ -12,10 +12,10 @@ describe('Settings: link lookup and deployment checks', () => {
     const core = createCore({ dbName: `settings-${Math.random()}`, transport: new MemoryTransport() })
     const user = userEvent.setup()
     render(<App core={core} />)
-    const sw = await screen.findByRole('switch', { name: 'Look up the title and picture of links' })
+    const sw = await screen.findByRole('switch', { name: 'Look up link titles and pictures' })
     await waitFor(() => expect(sw).toBeEnabled())
     expect(sw).not.toBeChecked()
-    expect(sw).toHaveAccessibleDescription(`${LINK_PREVIEW_DISCLOSURE} The free service only handles a few lookups a day, and it returns a title and a picture, not a price.`)
+    expect(sw).toHaveAccessibleDescription(`${LINK_PREVIEW_DISCLOSURE} The free service allows a few lookups a day, and gives no price.`)
     expect(screen.getByText(LINK_PREVIEW_DISCLOSURE)).toBeInTheDocument()
 
     await user.click(sw)

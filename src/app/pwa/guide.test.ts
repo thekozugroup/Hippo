@@ -182,7 +182,7 @@ describe('where installing fits and what it is called', () => {
   })
   it('explains the separate copy on iPhone, iPad and the Mac, and how to move wishes later', () => {
     expect(ownStorageReason(installGuideFor(env(UA.iphoneSafari26, { maxTouchPoints: 5 })))).toBe(
-      'On iPhone, the Home Screen app keeps its own copy of your wishes, so it is best to add it before you start.',
+      'On iPhone, the Home Screen app keeps its own wishes, so add it before you start.',
     )
     expect(ownStorageReason(installGuideFor(env(UA.ipadSafari, { maxTouchPoints: 5 })))).toMatch(/^On iPad,/)
     expect(ownStorageReason(installGuideFor(env(UA.macSafari26)))).toMatch(/^On a Mac, the Dock app/)

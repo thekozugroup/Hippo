@@ -8,9 +8,9 @@ import { moneyText } from '../../lib/format.ts'
 import type { SheetRequest } from './ClaimSheet.tsx'
 
 /** Shown wherever the app talks about what the list owner can see. Hiding is done by the app, not by encryption (PRD 4.5). */
-export const OWNER_HIDDEN_NOTE = 'Hippo hides who is getting what from the list owner. Friends with the link can see it.'
+export const OWNER_HIDDEN_NOTE = 'The list owner does not see who is getting what. Friends with the link do.'
 
-export const OFFLINE_SAVED_NOTE = 'Saved on this device. Hippo keeps trying to send it while this list is open.'
+export const OFFLINE_SAVED_NOTE = 'Saved on this device. Hippo keeps trying to send it.'
 
 /**
  * What to tell a giver after a claim action: the success message only when other devices would
@@ -30,9 +30,9 @@ export function claimResultMessage(results: readonly ClaimActionResult[], succes
         : 'Others cannot see this. Please try again.'
     }
     if (outcome.kind === 'not-counted') {
-      if (outcome.reason === 'taken') return 'Someone else got there first, so yours is not counted. You can take it back.'
-      if (outcome.reason === 'currency') return 'Your amount is in a different currency from the price, so it is not counted.'
-      return 'This wish is no longer on the list, so it is not counted.'
+      if (outcome.reason === 'taken') return 'Someone else got there first, so yours does not count. You can take it back.'
+      if (outcome.reason === 'currency') return 'Your amount is in another currency, so it does not count.'
+      return 'This wish is no longer on the list, so it does not count.'
     }
   }
   return success
@@ -138,13 +138,13 @@ export function fundingProgress(item: ItemPayload, state: ItemState): Funding | 
 }
 
 export function actionErrorMessage(e: unknown): string {
-  if (isHippoError(e, 'item-unavailable')) return 'Someone just took this, or it is no longer on the list. Have a look at what is still available.'
-  if (isHippoError(e, 'contributions-disabled')) return 'This wish no longer takes new contributions. You can still lower your amount or take it back.'
-  if (isHippoError(e, 'list-unpublished')) return 'This list is no longer shared, so it cannot be changed.'
+  if (isHippoError(e, 'item-unavailable')) return 'Someone just took this, or it left the list. See what is still open.'
+  if (isHippoError(e, 'contributions-disabled')) return 'This wish takes no new contributions. You can lower yours or take it back.'
+  if (isHippoError(e, 'list-unpublished')) return 'This list is no longer shared.'
   if (isHippoError(e, 'not-my-claim')) return 'You can only change your own gifts.'
   if (isHippoError(e, 'invalid-input')) {
-    if (/pledges/.test(e.message)) return 'Friends have already chipped in on this. Use "Cover the rest" instead.'
-    return 'That amount or number does not work. Please check it.'
+    if (/pledges/.test(e.message)) return 'Friends already chipped in. Use "Cover the rest" instead.'
+    return 'That amount or number does not work.'
   }
   return 'Something went wrong. Please try again.'
 }

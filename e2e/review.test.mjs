@@ -75,7 +75,7 @@ test('keyboard-only: claim a wish and land on its card', async ({ state }) => {
   await page.keyboard.press('Enter')
   await card(page, 'Kite').getByText("You're getting this").waitFor()
   await page.waitForFunction(() => document.activeElement?.textContent === 'Kite' && document.activeElement.tagName === 'H3')
-  await page.getByRole('status').filter({ hasText: 'Thank you!' }).waitFor()
+  await page.getByRole('status').filter({ hasText: 'You are getting Kite.' }).waitFor()
   assertNoProblems(problems)
 })
 
@@ -97,7 +97,7 @@ test('two givers claim the same wish at once; the later one sees the conflict', 
   } finally {
     relay.resume()
   }
-  const conflictText = 'Someone else said they would get this first'
+  const conflictText = 'Someone else picked this first'
   const seen = () => Promise.all([b, c].map((u) => card(u.page, 'Mug').getByText(conflictText).count()))
   let counts = [0, 0]
   for (let i = 0; i < 90 && counts[0] + counts[1] === 0; i++) {
@@ -150,7 +150,7 @@ test('contributions switched off after a pledge: no new pledges, mine can only g
   const sheet = page.getByRole('dialog', { name: 'Change your amount' })
   await sheet.getByRole('textbox', { name: 'Your amount' }).fill('40')
   await sheet.getByRole('button', { name: 'Save' }).click()
-  await sheet.getByText('you can only lower your amount', { exact: false }).waitFor()
+  await sheet.getByText('you can only lower yours', { exact: false }).waitFor()
   await sheet.getByRole('textbox', { name: 'Your amount' }).fill('10')
   await sheet.getByRole('button', { name: 'Save' }).click()
   await lamp.getByText('You chipped in $10.00').waitFor()
@@ -166,7 +166,7 @@ test('an owner edit made while the relay is down reaches givers once it is back,
     await owner.page.getByRole('textbox', { name: 'Name' }).fill('Stunt kite')
     await owner.page.getByRole('button', { name: 'Save changes' }).click()
     await owner.page.waitForURL(/#\/wishlist$/)
-    await owner.page.getByText('Hippo will update your shared lists when it can reach the sync servers.').waitFor({ timeout: 20_000 })
+    await owner.page.getByText('Saved here. Shared lists update once online.').waitFor({ timeout: 20_000 })
   } finally {
     relay.resume()
   }
@@ -192,7 +192,7 @@ test('removing a list from this device and opening the link again keeps my gifts
   await card(page, 'Stunt kite').getByText("You're getting this").waitFor()
   await page.getByRole('button', { name: 'Remove from this device' }).click()
   const sheet = page.getByRole('dialog', { name: 'Remove this list from this device?' })
-  await sheet.getByText(/You are getting or chipping in on 2 wishes here/).waitFor()
+  await sheet.getByText(/You have 2 gifts here/).waitFor()
   await sheet.getByRole('button', { name: 'Remove from this device' }).click()
   await page.waitForURL(/#\/lists$/)
   assert.equal(await page.getByRole('link', { name: /Holiday/ }).count(), 0)

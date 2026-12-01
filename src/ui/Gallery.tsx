@@ -240,7 +240,7 @@ function Showcase({ theme }: { theme: Theme }) {
           contained
           step={2}
           total={5}
-          title={<TwoTone tone="on-hero" muted="What should we" bright="call you?" />}
+          title={<TwoTone tone="on-hero" muted="What is" bright="your name?" />}
           description={<p>Your first name or a nickname is enough.</p>}
           onBack={() => undefined}
           continueLabel="Continue"

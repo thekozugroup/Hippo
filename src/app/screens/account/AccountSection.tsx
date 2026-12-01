@@ -45,18 +45,18 @@ export function AccountSection() {
         <h2 id="set-account" className="app-section-title">
           Your devices
         </h2>
-        <p className="app-note">Use your wishlist and lists on your other phones and browsers, and keep them in step. They travel through Hippo&apos;s sync servers, encrypted so the servers cannot read them.</p>
+        <p className="app-note">Keep your wishlist in step on your other phones and browsers. It syncs encrypted.</p>
         <div className="app-row app-row--fill">
           <LinkButton href="#/move" variant="secondary" size="md" fullWidth icon={<Smartphone />}>
             Add a device
           </LinkButton>
           <LinkButton href="#/account/sign-in" variant="secondary" size="md" fullWidth icon={<LogIn />}>
-            Sign in with a code
+            Use recovery code
           </LinkButton>
         </div>
         <div>
           <LinkButton href="#/move/receive" variant="ghost" size="md" icon={<Link2 />}>
-            I have a link from another device
+            Use a device link
           </LinkButton>
         </div>
       </section>
@@ -103,9 +103,9 @@ export function AccountSection() {
       setSheet('none')
       if (removeData) {
         writeSetupHint(false, core.db.name)
-        notify('Signed out. Your wishes were removed from this device only.')
+        notify('Signed out. Wishes removed from this device only.')
         navigate('/', { replace: true })
-      } else notify('Signed out. Your wishes stay on this device, and no longer stay in step.')
+      } else notify('Signed out. Wishes stay here but stop syncing.')
     } catch {
       notify('Signing out did not work. Please try again.')
     } finally {
@@ -125,7 +125,7 @@ export function AccountSection() {
       {summary.phase === 'replaced' ? (
         <div>
           <LinkButton href="#/account/sign-in" variant="primary" size="md" icon={<LogIn />}>
-            Sign in with the new code
+            Sign in again
           </LinkButton>
         </div>
       ) : (
@@ -143,7 +143,7 @@ export function AccountSection() {
           </div>
           <Switch
             label="Sync on this device"
-            description="When off, changes here stay on this device, and changes from your other devices do not arrive."
+            description="When off, this device does not sync."
             checked={summary.phase === 'on'}
             disabled={busy === 'sync'}
             onChange={(e) => void toggle(e.target.checked)}
@@ -151,8 +151,8 @@ export function AccountSection() {
         </>
       )}
       <ul className="settings-facts">
-        <li>Hippo has no accounts in the usual sense and cannot reset anything. Anyone with your recovery code can read and change your wishlist.</li>
-        <li>Your wishlist is kept encrypted on public sync servers, which keep it only as long as they choose. Keep a device signed in, or a backup file, as well.</li>
+        <li>Hippo cannot reset your recovery code. Anyone with it can read and change your wishlist.</li>
+        <li>Sync servers may drop your data: keep a backup too.</li>
       </ul>
       <div className="app-row">
         {summary.phase === 'replaced' ? null : (
@@ -161,16 +161,16 @@ export function AccountSection() {
           </Button>
         )}
         <Button variant="ghost" size="md" icon={<LogOut />} onClick={() => setSheet('signout')}>
-          Sign out on this device
+          Sign out
         </Button>
       </div>
 
-      <BottomSheet open={sheet === 'change'} onClose={() => setSheet('none')} title="Change your recovery code?">
+      <BottomSheet open={sheet === 'change'} onClose={() => setSheet('none')} title="Change recovery code?">
         <div className="app-stack">
-          <p className="app-note">Do this if someone else may have seen your code. The old code stops working, and your other devices stop syncing until you sign them in with the new one.</p>
+          <p className="app-note">The old code stops working, and your other devices stop syncing until you sign them in with the new one.</p>
           {isOwner ? (
             <p className="app-note app-note--warning">
-              This does not change your owner id. Whoever had your recovery code, a device link or one of your signed-in devices can still act as this site&apos;s owner, and change what your passkeys open, until you also replace the owner id. To change both, use Lock everyone else out (Your site, Owner id).
+              Your owner id stays the same: whoever had access can still act as owner and change what your passkeys open. To change both, use Lock everyone else out (Owner id).
             </p>
           ) : null}
           <div className="app-row app-row--fill">
@@ -187,24 +187,24 @@ export function AccountSection() {
       <BottomSheet open={sheet === 'signout'} onClose={() => setSheet('none')} title="Sign out on this device?">
         <div className="app-stack">
           {summary.unsent > 0 ? <p className="app-note app-note--warning">Some changes made here have not reached your other devices yet.</p> : null}
-          <p className="app-note">Your other devices keep everything. To use your Hippo here again later, sign in with your recovery code.</p>
+          <p className="app-note">Your other devices keep everything. To come back here, sign in with your recovery code.</p>
           {isOwner ? (
             <div className="account-choices">
-              <p className="app-note">This device is the owner of this site. Signing out removes your wishes, lists and their links from this device, and it is no longer the owner here. Nothing is removed on your other devices.</p>
+              <p className="app-note">Signing out removes your wishes, lists and links from this device, and it is no longer the owner. Your other devices keep them.</p>
               <Button variant="danger" fullWidth loading={busy === 'remove'} onClick={() => void signOut(true)}>
-                Sign out and remove this copy
+                Sign out and remove
               </Button>
             </div>
           ) : (
             <div className="account-choices">
               <Button variant="secondary" fullWidth loading={busy === 'keep'} disabled={busy === 'remove'} onClick={() => void signOut(false)}>
-                Sign out, keep this copy
+                Sign out, keep wishes
               </Button>
-              <p className="app-note">Your wishes stay here but no longer change with your other devices.</p>
+              <p className="app-note">Wishes stay here but stop syncing.</p>
               <Button variant="danger" fullWidth loading={busy === 'remove'} disabled={busy === 'keep'} onClick={() => void signOut(true)}>
-                Sign out and remove this copy
+                Sign out and remove
               </Button>
-              <p className="app-note">Your wishes, lists and their links are removed from this device only.</p>
+              <p className="app-note">Removes wishes, lists and links from this device only.</p>
             </div>
           )}
         </div>

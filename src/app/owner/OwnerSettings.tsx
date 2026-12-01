@@ -39,12 +39,12 @@ export function OwnerSection() {
         </h2>
         <p className="app-note">
           {hasKey
-            ? 'You started making this site yours. Set your owner id on the site to finish.'
-            : 'If this is your own copy of Hippo, make it yours: visitors then see the lists you choose, and only you can add wishes.'}
+            ? 'Set your owner id on the site to finish.'
+            : 'Make this copy of Hippo yours, so only you can add wishes.'}
         </p>
         <div>
           <LinkButton href="#/owner/claim" variant="secondary" size="md" icon={<Globe />}>
-            {hasKey ? 'Finish making this site yours' : 'Make this site mine'}
+            {hasKey ? 'Show owner id' : 'Make this site mine'}
           </LinkButton>
         </div>
       </section>
@@ -58,11 +58,11 @@ export function OwnerSection() {
       <h2 id="set-owner" className="app-section-title">
         Your site
       </h2>
-      <p className="app-note">You are the owner of this Hippo. Visitors see the lists you put on the front page; only you can add and change wishes.</p>
+      <p className="app-note">You are the owner. Visitors see the lists on your front page.</p>
       <p className="app-note">
         Owner id: <code className="owner-id" translate="no">{id}</code>
       </p>
-      <p className="app-note">{passkeys && passkeys.length > 0 ? `${passkeys.length === 1 ? 'One passkey' : `${passkeys.length} passkeys`} can sign you in as the owner.` : 'No passkey yet: add one so a new browser can sign in as the owner without your recovery code.'}</p>
+      <p className="app-note">{passkeys && passkeys.length > 0 ? `${passkeys.length === 1 ? 'One passkey' : `${passkeys.length} passkeys`} can sign you in as the owner.` : 'No passkey yet.'}</p>
       <div className="app-row">
         <LinkButton href="#/owner/passkeys" variant="secondary" size="md" icon={<KeyRound />}>
           Passkeys
@@ -71,7 +71,7 @@ export function OwnerSection() {
           Owner id
         </LinkButton>
       </div>
-      <p className="app-note">If someone else may have had your recovery code, a device link or one of your signed-in devices, open Owner id and use Lock everyone else out.</p>
+      <p className="app-note">If someone else had access, use Lock everyone else out under Owner id.</p>
     </section>
   )
 }
@@ -120,7 +120,7 @@ export function WebLinkLookupSection() {
         </h2>
         <Switch
           label="Fill in the name, picture and price"
-          description={`When you add a link, your Hippo site (${host}) opens the shop page and reads its name, picture and price. The page is fetched by your site's function on Vercel: the shop sees a request from Vercel, and Vercel's logs can show the link. Nothing is sent to anyone else.`}
+          description={`Your site (${host}) reads the shop page through its function on Vercel. The shop sees a request from Vercel, and Vercel's logs can show the link. Nothing goes to anyone else.`}
           checked={siteOn === true}
           disabled={siteOn === undefined}
           onChange={(e) => void change(e.target.checked)}
@@ -142,7 +142,7 @@ export function WebLinkLookupSection() {
         Link lookup
       </h2>
       <Switch
-        label="Look up the title and picture of links"
+        label="Look up link titles and pictures"
         description={LINK_PREVIEW_DISCLOSURE}
         aria-describedby="set-lookup-limits"
         checked={microlink === true}
@@ -150,7 +150,7 @@ export function WebLinkLookupSection() {
         onChange={(e) => void change(e.target.checked)}
       />
       <p id="set-lookup-limits" className="app-note">
-        The free service only handles a few lookups a day, and it returns a title and a picture, not a price.
+        The free service allows a few lookups a day, and gives no price.
       </p>
     </section>
   )
@@ -172,7 +172,7 @@ export function FrontPageSwitch({ listId, shared }: { listId: string; shared: bo
     setPending(next)
     try {
       await setOnFrontPage(core.db, listId, next)
-      notify(next ? `On the front page. Anyone who opens ${host} can see this list.` : 'Taken off the front page. People with the link can still open it.')
+      notify(next ? `Anyone who opens ${host} can now see this list.` : 'Off the front page. The link still works.')
       // The stored value takes over once the change has gone through.
       window.setTimeout(() => setPending(null), 1000)
     } catch {
@@ -183,7 +183,7 @@ export function FrontPageSwitch({ listId, shared }: { listId: string; shared: bo
   return (
     <Switch
       label="Show on this site's front page"
-      description={`Anyone who opens ${host} can then see this list and say what they will get, without a link.${shared ? '' : ' It appears there once the list is shared.'}`}
+      description={`Anyone who opens ${host} can see it, without a link.${shared ? '' : ' Shows once the list is shared.'}`}
       checked={pending ?? on}
       onChange={(e) => void change(e.target.checked)}
       data-testid="front-page-switch"

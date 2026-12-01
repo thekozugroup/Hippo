@@ -17,9 +17,9 @@ export function BackupReminder({ lastExportAt, quiet = false }: { lastExportAt: 
           Keep a backup
         </p>
         <p>
-          This browser may clear Hippo&apos;s data to free up space.{' '}
+          This browser may clear Hippo&apos;s data.{' '}
           <a className="app-text-link" href="#/settings">
-            Save a backup in Settings
+            Save a backup
           </a>{' '}
           now and then.
         </p>

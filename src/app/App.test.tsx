@@ -20,7 +20,7 @@ describe('App shell', () => {
     expect(document.querySelector('.slide-btn')).not.toBeNull()
     await user.click(screen.getByRole('button', { name: 'Get started' }))
 
-    expect(await screen.findByRole('heading', { level: 1, name: /What should we\s*call you\?/ })).toHaveAccessibleDescription('Step 2 of 5')
+    expect(await screen.findByRole('heading', { level: 1, name: /What is\s*your name\?/ })).toHaveAccessibleDescription('Step 2 of 5')
     expect(document.querySelector('.slide-btn')).toBeNull()
     await user.type(screen.getByRole('textbox', { name: 'Your name' }), 'Ann')
     expect(screen.getByText(/Ann\u2019s list/)).toBeInTheDocument()

@@ -46,7 +46,7 @@ export default function RecoveryCodeScreen() {
         void startAccountSync(core)
         if (!cancelled) setWords(recoveryWords(secret))
       } catch (e) {
-        if (!cancelled) setError(isAccountError(e, 'replaced') ? 'Your recovery code was changed on another device. Sign in with the new code in Settings first.' : 'Your recovery code could not be made on this device. Please try again.')
+        if (!cancelled) setError(isAccountError(e, 'replaced') ? 'Your recovery code changed on another device. Sign in with the new code first.' : 'The recovery code could not be made. Please try again.')
       }
     })()
     return () => {
@@ -62,7 +62,7 @@ export default function RecoveryCodeScreen() {
       window.setTimeout(() => setCopied(false), 2000)
       notify('Recovery code copied. Paste it somewhere private.')
     } catch {
-      notify('Copy did not work here. Write the words down instead.')
+      notify('Copy did not work. Write the words down.')
     }
   }
 
@@ -71,7 +71,7 @@ export default function RecoveryCodeScreen() {
     setSaving(true)
     try {
       await markRecoveryCodeSaved(core)
-      notify('Thanks. Use this code to sign in on your other devices.')
+      notify('Noted. Use it to sign in on other devices.')
       window.history.back()
     } catch {
       notify('That did not save. Please try again.')
@@ -86,8 +86,8 @@ export default function RecoveryCodeScreen() {
         <h2 id="code-what" className="sr-only">
           What it is for
         </h2>
-        <p className="app-note">Your recovery code opens your wishlist and lists on another phone or browser.</p>
-        <p className="app-note">Hippo cannot recover it for you, and anyone who has it can read and change your wishlist, so keep it private.</p>
+        <p className="app-note">It signs you in on another phone or browser.</p>
+        <p className="app-note">Hippo cannot recover it, and anyone who has it can read and change your wishlist. Keep it private.</p>
       </section>
 
       {error ? (
@@ -117,7 +117,7 @@ export default function RecoveryCodeScreen() {
             </Button>
             {isNativeApp() ? null : (
               <Button variant="secondary" size="md" fullWidth icon={<FileDown />} onClick={() => saveTextFile(RECOVERY_FILE_NAME, recoveryFileText(words, builtSiteAddress()))}>
-                Save as a file
+                Save as file
               </Button>
             )}
           </div>

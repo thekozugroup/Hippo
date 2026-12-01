@@ -52,7 +52,7 @@ export function useCopyLink(): (g: Pick<Guide, 'realBrowser'>) => Promise<void> 
       await navigator.clipboard.writeText(appBaseUrl())
       notify(`Link copied. Open ${g.realBrowser} and paste it.`)
     } catch {
-      notify(`Copy did not work here. Open ${g.realBrowser} and type the address shown.`)
+      notify(`Copy did not work. Type the address into ${g.realBrowser}.`)
     }
   }
 }

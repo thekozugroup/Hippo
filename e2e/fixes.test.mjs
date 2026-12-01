@@ -51,7 +51,7 @@ test('fixes: after "Share list" with the keyboard, focus is on Copy link and the
     await page.waitForTimeout(100)
   }
   assert.ok(trail.every((t) => t.includes('Copy link')), trail.join(' | '))
-  await page.getByRole('status').filter({ hasText: 'Your list is shared.' }).first().waitFor()
+  await page.getByRole('status').filter({ hasText: 'Shared. Copy the link and send it.' }).first().waitFor()
   state.fx.link = await page.getByRole('textbox', { name: 'Share link' }).inputValue()
   assertNoProblems(problems)
 })
@@ -62,7 +62,7 @@ test('fixes: when the sync servers accept the connection but never answer, a giv
   try {
     await g.page.goto(need(state, 'fx.link', 'fixes: after "Share list" with the keyboard'))
     await g.page.getByText('Hippo cannot reach its sync servers').waitFor({ timeout: 20_000 })
-    assert.equal(await g.page.getByText('We could not find this list.').count(), 0)
+    assert.equal(await g.page.getByText('This list was not found.').count(), 0)
     assert.equal(await g.page.getByText('You are offline').count(), 0)
   } finally {
     relay.speak()

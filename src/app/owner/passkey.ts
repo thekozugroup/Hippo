@@ -164,13 +164,13 @@ export async function createPasskey(rpId: string, label: string): Promise<Passke
 export function passkeyErrorText(reason: PasskeyFailure): string {
   switch (reason) {
     case 'unsupported':
-      return 'This browser cannot use passkeys here. Use a current version of Chrome, Edge, Safari or Firefox, or sign in with your recovery code.'
+      return 'This browser cannot use passkeys here. Use a current browser, or your recovery code.'
     case 'no-prf':
-      return 'This passkey cannot be used to sign in to Hippo. Nothing was saved. Try a passkey saved in Google Password Manager or iCloud Keychain, or a recent security key.'
+      return 'This passkey cannot sign in to Hippo; nothing was saved. Try Google Password Manager, iCloud Keychain or a recent security key.'
     case 'cancelled':
       return 'The passkey prompt was closed. Nothing changed.'
     case 'exists':
-      return 'This passkey provider already has a Hippo passkey for this device. Use it, or remove it there first.'
+      return 'This provider already has a Hippo passkey. Use it, or remove it there first.'
     case 'failed':
       return 'The passkey did not work. Please try again.'
   }

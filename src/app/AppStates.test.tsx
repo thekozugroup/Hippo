@@ -26,7 +26,7 @@ describe('owner list editor sharing state', () => {
     await publishList(core, list.id)
     window.location.hash = `#/list/${list.id}`
     render(<App core={core} />)
-    expect(await screen.findByText('Hippo could not reach the sync servers, so the link would not work yet.', { exact: false })).toBeInTheDocument()
+    expect(await screen.findByText('Hippo could not reach the sync servers.', { exact: false })).toBeInTheDocument()
     expect(screen.getAllByText('Not shared yet').length).toBeGreaterThan(0)
     expect(screen.queryByRole('textbox', { name: 'Share link' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Copy link' })).toBeNull()

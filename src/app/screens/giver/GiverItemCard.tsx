@@ -112,14 +112,14 @@ export function GiverItemCard({ view, pendingClaimIds, onRequest, onMarkPurchase
 
       {closedWithPledges ? (
         <p className="giver-item__line">
-          {remainingAmount > 0 && myPledge ? 'Closed to new contributions. You can still lower your amount or take it back.' : 'Closed to new contributions.'}
+          {remainingAmount > 0 && myPledge ? 'Closed to new contributions. You can lower yours or take it back.' : 'Closed to new contributions.'}
         </p>
       ) : null}
 
       {myConflict ? (
         <p className="giver-item__warn" role="note">
           <TriangleAlert aria-hidden="true" size={18} />
-          <span>Someone else said they would get this first, so yours is not counted. Take yours back and pick something else.</span>
+          <span>Someone else picked this first, so yours does not count. Take it back and pick another.</span>
         </p>
       ) : null}
 

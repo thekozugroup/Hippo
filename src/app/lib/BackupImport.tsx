@@ -74,14 +74,14 @@ export function BackupImport({ children, mergeOnly = false, onImported }: Backup
       }
       notify(
         r.siteKey === 'kept'
-          ? `Imported ${cameIn(r.items, r.sharedLists + r.guestLists)}. The file has a different owner id for your site; this device kept its current one.`
+          ? `Imported ${cameIn(r.items, r.sharedLists + r.guestLists)}. This device kept its owner id.`
           : `Imported ${cameIn(r.items, r.sharedLists + r.guestLists)}.`,
       )
       onImported?.(r)
     } catch (e) {
       setError(
         isHippoError(e, 'invalid-import')
-          ? `This backup was not imported because it contains one of your own lists as a list shared with you, or the other way round. Nothing was changed.`
+          ? `Not imported: it has one of your own lists as a list shared with you, or the reverse. Nothing was changed.`
           : 'The import failed. Nothing was changed.',
       )
     } finally {
@@ -119,13 +119,13 @@ export function BackupImport({ children, mergeOnly = false, onImported }: Backup
         }
       >
         <div className="app-stack">
-          {mergeOnly ? null : <p className="app-note">Add to what is here keeps your current wishes and updates any that are also in the file. Replace deletes everything on this device first.</p>}
+          {mergeOnly ? null : <p className="app-note">Merge keeps your wishes and updates any also in the file. Replace all deletes everything on this device first.</p>}
           <Button variant="primary" fullWidth loading={busy} onClick={() => void doImport('merge')}>
-            {mergeOnly ? 'Bring them in' : 'Add to what is here'}
+            {mergeOnly ? 'Bring them in' : 'Merge'}
           </Button>
           {mergeOnly ? null : (
             <Button variant="danger" fullWidth disabled={busy} onClick={() => void doImport('replace')}>
-              Replace everything
+              Replace all
             </Button>
           )}
         </div>

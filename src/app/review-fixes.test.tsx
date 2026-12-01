@@ -59,7 +59,7 @@ describe('editing a wish in two places', () => {
     await user.type(name, 'Small teapot')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
-    expect(await screen.findByText(/This wish was also changed somewhere else; your name replaced that\./)).toBeInTheDocument()
+    expect(await screen.findByText(/Saved\. Your name replaced a change made elsewhere\./)).toBeInTheDocument()
     const saved = await getItem(core.db, item.id)
     expect(saved?.title).toBe('Small teapot')
     // The other tab's notes were not overwritten with the notes this form loaded.
@@ -181,7 +181,7 @@ describe('first-run setup', () => {
     const user = userEvent.setup()
     await openAt(core, '#/', /Make a wishlist/)
     await user.click(screen.getByRole('button', { name: 'Get started' }))
-    await screen.findByRole('heading', { level: 1, name: /call you\?/ })
+    await screen.findByRole('heading', { level: 1, name: /your name\?/ })
     await user.type(screen.getByRole('textbox', { name: 'Your name' }), 'Secret')
     await user.click(screen.getByRole('button', { name: 'Skip' }))
     expect(await screen.findByRole('heading', { level: 1, name: /^What is\s*the occasion\?/ })).toBeInTheDocument()

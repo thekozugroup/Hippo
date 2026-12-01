@@ -6,7 +6,7 @@
 import { syncList, syncListsForItem, type Core, type SyncReport } from '../../core/index.ts'
 import { nudgeSyncRetry } from '../core/core.ts'
 
-export const OFFLINE_NOTE = 'Saved on this device. Hippo will update your shared lists when it can reach the sync servers.'
+export const OFFLINE_NOTE = 'Saved here. Shared lists update once online.'
 
 function settle(p: Promise<SyncReport[]>, notify: (m: string) => void): void {
   p.then(

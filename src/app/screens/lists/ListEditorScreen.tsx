@@ -81,7 +81,7 @@ function DetailsFields({ value, onChange, errors }: { value: DetailsState; onCha
         type="date"
         value={value.eventDate}
         onChange={(e) => onChange({ ...value, eventDate: e.target.value })}
-        hint="Shown to friends. The list stays available after the date."
+        hint="Shown to friends. The list stays open after it."
         {...(errors.eventDate ? { error: errors.eventDate } : {})}
       />
       <TextArea
@@ -89,7 +89,7 @@ function DetailsFields({ value, onChange, errors }: { value: DetailsState; onCha
         value={value.message}
         maxLength={LIMITS.message}
         rows={3}
-        placeholder="Thank you for thinking of me!"
+        placeholder="Thank you for thinking of me."
         onChange={(e) => onChange({ ...value, message: e.target.value })}
       />
     </>
@@ -141,7 +141,7 @@ function NewListForm() {
         ...(details.eventDate ? { eventDate: details.eventDate } : {}),
         itemIds: picked,
       })
-      notify(`Created ${list.name}. Share it when you are ready.`)
+      notify(`Created ${list.name}.`)
       navigate(`/list/${list.id}`, { replace: true })
     } catch (err) {
       setSaving(false)
@@ -156,7 +156,7 @@ function NewListForm() {
       </div>
       <fieldset className="list-fieldset">
         <legend className="app-section-title">What goes on it?</legend>
-        <p className="app-note">{picked.length === 0 ? 'Choose wishes from your wishlist. You can change this later.' : `${plural(picked.length, 'wish', 'wishes')} chosen`}</p>
+        <p className="app-note">{picked.length === 0 ? 'Choose wishes. You can change this later.' : `${plural(picked.length, 'wish', 'wishes')} chosen`}</p>
         <ItemPicker items={items} selected={picked} onToggle={(id, on) => setPicked((p) => (on ? [...p, id] : p.filter((x) => x !== id)))} />
       </fieldset>
       <Button type="submit" variant="primary" fullWidth loading={saving}>
@@ -181,7 +181,7 @@ function ShareLinkBox({ list, entering }: { list: SharedList; entering: boolean 
     try {
       await navigator.clipboard.writeText(link)
       setCopied((n) => n + 1)
-      notify('Link copied. Paste it into a message to your friends.')
+      notify('Link copied. Send it to your friends.')
     } catch {
       document.querySelector<HTMLInputElement>('#share-link')?.select()
       notify('Select the link and copy it.')
@@ -190,7 +190,7 @@ function ShareLinkBox({ list, entering }: { list: SharedList; entering: boolean 
 
   const share = async () => {
     const outcome = await shareSheet({ title: list.name, text: `My wishlist: ${list.name}`, url: link })
-    if (outcome === 'failed') notify('Sharing did not work here. Copy the link instead.')
+    if (outcome === 'failed') notify('Sharing did not work. Copy the link instead.')
   }
 
   return (
@@ -202,7 +202,7 @@ function ShareLinkBox({ list, entering }: { list: SharedList; entering: boolean 
         readOnly
         value={link}
         onFocus={(e) => e.currentTarget.select()}
-        hint="Anyone with this link can see the list, say they will get a wish or chip in. Send it only to people you trust."
+        hint="Anyone with this link can see the list and pick gifts. Send it only to people you trust."
         data-testid="share-link"
       />
       <SiteReachNote />
@@ -272,7 +272,7 @@ function ListEditor({ list }: { list: SharedList }) {
     try {
       await fn()
     } catch {
-      notify('Something went wrong. Your change is saved on this device; try again in a moment.')
+      notify('Something went wrong. Your change is saved here; try again soon.')
     } finally {
       setBusy(null)
     }
@@ -287,7 +287,7 @@ function ListEditor({ list }: { list: SharedList }) {
         if (!r.ok) nudgeSyncRetry()
         notify(
           !r.ok
-            ? `${message ?? 'Saved.'} Hippo will send it to friends when it can reach the sync servers.`
+            ? `${message ?? 'Saved.'} It reaches friends once online.`
             : message
               ? `${message} Friends will see the update.`
               : 'Updated for friends.',
@@ -343,7 +343,7 @@ function ListEditor({ list }: { list: SharedList }) {
     setSummary(s)
     void requestPersistentStorage()
     if (!r.ok) nudgeSyncRetry()
-    const text = r.ok ? 'Your list is shared. Copy the link and send it to friends.' : 'Not shared yet. Hippo keeps trying and shows the link once it works.'
+    const text = r.ok ? 'Shared. Copy the link and send it.' : 'Not shared yet. Hippo keeps trying.'
     notify(before ? `${before} ${text}` : text)
   }
 
@@ -362,10 +362,10 @@ function ListEditor({ list }: { list: SharedList }) {
     run('retry', async () => {
       const r = await syncList(core, list.id)
       setSummary(summariseSync([r]))
-      if (r.ok) notify('Your list is shared. Copy the link and send it to friends.')
+      if (r.ok) notify('Shared. Copy the link and send it.')
       else {
         nudgeSyncRetry()
-        notify('Still could not reach the sync servers. Hippo keeps trying.')
+        notify('Still offline. Hippo keeps trying.')
       }
     })
 
@@ -377,8 +377,8 @@ function ListEditor({ list }: { list: SharedList }) {
       if (!r.ok) nudgeSyncRetry()
       notify(
         r.ok
-          ? 'Sharing stopped. People with the link now see that the list is no longer shared.'
-          : 'Sharing stopped on this device. Hippo will tell people with the link once it can reach the sync servers.',
+          ? 'Sharing stopped.'
+          : 'Sharing stopped here. Friends see it once online.',
       )
     })
 
@@ -391,7 +391,7 @@ function ListEditor({ list }: { list: SharedList }) {
       notify(
         r.published.ok && r.unpublishedOld.ok
           ? 'New link ready. The old link no longer works.'
-          : 'New link made. Hippo is still sending it to the sync servers and keeps trying.',
+          : 'New link made. It works once sent.',
       )
     })
 
@@ -400,7 +400,7 @@ function ListEditor({ list }: { list: SharedList }) {
       setConfirm(null)
       const r = await deleteSharedList(core, list.id)
       if (r && !r.ok) nudgeSyncRetry()
-      notify(`Deleted ${list.name}. Your wishes are still in your wishlist.`)
+      notify(`Deleted ${list.name}. Wishes stay in your wishlist.`)
       navigate('/lists')
     })
 
@@ -420,8 +420,8 @@ function ListEditor({ list }: { list: SharedList }) {
           <>
             <p className="app-note">
               {liveCount === 0
-                ? 'Not shared yet. Add some wishes below, then share. Friends get a private link and need no account.'
-                : `Not shared yet. Friends get a private link to ${plural(liveCount, 'wish', 'wishes')} and need no account.`}
+                ? 'Not shared yet. Add wishes below, then share.'
+                : `Not shared yet. Friends get a private link to ${plural(liveCount, 'wish', 'wishes')}.`}
             </p>
             <Button variant="primary" fullWidth icon={<Send />} loading={busy === 'publish'} onClick={() => void publish()}>
               Share list
@@ -433,7 +433,7 @@ function ListEditor({ list }: { list: SharedList }) {
               <CloudOff aria-hidden="true" />
               <div className="app-banner__body">
                 <p className="app-banner__title">Not shared yet</p>
-                <p>Hippo could not reach the sync servers, so the link would not work yet. It keeps trying in the background and shows the link here once it works.</p>
+                <p>Hippo could not reach the sync servers. The link shows here once it works.</p>
               </div>
             </div>
             <Button variant="secondary" fullWidth icon={<RefreshCw />} loading={busy === 'retry'} onClick={() => void retryNow()} data-share-retry="">
@@ -445,15 +445,15 @@ function ListEditor({ list }: { list: SharedList }) {
             <ShareLinkBox list={list} entering={openedAs === 'not-shared'} />
             {list.syncPending && busy === null ? (
               <p className="app-note" role="status">
-                Some changes have not reached friends yet. Hippo keeps trying in the background.
+                Some changes have not reached friends yet. Hippo keeps trying.
               </p>
             ) : null}
           </>
         ) : (
           <>
-            <p className="app-note">Sharing is stopped. People with the link see that this list is no longer shared.</p>
+            <p className="app-note">Sharing is stopped. People with the link see that.</p>
             <Button variant="primary" fullWidth icon={<Send />} loading={busy === 'publish'} onClick={() => void publish()}>
-              Share again with the same link
+              Share again
             </Button>
           </>
         )}
@@ -464,7 +464,7 @@ function ListEditor({ list }: { list: SharedList }) {
         ) : null}
         {/* A "not sent yet" result goes away once the background retry has sent everything. */}
         {summary && !(summary.accepted === 0 && !summary.empty && !list.syncPending && !list.linkPending) ? <SyncFeedback summary={summary} /> : null}
-        <p className="app-note">Hippo hides who is getting what from you, so your gifts stay a surprise.</p>
+        <p className="app-note">You do not see who is getting what.</p>
       </section>
 
       <form className="list-form app-stack" onSubmit={(e) => void saveDetails(e)} noValidate aria-labelledby="details-title">
@@ -489,7 +489,7 @@ function ListEditor({ list }: { list: SharedList }) {
         />
         <Switch
           label="Show notes"
-          description="Your notes on each wish, like size or colour."
+          description="Like size or colour."
           checked={list.showNotes}
           onChange={(e) => void change({ showNotes: e.target.checked }, e.target.checked ? 'Notes are shown.' : 'Notes are hidden.')}
         />
@@ -542,7 +542,7 @@ function ListEditor({ list }: { list: SharedList }) {
         open={confirm === 'unpublish'}
         onClose={() => setConfirm(null)}
         title="Stop sharing this list?"
-        description="People with the link will see that the list is no longer shared. You can share it again later with the same link."
+        description="People with the link will see that. You can share it again with the same link."
       >
         <div className="app-stack">
           <Button variant="danger" fullWidth onClick={() => void unpublish()}>
@@ -557,7 +557,7 @@ function ListEditor({ list }: { list: SharedList }) {
         open={confirm === 'rotate'}
         onClose={() => setConfirm(null)}
         title="Make a new link?"
-        description="The current link stops working. Anyone who has it will see that the list is no longer shared, and what friends said they would get or chip in on will not carry over to the new link. You will need to send the new link to everyone again."
+        description="The current link stops working, and gifts friends picked do not carry over. Send the new link to everyone again."
       >
         <div className="app-stack">
           <Button variant="danger" fullWidth onClick={() => void rotate()}>
@@ -572,7 +572,7 @@ function ListEditor({ list }: { list: SharedList }) {
         open={confirm === 'delete'}
         onClose={() => setConfirm(null)}
         title="Delete this list?"
-        description="Sharing stops and the list is removed from this device. The wishes on it stay in your wishlist."
+        description="Sharing stops and the list leaves this device. Its wishes stay in your wishlist."
       >
         <div className="app-stack">
           <Button variant="danger" fullWidth onClick={() => void remove()}>
@@ -612,7 +612,7 @@ export function ListEditorScreen({ id }: { id?: string }) {
       ) : list === null ? (
         <EmptyState
           title={<TwoTone muted="Not found." bright="This list is not on this device." />}
-          description="It may have been deleted, or it was made on another device."
+          description="It may be deleted, or made on another device."
           action={
             <LinkButton href="#/lists" variant="secondary">
               Go to lists

@@ -20,7 +20,7 @@ function OpenFromLink() {
     e.preventDefault()
     const payload = payloadFromPastedLink(value)
     if (!payload) {
-      setError('This is not a Hippo list link. Paste the whole link you were sent.')
+      setError('Not a Hippo list link. Paste the whole link.')
       return
     }
     setError(undefined)
@@ -74,7 +74,7 @@ export function ListsScreen() {
         ) : lists.length === 0 ? (
           <EmptyState
             title={<TwoTone muted="No lists yet." bright="Make one for your next occasion." />}
-            description="Pick wishes for a birthday, a wedding or the holidays, then send the link. Friends see only what you put on the list."
+            description="Pick wishes for an occasion, then send the link."
             action={
               <LinkButton href="#/list/new" variant="primary" icon={<Plus />}>
                 Make a list
@@ -95,7 +95,7 @@ export function ListsScreen() {
         {guests === undefined ? (
           <Skeleton height={64} shape="tile" />
         ) : guests.length === 0 ? (
-          <p className="app-note">Lists friends send you appear here once you open their link on this device.</p>
+          <p className="app-note">Lists friends send you appear here once opened.</p>
         ) : (
           <List layout="cards">
             {guests.map((g) => (

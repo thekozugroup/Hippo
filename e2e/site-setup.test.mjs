@@ -82,12 +82,12 @@ test('app build: sharing with an unreachable built-in site shows the guided scre
 
     const sheet = page.getByRole('dialog', { name: 'Where will your list open?' })
     await sheet.waitFor()
-    await sheet.getByText('open your list in a web browser').waitFor()
+    await sheet.getByText('Friends open your list in a browser').waitFor()
     // Nothing was shared yet: there is no link.
     assert.equal(await page.getByRole('textbox', { name: 'Share link' }).count(), 0)
 
     // Choice two: three steps and a button that opens the setup page in the browser.
-    await sheet.getByRole('radio', { name: 'Set one up, free, about two minutes' }).check()
+    await sheet.getByRole('radio', { name: 'Set one up, free' }).check()
     assert.equal(await sheet.getByRole('listitem').count(), 3)
     const setup = sheet.getByRole('link', { name: /Open the setup page/ })
     const href = new URL(await setup.getAttribute('href'))
@@ -104,7 +104,7 @@ test('app build: sharing with an unreachable built-in site shows the guided scre
     assert.equal(await field.getAttribute('aria-invalid'), 'true')
     await field.fill('nobody.e2e.test')
     await sheet.getByRole('button', { name: 'Check and use' }).click()
-    await sheet.getByText('Hippo could not reach that address. Check it, or try again when you are online.').waitFor()
+    await sheet.getByText('Hippo cannot reach that address. Check it and try again.').waitFor()
     assert.equal(await page.getByRole('textbox', { name: 'Share link' }).count(), 0)
 
     await field.fill(`  ${FAKE_HOST}  `)
@@ -178,7 +178,7 @@ test('app build: "I already use Hippo", "Use my own Hippo site" has the same two
     await page.getByRole('button', { name: /Use my own Hippo site/ }).click()
     await page.getByRole('heading', { level: 1, name: 'Your Hippo site' }).waitFor()
     await page.getByRole('radio', { name: 'I have a Hippo site' }).waitFor()
-    await page.getByRole('radio', { name: 'Set one up, free, about two minutes' }).waitFor()
+    await page.getByRole('radio', { name: 'Set one up, free' }).waitFor()
     await page.getByRole('textbox', { name: 'Hippo website address' }).fill(FAKE_HOST)
     await page.getByRole('button', { name: 'Check and use' }).click()
     await page.getByTestId('site-host').getByText(FAKE_HOST).waitFor()

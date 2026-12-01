@@ -91,9 +91,9 @@ function KeptDataNote() {
   return (
     <section className="app-stack app-stack--tight owner-kept" aria-labelledby="owner-kept">
       <h2 id="owner-kept" className="app-section-title">
-        Your own wishlist on this browser
+        Your wishlist here
       </h2>
-      <p className="app-note">This browser has a wishlist that was made here before this site had an owner. It is still on this device, but this site no longer opens it. Save a backup to keep it. You can import the backup into your own copy of Hippo later.</p>
+      <p className="app-note">This browser has a wishlist from before this site had an owner. The site no longer opens it: save a backup to keep it.</p>
       <div>
         <Button variant="secondary" size="md" icon={<Download />} loading={busy} onClick={() => void save()}>
           Save a backup
@@ -187,7 +187,7 @@ export function FrontPageScreen() {
         <section className="app-stack" aria-labelledby="front-lists">
           <SectionHeader title={<span id="front-lists">Choose a list</span>} />
           {state.payload.lists.length === 0 ? (
-            <EmptyState title="Nothing is shared here yet" description="The owner has not put a list on this site yet. Check back later." />
+            <EmptyState title="Nothing is shared here yet" description="Check back later." />
           ) : (
             <List aria-label="Lists on this site">
               {state.payload.lists.map((l) => (
@@ -213,10 +213,10 @@ export function FrontPageScreen() {
       >
         <p>
           {offline
-            ? 'So the lists on this site cannot open right now. Check the connection and try again.'
+            ? 'Check the connection and try again.'
             : state.kind === 'broken'
               ? 'The owner may have stopped sharing it. Try again later.'
-              : 'The owner of this Hippo has not put a list on its front page yet. If they sent you a link, open that link instead.'}
+              : 'If the owner sent you a link, open that instead.'}
         </p>
       </ScreenMessage>
       <FrontFooter />
@@ -234,7 +234,7 @@ function OtherKeyNote() {
     <div className="app-banner" role="note">
       <div className="app-banner__body">
         <p className="app-banner__title">This device has a different owner id</p>
-        <p>If you replaced your owner id, set the new one on your site and redeploy. Until then this site does not know this device as its owner.</p>
+        <p>If you replaced it, set the new id on your site and redeploy.</p>
         <div>
           <LinkButton href="#/owner/claim" variant="secondary" size="md">
             Your owner id
@@ -258,7 +258,7 @@ export function OwnerSignInScreen({ after }: { after?: string }) {
             </LinkButton>
           }
         >
-          <p>This device is signed in as the owner of this Hippo.</p>
+          <p>This device is signed in as the owner.</p>
         </ScreenMessage>
       </AppScreen>
     )
@@ -269,18 +269,18 @@ export function OwnerSignInScreen({ after }: { after?: string }) {
         <ScreenMessage
           actions={
             <LinkButton href="#/" variant="primary">
-              Go to home
+              Go home
             </LinkButton>
           }
         >
-          <p>Anyone who opens this Hippo keeps a wishlist of their own here. To make it yours, open Settings and choose Make this site mine.</p>
+          <p>To make it yours, open Settings and choose Make this site mine.</p>
         </ScreenMessage>
       </AppScreen>
     )
   }
   return (
     <AppScreen title="Owner sign in" back="#/" backLabel="Back to the lists">
-      <p className="app-note">Only the owner of this Hippo can add and change wishes and lists. Everyone else can see the lists on its front page and say what they will get.</p>
+      <p className="app-note">Only the owner can change wishes and lists.</p>
       <OtherKeyNote />
       <OwnerSignIn {...(after ? { after } : {})} />
     </AppScreen>
@@ -416,7 +416,7 @@ export function ClaimScreen() {
       await replaceOwnerId(core)
       startOwnerSync(core)
       setSheet('none')
-      notify('New owner id made. Set it on your site, then redeploy.')
+      notify('New owner id made. Set it on your site.')
     } catch {
       notify('Could not make a new owner id. Please try again.')
     } finally {
@@ -434,7 +434,7 @@ export function ClaimScreen() {
       setLockedOut(true)
       focusWhenShown('claim-locked')
     } catch {
-      notify('This did not work. Nothing was changed. Please try again.')
+      notify('That did not work. Nothing was changed.')
     } finally {
       setWorking(false)
     }
@@ -453,11 +453,11 @@ export function ClaimScreen() {
             </p>
             <ol className="app-steps">
               <li>Save your new recovery code. The old one no longer works.</li>
-              <li>Set your new owner id (below) on your site and redeploy. Until then this site does not know this device as its owner.</li>
+              <li>Set the new owner id (below) on your site and redeploy. Until then, this device is not its owner.</li>
             </ol>
             <div>
               <LinkButton href="#/account/code" variant="primary" size="md">
-                Show the new recovery code
+                Show new code
               </LinkButton>
             </div>
           </div>
@@ -465,7 +465,7 @@ export function ClaimScreen() {
       ) : null}
       {lost?.pubkey && site ? (
         <p className="app-banner" role="note">
-          Another of your devices made an owner id for this site first. This device now uses that one, shown below.
+          Another of your devices made an owner id first. This device now uses that one.
         </p>
       ) : null}
       {!site ? (
@@ -474,10 +474,10 @@ export function ClaimScreen() {
             What changes
           </h2>
           <ul className="owner-facts">
-            <li>Everyone who opens this site sees the lists you choose and can say what they will get. They cannot add or change anything.</li>
-            <li>Only you can add wishes, on any device where you sign in as the owner.</li>
-            <li>Hippo makes an owner id for you. You put it into your site&apos;s settings once.</li>
-            <li>It also turns on your Hippo account if it is not on yet, so your devices stay in step.</li>
+            <li>Visitors see the lists you choose.</li>
+            <li>Only you can add or change wishes.</li>
+            <li>You set an owner id on your site once.</li>
+            <li>Sync turns on for your devices.</li>
           </ul>
           <div>
             <Button variant="primary" icon={<KeyRound />} loading={busy} onClick={() => void claim()} data-testid="claim-site">
@@ -495,14 +495,14 @@ export function ClaimScreen() {
               {ownerId}
             </p>
             <div>
-              <Button variant="secondary" size="md" icon={<Copy />} onClick={() => void copyText(ownerId ?? '').then((ok) => notify(ok ? 'Owner id copied.' : 'Copy did not work here. Select the id and copy it.'))}>
+              <Button variant="secondary" size="md" icon={<Copy />} onClick={() => void copyText(ownerId ?? '').then((ok) => notify(ok ? 'Owner id copied.' : 'Copy did not work. Select the id and copy it.'))}>
                 Copy owner id
               </Button>
             </div>
             <p className="owner-status" role="status" data-testid="claim-status">
               {olderBuild ? (
                 <>
-                  <Check aria-hidden="true" size={18} /> This site reports your owner id. Loading its new version on this page…
+                  <Check aria-hidden="true" size={18} /> This site reports your owner id. Loading the new version…
                 </>
               ) : yours ? (
                 <>
@@ -513,13 +513,13 @@ export function ClaimScreen() {
               ) : deployed.checking ? (
                 'Checking the site…'
               ) : (
-                'Waiting for the site to report this owner id. Hippo checks about every 15 seconds while this page is open.'
+                'Waiting for the site to report this id. Checking every 15 seconds.'
               )}
             </p>
             {olderBuild && !isNativeApp() ? (
               <div>
                 <Button variant="primary" size="md" icon={<RefreshCw />} onClick={() => void reloadIntoNewBuild()}>
-                  Reload this page to finish
+                  Reload to finish
                 </Button>
               </div>
             ) : null}
@@ -533,16 +533,16 @@ export function ClaimScreen() {
               <p className="app-note">Choose one way.</p>
               <h3 className="field__label">On Vercel</h3>
               <ol className="app-steps">
-                <li>In Vercel, open your project, then Settings, then Environment Variables.</li>
+                <li>In your Vercel project, open Settings, Environment Variables.</li>
                 <li>
-                  Add a variable named <code>HIPPO_OWNER</code> with your owner id as its value, for Production.
+                  Add <code>HIPPO_OWNER</code> with your owner id as the value, for Production.
                 </li>
-                <li>Open Deployments, open the menu next to the latest one and choose Redeploy.</li>
+                <li>In Deployments, open the latest one&apos;s menu and choose Redeploy.</li>
               </ol>
-              <h3 className="field__label">In your copy of the repository</h3>
+              <h3 className="field__label">In your repository</h3>
               <ol className="app-steps">
                 <li>
-                  Add a file named <code>hippo.config.json</code> at the top of your repository.
+                  Add <code>hippo.config.json</code> at the top of the repository.
                 </li>
                 <li>Put this in it:</li>
               </ol>
@@ -550,11 +550,11 @@ export function ClaimScreen() {
                 {snippet}
               </pre>
               <div>
-                <Button variant="secondary" size="md" icon={<Copy />} onClick={() => void copyText(snippet).then((ok) => notify(ok ? 'File contents copied.' : 'Copy did not work here. Select the text and copy it.'))}>
+                <Button variant="secondary" size="md" icon={<Copy />} onClick={() => void copyText(snippet).then((ok) => notify(ok ? 'File contents copied.' : 'Copy did not work. Select the text and copy it.'))}>
                   Copy file contents
                 </Button>
               </div>
-              <p className="app-note">Commit it. Your host builds and publishes the site again. Updates from Hippo keep this file.</p>
+              <p className="app-note">Commit it. Your host redeploys, and Hippo updates keep this file.</p>
               <div>
                 <Button variant="ghost" size="md" icon={<RefreshCw />} loading={deployed.checking} onClick={deployed.check}>
                   Check now
@@ -569,8 +569,8 @@ export function ClaimScreen() {
             </h2>
             <p className="app-note">
               {passkeys && passkeys.length > 0
-                ? `You have ${passkeys.length === 1 ? 'one passkey' : `${passkeys.length} passkeys`}. With a passkey you sign in as the owner on a new browser with your fingerprint, face or screen lock.`
-                : 'With a passkey you sign in as the owner on a new browser with your fingerprint, face or screen lock. Without one, you need your recovery code or another signed-in device.'}
+                ? `You have ${passkeys.length === 1 ? 'one passkey' : `${passkeys.length} passkeys`}.`
+                : 'A passkey signs you in on a new browser with your fingerprint, face or screen lock.'}
             </p>
             <div>
               <LinkButton href="#/owner/passkeys" variant={passkeys && passkeys.length > 0 ? 'secondary' : 'primary'} icon={<KeyRound />}>
@@ -599,11 +599,11 @@ export function ClaimScreen() {
 
       <BottomSheet open={sheet === 'replace'} onClose={() => setSheet('none')} title="Replace only your owner id?">
         <div className="app-stack">
-          <p className="app-note">This makes a new owner id. Your site stops treating this device as its owner until you set the new id on it and redeploy. The front page is published again under the new id and the old one is emptied. Your passkeys keep working.</p>
-          <p className="app-note app-note--warning">It does not change your recovery code. Anyone who had your recovery code, a device link or one of your signed-in devices still has your Hippo account. If that may be so, use Lock everyone else out instead.</p>
+          <p className="app-note">Until you set the new id on your site and redeploy, this device is not its owner. The front page moves to the new id; passkeys keep working.</p>
+          <p className="app-note app-note--warning">Your recovery code stays the same: anyone who had it, a device link or one of your signed-in devices keeps access. If that may be so, use Lock everyone else out.</p>
           <div className="app-row app-row--fill">
             <Button variant="danger" fullWidth loading={working} onClick={() => void replace()}>
-              Make a new owner id
+              Replace owner id
             </Button>
             <Button variant="secondary" fullWidth disabled={working} onClick={() => setSheet('none')}>
               Cancel
@@ -617,22 +617,22 @@ export function ClaimScreen() {
 
 /** What "Lock everyone else out" does, in one place for the sheet and Settings. */
 export const LOCK_OUT_EFFECT =
-  'Hippo makes a new recovery code and a new owner id. The old code, any device link and every other signed-in device stop working: sign your own devices in again with the new code. Then set the new owner id on your site and redeploy. Until you do, this site does not treat this device as its owner, and whoever had access can still change what your passkeys open.'
+  'You get a new recovery code and owner id. The old code, device links and your other signed-in devices stop working. Then sign your devices in with the new code, and set the new owner id on your site and redeploy. Until you redeploy, this device is not the owner here, and whoever had access can still change what your passkeys open.'
 
 /** "If someone else may have had access": the lock-out, and replacing only the owner id. */
 function LockOutSection({ onLockOut, onReplace }: { onLockOut: () => void; onReplace: () => void }) {
   return (
     <section className="app-stack" aria-labelledby="claim-lockout">
       <h2 id="claim-lockout" className="app-section-title">
-        If someone else may have had access
+        If someone else had access
       </h2>
-      <p className="app-note">If someone else may have had your recovery code, a device link or one of your signed-in devices, change both your recovery code and your owner id, then redeploy your site with the new id. Changing only one of them does not lock them out.</p>
+      <p className="app-note">Change both your recovery code and owner id: changing only one does not lock them out.</p>
       <div className="app-row">
         <Button variant="danger" size="md" onClick={onLockOut} data-testid="lock-out">
           Lock everyone else out
         </Button>
         <Button variant="ghost" size="md" icon={<RefreshCw />} onClick={onReplace}>
-          Replace only the owner id
+          Replace owner id only
         </Button>
       </div>
     </section>
@@ -677,7 +677,7 @@ export function PasskeysScreen() {
       const result = await addPasskey(core, { label: clean, credentialId: made.credentialId, prf: made.prf })
       await startAccountSync(core)
       startOwnerSync(core)
-      notify(result.kind === 'ready' ? `Passkey added. Use it to sign in as the owner on a new browser.` : 'Passkey added. Hippo is still sending it to the sync servers; it works once they have it.')
+      notify(result.kind === 'ready' ? 'Passkey added.' : 'Passkey added. It works once it has synced.')
     } catch (e) {
       if (e instanceof PasskeyError) setError(passkeyErrorText(e.reason))
       else if (isHippoError(e)) setError('Could not add the passkey. Please try again.')
@@ -693,7 +693,7 @@ export function PasskeysScreen() {
     try {
       const transfer = await makeDeviceLink(core, canonicalSite())
       const payload = transferPayloadOf(transfer)
-      if (!payload || !(await openSiteInBrowser(addPasskeyUrl(payload)))) setError('The browser could not be opened. Open your Hippo site in a browser, sign in, and add the passkey there.')
+      if (!payload || !(await openSiteInBrowser(addPasskeyUrl(payload)))) setError('The browser did not open. Add the passkey on your Hippo site in a browser.')
     } catch {
       setError('Could not prepare the browser. Please try again.')
     } finally {
@@ -719,7 +719,7 @@ export function PasskeysScreen() {
     setBusy('remove')
     try {
       await removePasskey(core, removing.id)
-      notify(`${removing.label} removed. A new browser can no longer sign in with it.`)
+      notify(`${removing.label} removed.`)
       setRemoving(null)
     } catch {
       notify('Could not remove the passkey. Please try again.')
@@ -739,7 +739,7 @@ export function PasskeysScreen() {
             </LinkButton>
           }
         >
-          <p>Passkeys sign you in as the owner of your Hippo site. Make the site yours first.</p>
+          <p>Make this site yours first.</p>
         </ScreenMessage>
       </AppScreen>
     )
@@ -752,7 +752,7 @@ export function PasskeysScreen() {
           Your passkeys
         </h2>
         {passkeys.length === 0 ? (
-          <p className="app-note">No passkeys yet. Add one so you can sign in as the owner on a new browser without your recovery code.</p>
+          <p className="app-note">No passkeys yet.</p>
         ) : (
           <List aria-label="Your passkeys" data-testid="passkey-list">
             {passkeys.map((p) => (
@@ -783,16 +783,16 @@ export function PasskeysScreen() {
         </h2>
         {native ? (
           <>
-            <p className="app-note">Passkeys for your Hippo are made in the phone&apos;s browser. The browser signs in with a link from this app (you confirm it there), then asks you to make the passkey.</p>
+            <p className="app-note">Passkeys are made in the phone&apos;s browser. Confirm there, then make the passkey.</p>
             <div>
               <Button variant="primary" icon={<ExternalLink />} loading={busy === 'app'} onClick={() => void addInBrowser()}>
-                Add a passkey in the browser
+                Open the browser
               </Button>
             </div>
           </>
         ) : place?.kind === 'elsewhere' ? (
           <>
-            <p className="app-note">{`A passkey belongs to one web address. Add it at ${place.host}.`}</p>
+            <p className="app-note">{`Passkeys work only at ${place.host}.`}</p>
             <div>
               <LinkButton href={`${place.url}#/owner/passkeys`} variant="primary" icon={<ExternalLink />}>
                 {`Go to ${place.host}`}
@@ -808,7 +808,7 @@ export function PasskeysScreen() {
               void add()
             }}
           >
-            <TextField label="Name for this passkey" value={label} maxLength={PASSKEY_LABEL_MAX * 2} onChange={(e) => setLabel(e.target.value)} hint="For example, where it is saved: Google Password Manager, iCloud Keychain, a security key." />
+            <TextField label="Passkey name" value={label} maxLength={PASSKEY_LABEL_MAX * 2} onChange={(e) => setLabel(e.target.value)} hint="Where it is saved, such as iCloud Keychain." />
             <div>
               <Button type="submit" variant="primary" icon={<Plus />} loading={busy === 'add'} disabled={!passkeysAvailable()} data-testid="add-passkey">
                 Add a passkey
@@ -822,13 +822,13 @@ export function PasskeysScreen() {
           </p>
         ) : null}
         <ul className="owner-facts">
-          <li>A passkey is saved by your passkey provider (Google Password Manager, iCloud Keychain, a security key) and syncs across the devices that provider covers. Add one per provider you use.</li>
-          <li>Each passkey signs a browser in once. That browser then stays signed in until you sign out on it.</li>
-          <li>Your recovery code and Add a device also sign you in as the owner. Anyone who has your recovery code is the owner.</li>
+          <li>Add one per passkey provider you use.</li>
+          <li>A browser stays signed in until you sign out.</li>
+          <li>Anyone with your recovery code is the owner.</li>
         </ul>
       </section>
 
-      <BottomSheet open={renaming !== null} onClose={() => setRenaming(null)} title="Rename this passkey">
+      <BottomSheet open={renaming !== null} onClose={() => setRenaming(null)} title="Rename passkey">
         <form
           className="app-stack"
           noValidate
@@ -846,8 +846,8 @@ export function PasskeysScreen() {
 
       <BottomSheet open={removing !== null} onClose={() => setRemoving(null)} title={`Remove ${removing?.label ?? 'this passkey'}?`}>
         <div className="app-stack">
-          <p className="app-note">Hippo empties what this passkey opens on the sync servers, on every device of yours, so a new browser can no longer sign in with it. Browsers already signed in stay signed in. Remove it from your passkey provider too.</p>
-          <p className="app-note app-note--warning">If someone else may have this passkey, or used it already, removing it is not enough: they may have kept a copy that still opens your Hippo. Use Lock everyone else out (Settings, Your site, Owner id) to change your recovery code and owner id.</p>
+          <p className="app-note">A new browser can no longer sign in with it; signed-in browsers stay signed in. Remove it from your passkey provider too.</p>
+          <p className="app-note app-note--warning">If someone else may have used it, removing it is not enough: they may keep a copy that opens your Hippo. Use Lock everyone else out (Settings, Owner id).</p>
           <div className="app-row app-row--fill">
             <Button variant="danger" fullWidth loading={busy === 'remove'} onClick={() => void remove()}>
               Remove passkey
@@ -903,7 +903,7 @@ export function OwnerAppScreen() {
     return (
       <AppScreen title="Open the Hippo app" back="#/" backLabel="Home">
         <ScreenMessage>
-          <p>This step is done on your Android phone. In the Hippo app, choose This is my Hippo, then Confirm in the browser. The phone&apos;s browser opens this page and hands your Hippo to the app.</p>
+          <p>Do this on your Android phone: in the Hippo app, choose This is my Hippo, then Confirm in the browser.</p>
         </ScreenMessage>
       </AppScreen>
     )
@@ -911,7 +911,7 @@ export function OwnerAppScreen() {
   if (role !== 'owner') {
     return (
       <AppScreen title="Confirm the Hippo app" back="#/" backLabel="Home">
-        <p className="app-note">Sign in as the owner here first. Then this page hands your Hippo to the app on this phone.</p>
+        <p className="app-note">Sign in as the owner here first.</p>
         {role === 'visitor' ? <OwnerSignIn after="/owner/app" /> : <p className="app-note">This site has no owner yet.</p>}
       </AppScreen>
     )
@@ -939,7 +939,7 @@ export function OwnerAppScreen() {
           <h2 id="owner-open" className="app-section-title">
             Hand your Hippo to the app
           </h2>
-          <p className="app-note">The app opens and asks you to confirm. This link works once, for 15 minutes, and only the Hippo app can open it.</p>
+          <p className="app-note">The app asks you to confirm. The link works once, for 15 minutes.</p>
           <div>
             <a className="btn btn--primary btn--lg" href={openInAppHref({ kind: 'transfer', payload }, ownerConfirmUrl())} data-testid="owner-open-app">
               <span className="btn__icon" aria-hidden="true">
@@ -957,7 +957,7 @@ export function OwnerAppScreen() {
         </div>
       ) : phase === 'moved' ? null : (
         <p className="app-note" role="status">
-          Preparing the link for the app…
+          Making the link…
         </p>
       )}
     </AppScreen>
@@ -996,9 +996,9 @@ export function WelcomeScreen({ onSeeList, onOwner }: { onSeeList: () => void; o
       className="owner-welcome"
       title={name ? `${possessive(name)} gift list` : 'A gift list for you'}
       description={
-        <p>{`Pick a gift and say you will get it, or chip in toward a bigger one. ${name ?? 'The owner'} will not see who is getting what.`}</p>
+        <p>{`Pick a gift or chip in toward one. ${name ?? 'The owner'} will not see who is getting what.`}</p>
       }
-      continueLabel={native ? "I'm here to see the list" : 'See the list'}
+      continueLabel="See the list"
       onContinue={onSeeList}
       secondaryAction={{ label: native ? 'This is my Hippo' : 'Owner sign in', onClick: onOwner }}
     />

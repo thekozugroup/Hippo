@@ -7,7 +7,7 @@ import { clearCaptureDraft, handleStartupCapture } from '../core/capture.ts'
 const LINK = 'https://shop.example/p/steel-kettle'
 const FOUND = { status: 'success', data: { title: 'Steel kettle 1.7 L', image: { url: 'https://img.example/kettle.jpg' } } }
 const LOOKING = 'Looking up the title and picture…'
-const OFF_HINT = 'Pictures come automatically when you add with the bookmarklet or Shortcut. You can also turn on Link lookup in Settings.'
+const OFF_HINT = 'For pictures, turn on Link lookup in Settings.'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
@@ -102,7 +102,7 @@ describe('wish editor: link lookup', () => {
     await waitFor(() => expect(nameField()).toHaveValue('Steel kettle 1.7 L'))
     expect(pictureField()).toHaveValue('https://img.example/kettle.jpg')
     expect(screen.queryAllByText(LOOKING)).toHaveLength(0)
-    expect(screen.getAllByText('Filled in the title and picture. Check it before saving.').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Filled in the title and picture. Check before saving.').length).toBeGreaterThan(0)
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
@@ -131,7 +131,7 @@ describe('wish editor: link lookup', () => {
     await pasteLink(user)
     await waitFor(() => expect(nameField()).toHaveValue('Steel kettle 1.7 L'))
     expect(pictureField()).toHaveValue('https://img.example/mine.jpg')
-    expect(screen.getAllByText('Filled in the title. Check it before saving.').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Filled in the title. Check before saving.').length).toBeGreaterThan(0)
   })
 
   it('on: a prefilled link is looked up once on arrival', async () => {
@@ -149,9 +149,9 @@ describe('wish editor: link lookup', () => {
   })
 
   it.each([
-    ['is rate limited', () => json({ status: 'fail', code: 'ERATE' }, 429), 'The free lookup service has no lookups left for now. You can add the title and picture yourself.'],
-    ['finds nothing', () => json({ status: 'fail', code: 'EINVAL' }, 404), 'No title or picture found for this link. You can add them yourself.'],
-    ['fails', () => json({}, 500), 'Could not look up this link. You can add the title and picture yourself.'],
+    ['is rate limited', () => json({ status: 'fail', code: 'ERATE' }, 429), 'No lookups left for now. Add the title and picture yourself.'],
+    ['finds nothing', () => json({ status: 'fail', code: 'EINVAL' }, 404), 'Nothing found for this link. Add the details yourself.'],
+    ['fails', () => json({}, 500), 'Could not look up this link. Add the details yourself.'],
   ])('on: when the service %s, it says so once and the wish can still be saved', async (_name, response, message) => {
     const { core, fetchMock, user, ready } = setup({ on: true })
     await ready
@@ -175,7 +175,7 @@ describe('wish editor: link lookup', () => {
     fetchMock.mockRejectedValue(new TypeError('offline'))
     await openEditor(core)
     await pasteLink(user)
-    expect(await said('Could not look up this link. You can add the title and picture yourself.')).not.toHaveLength(0)
+    expect(await said('Could not look up this link. Add the details yourself.')).not.toHaveLength(0)
   })
 
   it('on: changing the link cancels the lookup, so its answer is dropped', async () => {

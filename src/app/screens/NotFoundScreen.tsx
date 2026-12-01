@@ -9,11 +9,11 @@ export function NotFoundScreen() {
       <ScreenMessage
         actions={
           <LinkButton href="#/" variant="primary" icon={<House />}>
-            Go to home
+            Go home
           </LinkButton>
         }
       >
-        <p>The link may be incomplete. If someone sent it to you, ask them to send it again.</p>
+        <p>The link may be incomplete. Ask the sender for it again.</p>
       </ScreenMessage>
     </AppScreen>
   )

@@ -66,10 +66,10 @@ function ConnectionBanner({ hasList, onRetry }: { hasList: boolean; onRetry: () 
   const online = useBrowserOnline()
   const title = online ? 'Hippo cannot reach its sync servers' : 'You are offline'
   const body = hasList
-    ? 'Showing what was saved on this device. Hippo keeps trying and updates when it can.'
+    ? 'Showing what this device saved. Hippo keeps trying.'
     : online
-      ? 'So it cannot open this list right now. Hippo keeps trying while this page is open.'
-      : 'Connect to the internet to open this list. Hippo keeps trying while this page is open.'
+      ? 'So this list cannot open yet. Hippo keeps trying.'
+      : 'Connect to the internet to open this list.'
   return (
     <Banner icon={<CloudOff aria-hidden="true" />} title={title}>
       <p>{body}</p>
@@ -119,8 +119,8 @@ export function GiverRemovedSection({ view, onRequest }: { view: GiverListView; 
       <SectionHeader title={<span id="giver-removed">{stopped ? 'Your gifts from this list' : 'Taken off the list'}</span>} />
       <p className="app-note">
         {stopped
-          ? 'The owner is no longer sharing this list, or has sent a new link. Here is what you promised.'
-          : 'The owner took these off the list after you said you would get them or chip in.'}
+          ? 'The owner stopped sharing this list or made a new link. Here is what you promised.'
+          : 'The owner took these off after you picked them.'}
       </p>
       <div className="giver-items">
         {view.removedItemsWithMyClaims.map((r) => {
@@ -159,8 +159,8 @@ function GiverIntro({ ownerName, onDismiss }: { ownerName: string | undefined; o
   return (
     <section className="giver-intro motion-enter" aria-label="How this works">
       <div className="giver-intro__text">
-        <p>Pick a wish and say &ldquo;I&apos;ll get this&rdquo;, or chip in.</p>
-        <p>{`Hippo hides this from ${ownerName ?? 'the list owner'}.`}</p>
+        <p>Pick a wish to get, or chip in.</p>
+        <p>{`${ownerName ?? 'The owner'} will not see who gets what.`}</p>
       </div>
       <IconButton variant="ghost" aria-label="Dismiss how this works" icon={<X />} onClick={onDismiss} />
     </section>
@@ -218,16 +218,16 @@ function InviteOthers({ topic, listName }: { topic: string; listName: string }) 
       const link = await linkFor()
       if (!link) throw new Error('missing')
       await navigator.clipboard.writeText(link)
-      notify('Link copied. Send it to family and friends who want to help.')
+      notify('Link copied. Send it to others who want to help.')
     } catch {
-      notify('Copying did not work here. Ask the person who sent you the link to send it to others.')
+      notify('Copy did not work. Ask the sender to share it.')
     }
   }
 
   const share = async () => {
     const link = await linkFor().catch(() => null)
     const outcome = link ? await shareSheet({ title: listName, url: link }) : 'failed'
-    if (outcome === 'failed') notify('Sharing did not work here. Copy the link instead.')
+    if (outcome === 'failed') notify('Sharing did not work. Copy the link instead.')
   }
 
   return (
@@ -304,7 +304,7 @@ function GiverList({ session, view }: { session: GiverListSession; view: GiverLi
       await hideGuestList(core, view.topic)
       session.stop()
       setConfirmForget(false)
-      notify('Removed from this device. Open the link again to bring it back.')
+      notify('Removed. Open the link again to bring it back.')
       navigate(place.back ? place.back.href.replace(/^#/, '') : '/')
     } catch {
       setForgetting(false)
@@ -335,7 +335,7 @@ function GiverList({ session, view }: { session: GiverListSession; view: GiverLi
             tone="frost"
             avatar={<UserRound size={16} />}
             onClick={() => setRequest({ mode: 'nickname', ...(view.nickname ? { current: view.nickname } : {}) })}
-            aria-label={view.nickname ? `Your name on this list: ${view.nickname}. Change` : 'Add your name. Others with the link see it next to what you pick'}
+            aria-label={view.nickname ? `Your name on this list: ${view.nickname}. Change` : 'Add your name for others to see'}
           >
             {view.nickname ?? 'Add your name'}
           </Chip>
@@ -363,15 +363,15 @@ function GiverList({ session, view }: { session: GiverListSession; view: GiverLi
 
       {view.status === 'live' && !meta ? (
         <EmptyState
-          title={<TwoTone muted="Nothing here yet." bright="We could not find this list." />}
-          description="It may not be shared yet, or the link was replaced with a new one. Ask the person who sent it for the latest link."
+          title={<TwoTone muted="Nothing here yet." bright="This list was not found." />}
+          description="It may not be shared yet, or the link was replaced. Ask the sender for the latest link."
         />
       ) : null}
 
       {view.status === 'unpublished' ? (
         <EmptyState
           title={<TwoTone muted="Sharing stopped." bright="This list is no longer shared." />}
-          description="The owner stopped sharing it or made a new link. If you still want to help, ask them for the new link."
+          description="The owner stopped sharing it or made a new link. Ask them for the new one."
         />
       ) : null}
 
@@ -384,7 +384,7 @@ function GiverList({ session, view }: { session: GiverListSession; view: GiverLi
             <span className="app-note">{`${available} still open`}</span>
           </div>
           {view.items.length === 0 ? (
-            <p className="app-note">There is nothing on this list yet. Check back later.</p>
+            <p className="app-note">Nothing on this list yet. Check back later.</p>
           ) : (
             <div className="giver-items motion-reveal">
               {cards.items.map((v) => (
@@ -425,12 +425,12 @@ function GiverList({ session, view }: { session: GiverListSession; view: GiverLi
         open={confirmForget}
         onClose={() => setConfirmForget(false)}
         title="Remove this list from this device?"
-        description="It will no longer appear under Lists shared with me. To see it again, open the link you were sent. Hippo remembers you, so you can still change your gifts then."
+        description="To see it again, open the link you were sent. Your gifts stay yours to change."
       >
         <div className="app-stack">
           {myActive.size > 0 ? (
             <p className="app-note" role="note">
-              {`You are getting or chipping in on ${plural(myActive.size, 'wish', 'wishes')} here. Removing the list does not take ${myActive.size === 1 ? 'it' : 'them'} back: others will still see ${myActive.size === 1 ? 'it' : 'them'} as taken care of. To take something back, do it before you remove the list, or open the link again later.`}
+              {`You have ${plural(myActive.size, 'gift', 'gifts')} here. Removing the list does not take ${myActive.size === 1 ? 'it' : 'them'} back: others still see ${myActive.size === 1 ? 'it' : 'them'} as taken. Take back what you need first.`}
             </p>
           ) : null}
           <Button variant="danger" fullWidth loading={forgetting} onClick={() => void forget()}>
@@ -479,7 +479,7 @@ function Problem({ problem }: { problem: GiverProblem }) {
             )
           }
         >
-          <p>You made this list on this device, so Hippo will not show what friends are getting. That keeps your gifts a surprise.</p>
+          <p>You made this list, so Hippo does not show what friends are getting.</p>
         </ScreenMessage>
       </AppScreen>
     )
@@ -491,11 +491,11 @@ function Problem({ problem }: { problem: GiverProblem }) {
         <ScreenMessage
           actions={
             <LinkButton href="#/" variant="secondary">
-              Go to home
+              Go home
             </LinkButton>
           }
         >
-          <p>Part of it may have been cut off when it was copied. Ask the person who sent it to send the whole link again.</p>
+          <p>Part of it may have been cut off. Ask the sender for the whole link.</p>
         </ScreenMessage>
       </AppScreen>
     )
@@ -512,8 +512,8 @@ function Problem({ problem }: { problem: GiverProblem }) {
       >
         <p>
           {problem.kind === 'not-found'
-            ? 'It is no longer saved on this device. Open the link you were sent to add it again.'
-            : 'Something went wrong while opening it. Reload the page to try again.'}
+            ? 'It is no longer on this device. Open the link you were sent again.'
+            : 'Something went wrong. Reload the page to try again.'}
         </p>
       </ScreenMessage>
     </AppScreen>

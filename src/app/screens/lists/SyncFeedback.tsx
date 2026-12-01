@@ -14,7 +14,7 @@ export function SyncFeedback({ summary }: { summary: SyncSummary }) {
       <div className="app-banner__body">
         <p className="app-banner__title">
           {none
-            ? 'Not sent yet. Hippo keeps trying in the background.'
+            ? 'Not sent yet. Hippo keeps trying.'
             : all
               ? `Saved to ${summary.total === 1 ? 'the sync server' : `all ${summary.total} sync servers`}.`
               : `Saved to ${summary.accepted} of ${summary.total} sync servers.`}

@@ -21,13 +21,13 @@ function resultText(version: string, state: CheckState): string {
   const r = state.result
   switch (r.status) {
     case 'behind':
-      return `Version ${r.latest} is available. This copy has ${version}. With automatic updates on, it arrives within a day.`
+      return `Version ${r.latest} is out; this copy has ${version}. Automatic updates bring it within a day.`
     case 'current':
-      return `This copy is up to date. ${version} is the newest version.`
+      return `Up to date: ${version} is the newest version.`
     case 'ahead':
       return `This copy (${version}) is newer than the newest stable version (${r.latest}).`
     case 'failed':
-      return r.reason === 'offline' ? 'GitHub could not be reached. Check your internet connection and try again.' : 'GitHub did not send a version. Try again later.'
+      return r.reason === 'offline' ? 'GitHub did not answer. Check the connection and try again.' : 'GitHub did not send a version. Try again later.'
   }
 }
 
@@ -73,7 +73,7 @@ export default function UpdatesPanel({ version = __HIPPO_VERSION__, check = chec
     }
     setError('')
     openUrl(newWorkflowFileUrl(parsed.repository, template))
-    setOpened(`GitHub opened in a new tab for ${parsed.repository}. Press Commit changes there.`)
+    setOpened(`GitHub opened for ${parsed.repository}. Press Commit changes there.`)
   }
 
   return (
@@ -84,23 +84,22 @@ export default function UpdatesPanel({ version = __HIPPO_VERSION__, check = chec
       </p>
       <div>
         <Button variant="secondary" size="md" icon={<RefreshCw />} loading={state.phase === 'pending'} onClick={runCheck}>
-          Check for a newer version
+          Check for updates
         </Button>
       </div>
       <p className="settings-updates__status" aria-live="polite">
         {resultText(version, state)}
       </p>
-      <p className="app-note">This asks GitHub for the newest version number. Nothing about you or your lists is sent.</p>
+      <p className="app-note">This asks GitHub for the version number only. Nothing about you is sent.</p>
 
       <h3 className="settings-updates__title">Turn on automatic updates</h3>
       <p className="app-note">
-        Add one file to your copy on GitHub, and it checks for a new version every day and updates itself. Type your copy&rsquo;s repository, then press <strong>Commit changes</strong> on the
-        page that opens.
+        Add one file to your copy on GitHub and it updates itself daily. Enter your repository, then press <strong>Commit changes</strong> on GitHub.
       </p>
       <form className="app-stack" onSubmit={openGitHub} noValidate>
         <TextField
           label="Your repository"
-          hint="Your GitHub name and the repository name, for example ada/hippo."
+          hint="For example ada/hippo."
           value={repo}
           autoComplete="off"
           autoCapitalize="none"
@@ -114,7 +113,7 @@ export default function UpdatesPanel({ version = __HIPPO_VERSION__, check = chec
         />
         <div>
           <Button type="submit" variant="secondary" size="md" icon={<ExternalLink />}>
-            Open GitHub to add the file<span className="sr-only"> (opens in a new tab)</span>
+            Add the file<span className="sr-only"> (opens in a new tab)</span>
           </Button>
         </div>
       </form>

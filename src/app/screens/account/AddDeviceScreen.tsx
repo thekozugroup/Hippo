@@ -109,7 +109,7 @@ export default function AddDeviceScreen() {
   const share = async () => {
     if (!s) return
     const outcome = await shareSheet({ title: 'Hippo device link', url: s.transfer.url })
-    if (outcome === 'failed') notify('Sharing did not work here. Copy the link instead.')
+    if (outcome === 'failed') notify('Sharing did not work. Copy the link instead.')
   }
 
   const cancel = async () => {
@@ -131,7 +131,7 @@ export default function AddDeviceScreen() {
         <h2 id="add-how" className="app-section-title">
           How it works
         </h2>
-        <p className="app-note">Make a link here and open it on your other phone or browser within 15 minutes. That device signs in to your Hippo, and from then on both stay in step.</p>
+        <p className="app-note">Open the link on your other device within 15 minutes. Both then stay in step.</p>
       </section>
 
       <p className="move-status" role="status" aria-live="polite">
@@ -140,7 +140,7 @@ export default function AddDeviceScreen() {
           : s?.phase === 'cancelled'
             ? 'Link cancelled. It no longer works.'
             : s?.phase === 'expired'
-              ? 'This link has expired. Make a new one if you still need it.'
+              ? 'This link has expired.'
               : busy
                 ? `Making the link${progress > 0 && progress < 1 ? ` (${Math.round(progress * 100)}%)` : ''}…`
                 : ''}
@@ -157,7 +157,7 @@ export default function AddDeviceScreen() {
             readOnly
             value={s.transfer.url}
             onFocus={(e) => e.currentTarget.select()}
-            hint="It works once. Anyone who opens it in the next 15 minutes can read and change your wishlist, so send it only to yourself."
+            hint="Works once. Anyone who opens it can read and change your wishlist: send it only to yourself."
             data-testid="transfer-link"
           />
           <SiteReachNote />
@@ -192,7 +192,7 @@ export default function AddDeviceScreen() {
               {error}
             </p>
           ) : null}
-          <p className="app-note">No link at hand? Sign in on the other device with your recovery code instead.</p>
+          <p className="app-note">Or sign in there with your recovery code.</p>
           <div>
             <LinkButton href="#/account/code" variant="ghost" size="md">
               Show recovery code

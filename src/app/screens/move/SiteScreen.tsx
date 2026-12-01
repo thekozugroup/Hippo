@@ -45,14 +45,14 @@ export default function SiteScreen() {
           {hostLabel(site)}
         </p>
         <SiteReachNote what="links you share" />
-        <p className="app-note">Lists you shared before keep the address they were made with.</p>
+        <p className="app-note">Lists shared before keep their old address.</p>
       </section>
       <section className="app-stack" aria-labelledby="site-use">
         <h2 id="site-use" className="app-section-title">
           Use my own Hippo site
         </h2>
         <SiteSetup
-          intro="The people you share with open your list in a browser. If you run your own copy of Hippo, or yours moved to its own address, enter it here. Hippo checks it first."
+          intro="Friends open your lists in a browser. Enter your own Hippo site to use it."
           onConnected={({ host }) => notify(`Connected to ${host}. New links open there.`)}
         />
         {custom ? (

@@ -255,7 +255,7 @@ describe('the repeat guard is per control and per step', () => {
 describe('StepScreen', () => {
   it('a press on the next step comes through however soon it follows the last one, also with the same label', () => {
     const onContinue = vi.fn()
-    const { rerender } = render(<StepScreen step={2} total={6} title="What should we call you?" continueLabel="Continue" onContinue={onContinue} />)
+    const { rerender } = render(<StepScreen step={2} total={6} title="What is your name?" continueLabel="Continue" onContinue={onContinue} />)
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }), { detail: 1 })
     expect(onContinue).toHaveBeenCalledTimes(1)
     rerender(<StepScreen step={3} total={6} title="What is the occasion?" continueLabel="Continue" onContinue={onContinue} />)
@@ -265,7 +265,7 @@ describe('StepScreen', () => {
 
   it('on one step a double tap still counts once', () => {
     const onContinue = vi.fn()
-    render(<StepScreen step={2} total={6} title="What should we call you?" continueLabel="Continue" onContinue={onContinue} />)
+    render(<StepScreen step={2} total={6} title="What is your name?" continueLabel="Continue" onContinue={onContinue} />)
     const btn = screen.getByRole('button', { name: 'Continue' })
     fireEvent.click(btn, { detail: 1 })
     fireEvent.click(btn, { detail: 2 })
@@ -275,7 +275,7 @@ describe('StepScreen', () => {
   it('Enter in a field continues once; held down, its repeats do not carry on to later steps', () => {
     const onContinue = vi.fn()
     render(
-      <StepScreen step={2} total={6} title="What should we call you?" continueLabel="Continue" onContinue={onContinue}>
+      <StepScreen step={2} total={6} title="What is your name?" continueLabel="Continue" onContinue={onContinue}>
         <input aria-label="Your name" />
       </StepScreen>,
     )

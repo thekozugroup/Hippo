@@ -51,7 +51,7 @@ export function RecoveryScreen({ onRetry }: { onRetry?: () => void }) {
           </>
         }
       >
-        <p>Your wishes and lists are still saved on this device. Reload Hippo to carry on. If it keeps happening, save a backup first.</p>
+        <p>Your wishes are still saved on this device. Reload Hippo to carry on; if this keeps happening, save a backup first.</p>
       </ScreenMessage>
       <p className="app-note" role="status">
         {status ?? ''}

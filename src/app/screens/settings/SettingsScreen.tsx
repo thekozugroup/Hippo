@@ -77,7 +77,7 @@ function ProfileSection() {
     try {
       await setOwnerName(core.db, shown || undefined)
       setText(null)
-      notify(shown ? `Saved. Friends see \u201c${possessive(shown)} list\u201d.` : 'Name removed. Friends see the list name only.')
+      notify(shown ? `Saved. Friends see \u201c${possessive(shown)} list\u201d.` : 'Name removed.')
       resyncLists(
         core,
         (lists ?? []).filter((l) => l.status === 'published').map((l) => l.id),
@@ -119,7 +119,7 @@ function ProfileSection() {
           autoComplete="given-name"
           maxLength={LIMITS.ownerName * 2}
           onChange={(e) => setText(e.target.value)}
-          hint={shown ? `Friends you share a list with see \u201c${possessive(shown)} list\u201d.` : 'Shown at the top of lists you share. Leave it empty to show the list name only.'}
+          hint={shown ? `Friends see \u201c${possessive(shown)} list\u201d.` : 'Shown at the top of lists you share.'}
           {...(error ? { error } : {})}
         />
         <div>
@@ -132,10 +132,10 @@ function ProfileSection() {
         <h3 id="set-setup" className="field__label">
           Setup
         </h3>
-        <p className="app-note">The first-run questions: your name, an occasion with a list, and a first wish.</p>
+        <p className="app-note">Your name, an occasion and a first wish.</p>
         <div>
           <Button type="button" variant="secondary" size="md" icon={<RotateCcw />} onClick={() => void replay()}>
-            Go through setup again
+            Run setup again
           </Button>
         </div>
       </div>
@@ -153,7 +153,7 @@ function ThemeSection() {
     try {
       await setTheme(db, t)
     } catch {
-      notify('Could not save the theme on this device. It applies until you close Hippo.')
+      notify('Theme not saved. It applies until you close Hippo.')
     }
   }
   return (
@@ -203,8 +203,8 @@ function BackupSection() {
         Backup
       </h2>
       <p className="app-note">
-        A backup file brings your wishes back even if every device is lost and the sync servers have dropped them.
-        {last ? ` Last backup: ${new Date(last).toLocaleDateString()}.` : ' You have not made a backup yet.'}
+        A backup file restores your wishes if every device and the sync servers lose them.
+        {last ? ` Last backup: ${new Date(last).toLocaleDateString()}.` : ' No backup yet.'}
       </p>
       <p className="app-note">
         <strong>Keep the file private.</strong> It contains the keys to your shared lists.
@@ -244,11 +244,14 @@ function SiteSection() {
   )
 }
 
-/** This device's way to install Hippo (or that it is installed), and for Home Screen apps, how to move wishes across. */
+/** On phones and tablets: this device's way to install Hippo (or that it is installed), and for Home Screen apps, how to move wishes across. */
 function InstallSection() {
   const { guide, installedHere } = useInstallGuide()
   const move = moveWishesNote(guide)
   const installed = guide.kind === 'installed' || installedHere
+  // Install steps are for phones and tablets. On a computer only an installed app with its own
+  // storage (a Dock app) keeps the section, for how to move wishes into it.
+  if (!guide.handheld && !(installed && move)) return null
   return (
     <section className="app-stack" aria-labelledby="set-install">
       <h2 id="set-install" className="app-section-title">
@@ -269,8 +272,7 @@ function AppCaptureSection() {
       <h2 id="set-capture" className="app-section-title">
         Add from other apps
       </h2>
-      <p className="app-note">In any shop or browser, use Share and pick Hippo. The wish form opens with the link filled in.</p>
-      <p className="app-note">You can also paste a link into Add a wish.</p>
+      <p className="app-note">In any shop, use Share and pick Hippo. Or paste a link into Add a wish.</p>
     </section>
   )
 }
@@ -294,12 +296,12 @@ function CaptureSection() {
         Add from other apps
       </h2>
       <p className="app-note">
-        On Android, once Hippo is installed (see Install Hippo above), use the Share button in any shop or browser and pick Hippo.
+        On Android, once Hippo is installed, use Share in any shop and pick Hippo.
       </p>
 
       <div className="app-stack app-stack--tight">
         <SectionHeader title="Bookmarklet for computers" level={3} />
-        <p className="app-note">Drag this button to your bookmarks bar. On a shop page, click the bookmark to open Hippo with the page filled in.</p>
+        <p className="app-note">Drag this button to your bookmarks bar, then click it on a shop page.</p>
         <div className="app-row">
           <a ref={linkRef} className="btn btn--primary btn--md settings-bookmarklet" draggable="true" onClick={(e) => e.preventDefault()} aria-describedby="bm-hint">
             <span className="btn__icon" aria-hidden="true">
@@ -311,13 +313,13 @@ function CaptureSection() {
             variant="ghost"
             size="md"
             icon={<Copy />}
-            onClick={() => void copyText(bookmarklet).then((ok) => notify(ok ? 'Bookmarklet copied. Create a bookmark and paste it as the address.' : 'Copy did not work here.'))}
+            onClick={() => void copyText(bookmarklet).then((ok) => notify(ok ? 'Copied. Paste it as a bookmark’s address.' : 'Copy did not work here.'))}
           >
             Copy code
           </Button>
         </div>
         <p id="bm-hint" className="app-note">
-          Cannot drag? Copy the code, create a new bookmark and paste the code as its address.
+          Cannot drag? Copy the code and paste it as a new bookmark’s address.
         </p>
       </div>
 
@@ -326,27 +328,27 @@ function CaptureSection() {
         <ol className="app-steps">
           <li>
             <span>
-              Open the <strong>Shortcuts</strong> app and tap <strong>+</strong> to make a new shortcut. Name it <strong>Add to Hippo</strong>.
+              In <strong>Shortcuts</strong>, tap <strong>+</strong> and name it <strong>Add to Hippo</strong>.
             </span>
           </li>
           <li>
             <span>
-              Tap the info button and turn on <strong>Show in Share Sheet</strong>. Set it to receive <strong>Safari web pages</strong>.
+              Turn on <strong>Show in Share Sheet</strong> for <strong>Safari web pages</strong>.
             </span>
           </li>
           <li>
             <span>
-              Add the action <strong>Run JavaScript on Web Page</strong> and replace its code with the script below.
+              Add <strong>Run JavaScript on Web Page</strong> with the script below.
             </span>
           </li>
           <li>
             <span>
-              Add the action <strong>Open URLs</strong> and choose <strong>JavaScript Result</strong> as the input.
+              Add <strong>Open URLs</strong> with <strong>JavaScript Result</strong> as input.
             </span>
           </li>
           <li>
             <span>
-              In Safari, tap <strong>Share</strong> on a product page, then <strong>Add to Hippo</strong>. The first time, allow the shortcut to run on that site.
+              In Safari, tap <strong>Share</strong>, then <strong>Add to Hippo</strong>. Allow it the first time.
             </span>
           </li>
         </ol>
@@ -358,7 +360,7 @@ function CaptureSection() {
             variant="secondary"
             size="md"
             icon={<Copy />}
-            onClick={() => void copyText(script).then((ok) => notify(ok ? 'Script copied.' : 'Copy did not work here. Select the script and copy it.'))}
+            onClick={() => void copyText(script).then((ok) => notify(ok ? 'Script copied.' : 'Copy did not work. Select the script and copy it.'))}
           >
             Copy script
           </Button>
@@ -415,11 +417,11 @@ function RelaySection() {
       .filter(Boolean)
     const bad = lines.filter((l) => !isRelayInput(l))
     if (bad.length > 0) {
-      setError(`Not a valid sync server address: ${bad.slice(0, 2).join(', ')}. Use public addresses that start with wss://`)
+      setError(`Not a sync server address: ${bad.slice(0, 2).join(', ')}. Use public wss:// addresses.`)
       return
     }
     if (lines.length === 0) {
-      setError('Add at least one sync server, or use Reset to go back to the defaults.')
+      setError('Add at least one sync server, or reset to the defaults.')
       return
     }
     setError(undefined)
@@ -456,11 +458,11 @@ function RelaySection() {
         Sync servers
       </h2>
       <p className="app-note">
-        Shared lists travel encrypted through public sync servers, which cannot read them. Changes apply to lists you create from now on; existing links keep their sync servers.
+        Shared lists travel encrypted through these servers. Changes apply to new lists only.
       </p>
       {core.forcedRelays ? (
         <p className="app-banner" role="note">
-          {`Test mode is on in this tab: every list uses only ${core.forcedRelays.join(', ')}.`}
+          {`Test mode: every list uses only ${core.forcedRelays.join(', ')}.`}
         </p>
       ) : null}
       <TextArea
@@ -475,7 +477,7 @@ function RelaySection() {
       />
       <div className="app-row app-row--fill">
         <Button variant="secondary" size="md" fullWidth onClick={() => void save()} loading={saving} disabled={text === null}>
-          Save sync servers
+          Save servers
         </Button>
         <Button variant="ghost" size="md" fullWidth onClick={() => void reset()} disabled={!settings?.relays && text === null}>
           Reset to defaults
@@ -492,14 +494,14 @@ function AboutSection() {
         About and privacy
       </h2>
       <ul className="settings-facts">
-        <li>No accounts in the usual sense, no tracking, no ads. Hippo is a free, open-source app (MIT licence).</li>
-        <li>Shared lists, and who is getting or chipping in on what, are end-to-end encrypted. The key is in the link, which is never sent to any server.</li>
-        <li>Hiding gifts from you, the owner, is done by the Hippo app, not by encryption: Hippo cannot stop you from opening your own link in another browser. Please do not peek.</li>
+        <li>No tracking, no ads. Free and open source (MIT licence).</li>
+        <li>Shared lists and gifts are end-to-end encrypted. The key stays in the link.</li>
+        <li>Hippo hides gifts from you, but cannot stop you opening your own link elsewhere.</li>
         <li>Chipping in is a promise between friends. Hippo never handles money.</li>
         <li>
           {isNativeApp()
-            ? 'The only other requests Hippo makes are for pictures you attach to wishes, for the shop pages of links you add (if that is on), and to the Hippo website to check the time.'
-            : 'The only other requests Hippo makes are for pictures you attach to wishes, and for link lookups: to your own site\u2019s function when you own a site on Vercel, else to Microlink if you turn it on.'}
+            ? 'Hippo also loads wish pictures, shop pages (if on) and the time from the Hippo website.'
+            : 'Hippo also loads wish pictures, and link lookups if on: from your own site on Vercel, or Microlink.'}
         </li>
       </ul>
       <div className="app-row">
@@ -508,7 +510,7 @@ function AboutSection() {
             <ExternalLink />
           </span>
           <span className="btn__label">
-            View source code<span className="sr-only"> (opens in a new tab)</span>
+            Source code<span className="sr-only"> (opens in a new tab)</span>
           </span>
         </a>
       </div>

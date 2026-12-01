@@ -120,7 +120,7 @@ export function WishlistScreen() {
           filtered ? (
             <EmptyState
               title={<TwoTone muted="No matches." bright="Try another filter." />}
-              description="Nothing in your wishlist fits this category and importance together."
+              description="Nothing fits both filters."
               action={
                 <Button
                   variant="secondary"
@@ -135,11 +135,11 @@ export function WishlistScreen() {
               }
             />
           ) : showArchived ? (
-            <p className="app-note">Nothing is archived. Archived wishes stay here but are left off your shared lists.</p>
+            <p className="app-note">Nothing is archived.</p>
           ) : (
             <EmptyState
               title={<TwoTone muted="Your wishlist is empty." bright="Add something you would love." />}
-              description="Paste a shop link or type a name. You can add details later."
+              description="Paste a shop link or type a name."
               action={
                 <LinkButton href="#/item/new" variant="primary" icon={<Plus />}>
                   Add a wish

@@ -99,15 +99,15 @@ export async function checkSite(input: string, fetchFile: FileFetcher): Promise<
 export function siteProblemText(p: SiteProblem): string {
   switch (p) {
     case 'invalid-address':
-      return 'That is not a web address Hippo can use. Enter it like gifts.example.org.'
+      return 'Enter an address like gifts.example.org.'
     case 'not-https':
-      return 'The address must be secure (https). Hippo cannot use an http address.'
+      return 'The address must use https.'
     case 'unreachable':
-      return 'Hippo could not reach that address. Check it, or try again when you are online.'
+      return 'Hippo cannot reach that address. Check it and try again.'
     case 'not-hippo':
       return 'That address answers, but it is not a Hippo website.'
     case 'incompatible':
-      return 'That Hippo website runs a different version that this app cannot work with.'
+      return 'That Hippo website runs a version this app cannot use.'
   }
 }
 
