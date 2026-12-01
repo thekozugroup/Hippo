@@ -1,4 +1,4 @@
-import type { ComponentPropsWithRef, ReactNode } from 'react'
+import { useEffect, useRef, useState, type ComponentPropsWithRef, type FocusEvent, type ReactNode } from 'react'
 import { cx } from '../cx.ts'
 import { HeroBackground } from './HeroBackground.tsx'
 import { Sheet } from './Sheet.tsx'
@@ -23,10 +23,52 @@ export interface ScreenProps extends Omit<ComponentPropsWithRef<'div'>, 'childre
   contained?: boolean
 }
 
+/** The hero stays put only while it leaves this share of the window's height to the sheet. */
+const PIN_MAX_SHARE = 0.7
+
 /**
- * Page layout: hero area on top, sheet rising over it, optional floating nav. On medium and expanded
- * windows (src/ui/layout.ts) the hero becomes a band across the top of the content area holding the
- * title and its actions, the sheet fills the content area under it, and `rail` replaces `nav`.
+ * Whether the hero may stay put while the page scrolls: only while it fits in the window with room
+ * for the sheet. A hero taller than that (very large text, a long title) scrolls away as a plain
+ * page would, so none of it is ever out of reach behind the sheet.
+ */
+function usePinnedHero(enabled: boolean) {
+  const top = useRef<HTMLDivElement>(null)
+  const [pinned, setPinned] = useState(enabled)
+  useEffect(() => {
+    const el = top.current
+    if (!enabled || !el || typeof ResizeObserver === 'undefined') return
+    const measure = () => setPinned(el.offsetHeight <= window.innerHeight * PIN_MAX_SHARE)
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    window.addEventListener('resize', measure)
+    measure()
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [enabled])
+  return { top, pinned: enabled && pinned }
+}
+
+/** A hero control reached with the keyboard while the sheet covers it: show it by going to the top. */
+function revealHero(e: FocusEvent<HTMLDivElement>) {
+  const target = e.target
+  if (window.scrollY <= 0 || !(target instanceof HTMLElement) || !target.matches('a[href], button, input, select')) return
+  let byKeyboard = false
+  try {
+    byKeyboard = target.matches(':focus-visible')
+  } catch {
+    // Older engines: leave the page where it is.
+  }
+  if (byKeyboard) window.scrollTo({ top: 0 })
+}
+
+/**
+ * Page layout: hero area on top, sheet rising over it, optional floating nav. The hero stays put
+ * while the page scrolls: the sheet slides up over it, fills the window, then its content scrolls
+ * on. On medium and expanded windows (src/ui/layout.ts) the hero becomes a band across the top of
+ * the content area holding the title and its actions, the sheet fills the content area under it,
+ * and `rail` replaces `nav`.
  */
 export function Screen({
   hero,
@@ -40,13 +82,22 @@ export function Screen({
   className,
   ...rest
 }: ScreenProps) {
+  const { top, pinned } = usePinnedHero(!contained)
   return (
     <div
       {...rest}
-      className={cx('screen', contained && 'screen--contained', variant === 'dark' && 'screen--dark', nav ? 'screen--has-nav' : false, rail ? 'screen--has-rail' : false, className)}
+      className={cx(
+        'screen',
+        contained && 'screen--contained',
+        pinned && 'screen--pinned',
+        variant === 'dark' && 'screen--dark',
+        nav ? 'screen--has-nav' : false,
+        rail ? 'screen--has-rail' : false,
+        className,
+      )}
     >
       {rail ? <div className="screen__rail">{rail}</div> : null}
-      <div className="screen__top">
+      <div className="screen__top" ref={top} onFocus={pinned ? revealHero : undefined}>
         <HeroBackground variant={variant} />
         <div className="screen__col screen__hero">
           <div className="screen__hero-inner">

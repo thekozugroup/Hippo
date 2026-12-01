@@ -135,6 +135,15 @@ function commit(): void {
 function clearDirection(): void {
   delete document.documentElement.dataset.navDir
   delete document.documentElement.dataset.navScrolled
+  delete document.documentElement.dataset.navCovered
+}
+
+/** Whether the sheet has slid up over the hero title (the hero stays put while the page scrolls). */
+function sheetCoversHeadline(): boolean {
+  const headline = document.querySelector('.screen:not(.screen--contained) .screen__headline')
+  const sheet = document.querySelector('.screen:not(.screen--contained) > .screen__body .screen__sheet')
+  if (!headline || !sheet) return false
+  return sheet.getBoundingClientRect().top < headline.getBoundingClientRect().bottom - 8
 }
 
 function render(shownBefore: string, to: string, dir: NavDirection): void {
@@ -154,6 +163,9 @@ function render(shownBefore: string, to: string, dir: NavDirection): void {
   root.dataset.navDir = dir
   if (window.scrollY > 40) root.dataset.navScrolled = ''
   else delete root.dataset.navScrolled
+  // The old title is behind the sheet: it must not be lifted over it for the transition.
+  if (sheetCoversHeadline()) root.dataset.navCovered = ''
+  else delete root.dataset.navCovered
 
   let updated = false
   const update = async () => {

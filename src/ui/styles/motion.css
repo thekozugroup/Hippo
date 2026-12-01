@@ -77,6 +77,13 @@
   animation: vt-fade-in var(--dur) var(--ease) var(--dur-press) both;
 }
 
+/* The hero stays put while the page scrolls, so the old title can be behind the sheet: then it
+   leaves at once instead of sliding over the sheet. */
+:root[data-nav-covered]::view-transition-old(hippo-headline) {
+  animation: none;
+  opacity: 0;
+}
+
 /* The sheet surface: both images are the same blank surface, so only the morph shows. When the
    page was scrolled, its old place is off screen; it then takes its new place at once. */
 ::view-transition-old(hippo-sheet),
