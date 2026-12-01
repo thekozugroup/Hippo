@@ -44,9 +44,6 @@ export function fixedOffsetClock(skewMs: number, base: NowFn = systemNow): Clock
   return { now: () => base() + skewMs, offset: () => undefined, ready: () => Promise.resolve(), subscribe: () => () => undefined }
 }
 
-/** An offset beyond this is worth telling the person about (finding: about two minutes). */
-export const CLOCK_WARN_MS = 2 * 60 * 1000
-
 /** A measurement is not trusted when the round trip took longer than this. */
 const MAX_ROUND_TRIP_MS = 10_000
 /** The wall clock and the monotonic clock may drift apart by this much before the offset is measured again. */
@@ -282,13 +279,4 @@ export class TimeSync implements Clock {
       // A broken value is ignored; the next measurement replaces it.
     }
   }
-}
-
-/** "1 hour", "3 minutes", "2 days": how far off a clock is, for a sentence. */
-export function describeClockOffset(ms: number): string {
-  const abs = Math.abs(ms)
-  const unit = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
-  if (abs >= 22 * 3600_000) return unit(Math.max(1, Math.round(abs / 86_400_000)), 'day')
-  if (abs >= 55 * 60_000) return unit(Math.max(1, Math.round(abs / 3600_000)), 'hour')
-  return unit(Math.max(1, Math.round(abs / 60_000)), 'minute')
 }

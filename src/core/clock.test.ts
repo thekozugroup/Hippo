@@ -2,7 +2,7 @@
 // The corrected clock (TimeSync) and what it is for: devices with wrong clocks
 // agree with everyone else on who is getting what (PROTOCOL.md section 10, note 13).
 import { afterEach, describe, expect, it } from 'vitest'
-import { CLOCK_STORAGE_KEY, TimeSync, describeClockOffset, fixedOffsetClock, offsetFromSample, type Clock } from './clock.ts'
+import { CLOCK_STORAGE_KEY, TimeSync, fixedOffsetClock, offsetFromSample, type Clock } from './clock.ts'
 import { LIMITS } from './model/limits.ts'
 import { addGuestListFromLink, openGuestList, type GiverListSession } from './services/giver-lists.ts'
 import { buildShareLink, createSharedList, publishList, sharedItemIdFor } from './services/owner-lists.ts'
@@ -118,13 +118,6 @@ describe('TimeSync', () => {
     storage.setItem(CLOCK_STORAGE_KEY, JSON.stringify({ offset: HOUR, at: truth.now() - 2 * DAY }))
     const { sync } = syncFor(truth, 0, { storage, offline: true })
     expect(sync.offset()).toBeUndefined()
-  })
-
-  it('describes an offset in words', () => {
-    expect(describeClockOffset(HOUR)).toBe('1 hour')
-    expect(describeClockOffset(-3 * 60_000)).toBe('3 minutes')
-    expect(describeClockOffset(DAY)).toBe('1 day')
-    expect(describeClockOffset(-2 * DAY)).toBe('2 days')
   })
 })
 

@@ -1,6 +1,6 @@
 // Regression tests for the final review: two-tab edits, unsaved drafts,
 // setup (skip, unknown steps, two tabs), currency rules, the giver's
-// connection banner and the clock notice.
+// connection banner, and silence about a wrong device clock.
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
@@ -23,7 +23,6 @@ import {
 } from '../core/index.ts'
 import { App } from './App.tsx'
 import { clearCaptureDraft, handleStartupCapture } from './core/capture.ts'
-import { clockNoticeText } from './core/clockText.ts'
 import { newFlow, reduceFlow, toStored } from './core/onboarding.ts'
 import { readSetupHint, writeSetupHint } from './core/setupHint.ts'
 import { priceExample } from './lib/format.ts'
@@ -254,7 +253,7 @@ describe('backup and restore', () => {
   })
 })
 
-describe('clock notice', () => {
+describe('device clock', () => {
   function clockWith(offset: number | undefined): Clock & { set(o: number): void } {
     let value = offset
     const listeners = new Set<() => void>()
@@ -273,23 +272,13 @@ describe('clock notice', () => {
     }
   }
 
-  it('says once, plainly, when the device clock is more than two minutes off, and nothing when it is fine', async () => {
+  it('says nothing about a device clock that is off: Hippo corrects it silently', async () => {
     const clock = clockWith(30_000)
     const core = testCore({ clock })
     await setOnboarding(core.db, toStored({ ...newFlow(), status: 'completed' }, 1))
-    const view = await openAt(core, '#/settings', 'Settings')
-    expect(screen.queryByText(/clock on this device/)).toBeNull()
-    act(() => clock.set(-3600_000))
-    // Said in the toast, and kept at the top of the screen until dismissed.
-    expect(await screen.findByRole('note', { name: 'Device clock' })).toHaveTextContent(clockNoticeText(-3600_000))
-    expect(screen.getAllByText(clockNoticeText(-3600_000)).some((el) => el.closest('.toast'))).toBe(true)
-    expect(clockNoticeText(-3600_000)).toBe(
-      'The clock on this device is about 1 hour ahead. Hippo uses the correct time instead, so everyone sees the same gifts. You can fix the clock in your device settings.',
-    )
-    view.unmount()
-    // Told once: not again on the next visit while the clock is still wrong.
     await openAt(core, '#/settings', 'Settings')
+    act(() => clock.set(-3600_000))
     await new Promise((r) => setTimeout(r, 20))
-    expect(screen.queryByText(/clock on this device/)).toBeNull()
+    expect(screen.queryByText(/clock/i)).toBeNull()
   })
 })

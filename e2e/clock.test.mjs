@@ -1,5 +1,5 @@
 // Givers whose device clocks are wrong (one hour fast, one hour slow, one day fast), against the
-// real built app: everyone agrees on who is getting what, and a wrong clock is mentioned once.
+// real built app: everyone agrees on who is getting what, and a wrong clock is never mentioned.
 // The wrong clock is an injected Date override in that browser context only; performance.now and
 // the server's Date header stay true, as on a real device whose clock was set wrong.
 
@@ -26,7 +26,6 @@ async function skewedUser(browser, relay, name, state, offsetMs) {
   return u
 }
 
-const clockNote = (page) => page.getByRole('note', { name: 'Device clock' })
 const taken = (page, title, who) => card(page, title).getByText(who === 'me' ? "You're getting this" : 'Someone is getting this')
 
 test('clock: givers with clocks an hour fast, an hour slow and a day fast agree on who is getting what', async ({ browser, relay, baseUrl, state }) => {
@@ -43,12 +42,10 @@ test('clock: givers with clocks an hour fast, an hour slow and a day fast agree 
   await page.getByRole('button', { name: 'Share list' }).click()
   const link = await page.getByRole('textbox', { name: 'Share link' }).inputValue()
 
-  // An hour fast: told once, and its claim counts for everyone.
+  // An hour fast: its claim counts for everyone.
   const fast = await skewedUser(browser, relay, 'clock-fast', state, HOUR)
   await fast.page.goto(link)
   await fast.page.getByRole('heading', { level: 1, name: 'Clock test' }).waitFor()
-  // Told on the screen, where it stays until dismissed (the toast that also says it is soon replaced).
-  await clockNote(fast.page).getByText('The clock on this device is about 1 hour ahead.', { exact: false }).waitFor()
   assert.equal(await fast.page.evaluate(() => Math.round((Date.now() - performance.timeOrigin - performance.now()) / 60_000)), 60)
   await card(fast.page, 'Clock scarf').getByRole('button', { name: "I'll get this" }).click()
   await fast.page.getByRole('dialog', { name: 'Get this gift' }).getByRole('button', { name: "I'll get this" }).click()
@@ -59,7 +56,6 @@ test('clock: givers with clocks an hour fast, an hour slow and a day fast agree 
   const slow = await skewedUser(browser, relay, 'clock-slow', state, -HOUR)
   await slow.page.goto(link)
   await slow.page.getByRole('heading', { level: 1, name: 'Clock test' }).waitFor()
-  await clockNote(slow.page).getByText('The clock on this device is about 1 hour behind.', { exact: false }).waitFor()
   await taken(slow.page, 'Clock scarf', 'someone').waitFor()
   await card(slow.page, 'Clock lamp').getByRole('button', { name: "I'll get this" }).click()
   await slow.page.getByRole('dialog', { name: 'Get this gift' }).getByRole('button', { name: "I'll get this" }).click()
@@ -78,8 +74,8 @@ test('clock: givers with clocks an hour fast, an hour slow and a day fast agree 
   }
   await taken(fast.page, 'Clock lamp', 'someone').waitFor()
   await taken(slow.page, 'Clock lamp', 'me').waitFor()
-  // A correct clock is never mentioned.
-  assert.equal(await right.page.getByText('The clock on this device', { exact: false }).count(), 0)
+  // A wrong clock is corrected silently: nothing on screen mentions it.
+  for (const p of [fast.page, slow.page, dayFast.page]) assert.equal(await p.getByText(/device clock|clock on this device|device's clock|correct time/i).count(), 0)
 
   for (const u of [owner, fast, slow, dayFast, right]) {
     assertNoProblems(u.problems)

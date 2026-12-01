@@ -154,27 +154,12 @@ test('together: a giver opening a shared list on a computer is asked neither to 
   await g.context.close()
 })
 
-test('together: on Home the address notice leads; the clock note under it is a plain line', async ({ browser, relay, baseUrl, state }) => {
+test('together: on Home the address notice is the one banner', async ({ browser, relay, baseUrl, state }) => {
   const other = new URL(baseUrl)
   other.hostname = other.hostname === '127.0.0.1' ? 'localhost' : '127.0.0.1'
   const violations = []
   for (const device of ['iphone', 'computer']) {
     const u = await deviceUser(browser, relay, `tg-notices-${device}`, device, state)
-    // A device clock an hour fast, so the clock note shows too.
-    await u.context.addInitScript(() => {
-      const RealDate = Date
-      const off = 3600_000
-      function SkewedDate(...args) {
-        if (!new.target) return new RealDate(RealDate.now() + off).toString()
-        return args.length > 0 ? new RealDate(...args) : new RealDate(RealDate.now() + off)
-      }
-      SkewedDate.prototype = RealDate.prototype
-      SkewedDate.now = () => RealDate.now() + off
-      SkewedDate.parse = RealDate.parse
-      SkewedDate.UTC = RealDate.UTC
-      globalThis.Date = SkewedDate
-    })
-    // One page load: the clock note is told once per device, and stays until dismissed or reloaded.
     await u.page.goto(`${baseUrl}?site=${encodeURIComponent(other.href)}`)
     await skipSetup(u.page)
     await u.page.evaluate(() => (window.location.hash = '#/item/new'))
@@ -185,19 +170,13 @@ test('together: on Home the address notice leads; the clock note under it is a p
     await u.page.evaluate(() => (window.location.hash = '#/'))
     const notice = u.page.getByTestId('site-notice')
     await notice.getByRole('heading', { name: `This Hippo site now lives at ${other.host}` }).waitFor()
-    const clock = u.page.getByRole('note', { name: 'Device clock' })
-    await clock.waitFor({ timeout: 20000 })
-    // One prominent notice: the address change. The clock note is a plain line, not a banner.
-    assert.match(await clock.getAttribute('class'), /app-banner--quiet/)
-    assert.doesNotMatch(await clock.getAttribute('class'), /app-banner--warn/)
+    // One prominent notice: the address change.
     const quietBanners = await u.page.locator('main .app-banner:not(.app-banner--quiet)').count()
     assert.equal(quietBanners, 0, 'no other banner competes with the address notice')
     await clearToasts(u.page)
     violations.push(...(await axeBothThemes(u.page, `address notice (${device})`)))
-    // Dismissed, the clock note leads again.
     await notice.getByRole('button', { name: 'Not now' }).click()
     await notice.waitFor({ state: 'detached' })
-    assert.match(await clock.getAttribute('class'), /app-banner--warn/)
     assertNoProblems(u.problems)
     await u.context.close()
   }

@@ -16,8 +16,6 @@ export {
   systemNow,
   fixedOffsetClock,
   offsetFromSample,
-  describeClockOffset,
-  CLOCK_WARN_MS,
   CLOCK_STORAGE_KEY,
   type Clock,
   type DateSample,

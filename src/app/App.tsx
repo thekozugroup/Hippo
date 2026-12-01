@@ -5,7 +5,6 @@ import { Skeleton } from '../ui/index.ts'
 import { useCore } from './core/context.ts'
 import { endBoot, isSetupBoot } from './core/boot.ts'
 import { homeRedirect, peekCaptureDraft } from './core/capture.ts'
-import { ClockNoticeProvider } from './core/ClockNotice.tsx'
 import { CoreProvider } from './core/CoreProvider.tsx'
 import { useGuestLists, useItems, useSettings, useSharedLists } from './core/data.ts'
 import { NotifyProvider } from './core/NotifyProvider.tsx'
@@ -479,22 +478,20 @@ export function App({ core }: { core?: Core }) {
         <ErrorBoundary>
           <StorageGate>
             <Router hook={useMotionLocation}>
-              <ClockNoticeProvider>
-                <ThemeSync />
-                <OwnerRefresh />
-                <InstallRecorder />
-                <RouteFocus />
-                <FocusKeeper />
-                <BootFlag />
-                <DocumentTitle />
-                <SkipLink />
-                <Routes />
-                {import.meta.env.PROD && !__HIPPO_NATIVE__ && 'serviceWorker' in navigator ? (
-                  <Suspense fallback={null}>
-                    <UpdatePrompt />
-                  </Suspense>
-                ) : null}
-              </ClockNoticeProvider>
+              <ThemeSync />
+              <OwnerRefresh />
+              <InstallRecorder />
+              <RouteFocus />
+              <FocusKeeper />
+              <BootFlag />
+              <DocumentTitle />
+              <SkipLink />
+              <Routes />
+              {import.meta.env.PROD && !__HIPPO_NATIVE__ && 'serviceWorker' in navigator ? (
+                <Suspense fallback={null}>
+                  <UpdatePrompt />
+                </Suspense>
+              ) : null}
             </Router>
           </StorageGate>
         </ErrorBoundary>

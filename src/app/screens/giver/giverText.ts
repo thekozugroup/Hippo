@@ -26,7 +26,7 @@ export function claimResultMessage(results: readonly ClaimActionResult[], succes
   for (const { outcome } of results) {
     if (outcome.kind === 'rejected') {
       return outcome.reason === 'future'
-        ? 'Others cannot see this because the clock on this device is wrong. Set the correct time in your device settings, then try again.'
+        ? "Others cannot see this: fix this device's clock and try again."
         : 'Others cannot see this. Please try again.'
     }
     if (outcome.kind === 'not-counted') {

@@ -24,7 +24,7 @@ export default function UpdatePrompt() {
 
   useEffect(() => {
     if (!offlineReady) return
-    // Never over a message someone may be reading (an import's result, a clock notice): after it.
+    // Never over a message someone may be reading (an import's result): after it.
     notify('Hippo is ready to work offline.', { whenFree: true })
     setOfflineReady(false)
   }, [offlineReady, notify, setOfflineReady])

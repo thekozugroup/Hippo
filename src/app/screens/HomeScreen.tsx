@@ -16,7 +16,6 @@ import './HomeScreen.css'
 // Your Hippo account
 import { SiteMovedNotice } from './account/SiteMovedNotice.tsx'
 import { useSiteMoved } from './account/site-moved.ts'
-import { useClockNoteShowing } from '../core/clockNote.ts'
 import { useOwnerTasks } from '../owner/owner-tasks.ts'
 import { useHasSiteKey, useSiteRole } from '../owner/site-owner.ts'
 
@@ -55,12 +54,10 @@ export function HomeScreen() {
   const here = useInstalledHere(offersOpenInApp(guide))
   const installed = guide.kind === 'installed' || installedHere || settings?.seen.appInstalled !== undefined || here?.webApp === true
   // Notices, at most one of them prominent: the address change first (wishes would stay behind at
-  // the old address), then the device clock, then the backup reminder; whichever is not first is a
-  // plain line. The checklist is not a notice, and the backup reminder waits until it is done. With
+  // the old address), then the backup reminder, as a plain line when the address notice shows. The checklist is not a notice, and the backup reminder waits until it is done. With
   // the recovery code saved and the account on, the wishlist is kept elsewhere: no backup reminder.
   const ownData = count + (lists?.length ?? 0) > 0
   const moved = useSiteMoved(!loading && ownData)
-  const clockShowing = useClockNoteShowing()
   const keptInStep = account?.signedIn === true && account.codeSaved
   const ownerTasks = useOwnerTasks()
   // The owner part-way through a change of owner id: the site does not report this device's id yet.
@@ -84,7 +81,6 @@ export function HomeScreen() {
   return (
     <AppScreen
       nav="home"
-      quietNotes={moved !== null}
       width="wide"
       busy={loading}
       title={
@@ -150,7 +146,7 @@ export function HomeScreen() {
           install={{ guide, installed: installedHere, ...(here?.androidApp ? { openHref: openInAppLink(HOME_ROUTE) } : {}) }}
         /> : empty ? <HowItWorks /> : null}
 
-      {!checklist && ownData && !keptInStep ? <BackupReminder lastExportAt={settings?.lastExportAt} quiet={moved !== null || clockShowing} /> : null}
+      {!checklist && ownData && !keptInStep ? <BackupReminder lastExportAt={settings?.lastExportAt} quiet={moved !== null} /> : null}
 
       {lists && lists.length > 0 ? (
         <section aria-labelledby="home-lists">
