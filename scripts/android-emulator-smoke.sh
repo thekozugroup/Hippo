@@ -39,7 +39,7 @@
 #     text/uri-list (as some apps send links) opens Add a wish like text/plain.
 # 11. The owner hand-off from the browser (0.2.0): the website gives the app the
 #     owner's account as a device link, hippo://open/t/<payload>; it must end on
-#     "Sign in with a link" in the app (a made-up payload, so it then says the
+#     "Sign in with a device link" in the app (a made-up payload, so it then says the
 #     link does not work), never on Home.
 #
 # Every check polls with a deadline and writes a PASS, FAIL or INFO line with
@@ -169,7 +169,7 @@ if [ "$first" = "passed" ]; then
     h=$((y2 - y1)); y=$(((y1 + y2) / 2))
     adb exec-out screencap -p > "$OUT/before-drag.png" || true
     adb shell input swipe $((x1 + h / 2)) "$y" $((x2 - h / 2)) "$y" 700
-    if wait_for_text 'call you' 15 "$OUT/after-drag.xml"; then drag="passed"; echo "PASS: dragging the slide control moved to the next step."; else fail_with_dump "dragging the slide control did not move to the next step" "$OUT/after-drag.xml"; status=1; fi
+    if wait_for_text 'What is your name' 15 "$OUT/after-drag.xml"; then drag="passed"; echo "PASS: dragging the slide control moved to the next step."; else fail_with_dump "dragging the slide control did not move to the next step" "$OUT/after-drag.xml"; status=1; fi
     adb exec-out screencap -p > "$OUT/after-drag.png" || true
   else
     fail_with_dump "no Get started control in the UI tree" "$OUT/step1.xml"; status=1
@@ -181,7 +181,7 @@ if [ "$first" = "passed" ]; then
   if wait_for_text 'Get started' 15 "$OUT/back.xml" && c="$(bounds_of "$OUT/back.xml" 'Get started')"; then
     read -r x1 y1 x2 y2 <<<"$c"
     adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
-    if wait_for_text 'call you' 15 "$OUT/after-tap.xml"; then tap="passed"; echo "PASS: tapping the slide control moved to the next step."; else fail_with_dump "tapping the slide control did not move to the next step" "$OUT/after-tap.xml"; status=1; fi
+    if wait_for_text 'What is your name' 15 "$OUT/after-tap.xml"; then tap="passed"; echo "PASS: tapping the slide control moved to the next step."; else fail_with_dump "tapping the slide control did not move to the next step" "$OUT/after-tap.xml"; status=1; fi
     adb exec-out screencap -p > "$OUT/after-tap.png" || true
   else
     fail_with_dump "Back did not return to the first step" "$OUT/back.xml"; status=1
@@ -302,7 +302,7 @@ if [ "$first" = "passed" ]; then
   SHARE_TYPE=text/uri-list share_case share_uri_list "share as text/uri-list" "Grey teapot" \
     "https://example.com/products/grey-teapot?fbclid=x" "https://example.com/products/grey-teapot"
   # 11. The owner hand-off: the device link the website hands over ends on the receive screen.
-  open_route route_handoff "owner hand-off link from the browser" "hippo://open/t/AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA" "/move/receive" "^Sign in with a link$"
+  open_route route_handoff "owner hand-off link from the browser" "hippo://open/t/AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA" "/move/receive" "^Sign in with a device link$"
   # 8f. A first-ever launch that begins with a share (the app's data cleared, as after installing).
   adb shell pm clear "$PKG" >/dev/null || true; sleep 1
   share_case share_first "first-launch share" "Red wool scarf" \
@@ -333,6 +333,6 @@ adb logcat -d -b crash > "$OUT/crash-log.txt" || true
   echo "open in the app, a disallowed route from a cold start ends on Home: $route_denied_cold"
   echo "sharing shortcut for Direct Share: $shortcut"
   echo "share as text/uri-list: $share_uri_list"
-  echo "owner hand-off link (hippo://open/t/...) ends on Sign in with a link: $route_handoff"
+  echo "owner hand-off link (hippo://open/t/...) ends on Sign in with a device link: $route_handoff"
 } > "$OUT/result.txt"
 exit "$status"
