@@ -48,7 +48,7 @@ export default function SignInScreen() {
   }
 
   return (
-    <AppScreen {...(inSetup ? {} : { area: 'settings' as const })} title="Sign in with your code" back={inSetup ? '#/existing' : '#/settings'} backLabel="Back">
+    <AppScreen {...(inSetup ? {} : { area: 'settings' as const })} title="Sign in with your recovery code" back={inSetup ? '#/existing' : '#/settings'} backLabel="Back">
       <form
         className="app-stack"
         noValidate

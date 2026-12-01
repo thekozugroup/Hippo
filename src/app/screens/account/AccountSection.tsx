@@ -45,7 +45,7 @@ export function AccountSection() {
         <h2 id="set-account" className="app-section-title">
           Your devices
         </h2>
-        <p className="app-note">Keep your wishlist in step on your other phones and browsers. It syncs encrypted.</p>
+        <p className="app-note">Sync your wishlist across your phones and browsers. It is encrypted.</p>
         <div className="app-row app-row--fill">
           <LinkButton href="#/move" variant="secondary" size="md" fullWidth icon={<Smartphone />}>
             Add a device
@@ -103,9 +103,9 @@ export function AccountSection() {
       setSheet('none')
       if (removeData) {
         writeSetupHint(false, core.db.name)
-        notify('Signed out. Wishes removed from this device only.')
+        notify('Signed out. Your wishes were removed from this device only.')
         navigate('/', { replace: true })
-      } else notify('Signed out. Wishes stay here but stop syncing.')
+      } else notify('Signed out. Your wishes stay here but stop syncing.')
     } catch {
       notify('Signing out did not work. Please try again.')
     } finally {
@@ -151,7 +151,7 @@ export function AccountSection() {
         </>
       )}
       <ul className="settings-facts">
-        <li>Hippo cannot reset your recovery code. Anyone with it can read and change your wishlist.</li>
+        <li>If you lose your recovery code, Hippo cannot recover it. Anyone with it can read and change your wishlist.</li>
         <li>Sync servers may drop your data: keep a backup too.</li>
       </ul>
       <div className="app-row">

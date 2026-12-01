@@ -83,7 +83,7 @@ test(MAKER, async ({ browser, relay, baseUrl, state }) => {
   assert.equal(words.length, 13)
   const violations = await axeBothThemes(page, 'recovery code at 1440')
   await page.getByRole('button', { name: 'I have saved it' }).click()
-  await h1(page, /kept in step on your devices/).waitFor()
+  await h1(page, /synced across your devices/).waitFor()
 
   // Settings, the Account section, at 1440.
   await sidebar(page).getByRole('link', { name: 'Settings' }).click()
@@ -105,7 +105,7 @@ test(MAKER, async ({ browser, relay, baseUrl, state }) => {
   assert.match(options[1] ?? '', /Use a device link/)
   violations.push(...(await axeBothThemes(b.page, 'I already use Hippo at 390')))
   await b.page.getByRole('button', { name: /Use recovery code/ }).click()
-  await h1(b.page, 'Sign in with your code').waitFor()
+  await h1(b.page, 'Sign in with your recovery code').waitFor()
   // During setup there is no navigation on a phone either.
   assert.equal(await b.page.locator('.bottom-nav, .side-nav').count(), 0)
   await b.page.getByRole('textbox', { name: 'Recovery code' }).pressSequentially(words.join(' '))
@@ -131,7 +131,7 @@ test(MAKER, async ({ browser, relay, baseUrl, state }) => {
   await h1(b.page, 'Add a device').waitFor()
   violations.push(...(await axeBothThemes(b.page, 'add a device at 390')))
   await b.page.goto(baseUrl + '#/move/receive')
-  await h1(b.page, 'Sign in with a link').waitFor()
+  await h1(b.page, 'Sign in with a device link').waitFor()
   violations.push(...(await axeBothThemes(b.page, 'sign in with a link at 390')))
   assert.deepEqual(violations, [])
   assertNoProblems(a.problems)

@@ -87,7 +87,7 @@ export function HomeScreen() {
         empty ? (
           <TwoTone tone="on-hero" muted="Make a wishlist," bright="share it with family and friends" />
         ) : account?.signedIn && account.codeSaved ? (
-          <TwoTone tone="on-hero" muted="Your wishlist," bright="kept in step on your devices" />
+          <TwoTone tone="on-hero" muted="Your wishlist," bright="synced across your devices" />
         ) : (
           <TwoTone tone="on-hero" muted="Your wishlist," bright="kept only on this device" />
         )

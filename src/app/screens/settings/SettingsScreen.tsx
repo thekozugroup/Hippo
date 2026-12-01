@@ -498,11 +498,8 @@ function AboutSection() {
         <li>Shared lists and gifts are end-to-end encrypted. The key stays in the link.</li>
         <li>Hippo hides gifts from you, but cannot stop you opening your own link elsewhere.</li>
         <li>Chipping in is a promise between friends. Hippo never handles money.</li>
-        <li>
-          {isNativeApp()
-            ? 'Hippo also loads wish pictures, shop pages (if on) and the time from the Hippo website.'
-            : 'Hippo also loads wish pictures, and link lookups if on: from your own site on Vercel, or Microlink.'}
-        </li>
+        <li>{isNativeApp() ? 'Hippo also loads wish pictures, and shop pages if link lookup is on.' : 'Hippo also loads wish pictures.'}</li>
+        <li>{isNativeApp() ? 'It reads the time from the Hippo website.' : 'Link lookups, if on, go through your site on Vercel, or Microlink.'}</li>
       </ul>
       <div className="app-row">
         <a className="btn btn--secondary btn--md" href={UPSTREAM_REPO_URL} target="_blank" rel="noopener noreferrer">

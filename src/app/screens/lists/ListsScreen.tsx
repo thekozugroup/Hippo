@@ -95,7 +95,7 @@ export function ListsScreen() {
         {guests === undefined ? (
           <Skeleton height={64} shape="tile" />
         ) : guests.length === 0 ? (
-          <p className="app-note">Lists friends send you appear here once opened.</p>
+          <p className="app-note">Lists friends send you appear here once you open their link.</p>
         ) : (
           <List layout="cards">
             {guests.map((g) => (

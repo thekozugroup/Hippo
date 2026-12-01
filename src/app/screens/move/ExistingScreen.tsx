@@ -41,7 +41,7 @@ export default function ExistingScreen() {
           <Choice icon={<KeyRound />} title="Use recovery code" line="The 13 words you saved." onClick={() => navigate('/account/sign-in')} />
         </div>
         <div role="listitem">
-          <Choice icon={<Smartphone />} title="Use a device link" line="From Add a device on your other device." onClick={() => navigate('/move/receive')} />
+          <Choice icon={<Smartphone />} title="Use a device link" line="The link from Add a device on your other device." onClick={() => navigate('/move/receive')} />
         </div>
         <div role="listitem">
           <BackupImport mergeOnly onImported={() => navigate('/', { replace: true })}>

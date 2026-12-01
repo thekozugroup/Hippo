@@ -52,7 +52,7 @@ export default function SiteScreen() {
           Use my own Hippo site
         </h2>
         <SiteSetup
-          intro="Friends open your lists in a browser. Enter your own Hippo site to use it."
+          intro="Friends open your lists in a browser. Enter your Hippo site's address."
           onConnected={({ host }) => notify(`Connected to ${host}. New links open there.`)}
         />
         {custom ? (

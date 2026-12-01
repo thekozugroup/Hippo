@@ -71,7 +71,7 @@ export default function RecoveryCodeScreen() {
     setSaving(true)
     try {
       await markRecoveryCodeSaved(core)
-      notify('Noted. Use it to sign in on other devices.')
+      notify('Use this code to sign in on your other devices.')
       window.history.back()
     } catch {
       notify('That did not save. Please try again.')

@@ -87,7 +87,7 @@ export default function LinkScreen() {
         await startAccountSync(core)
         // The device link from an owner carries the site key: keep the owner's events current here too.
         if (await core.db.settings.get('site')) startOwnerSync(core)
-        notify('Signed in. This device now stays in step.')
+        notify('Signed in. This device now syncs with your others.')
       } else {
         notify(`${cameIn(r.items, r.sharedLists + r.guestLists)} came in, copied once.`)
       }
@@ -100,7 +100,7 @@ export default function LinkScreen() {
 
   const signs = (state.kind === 'ready' || state.kind === 'saving') && state.t.account !== undefined
   return (
-    <AppScreen {...(inSetup ? {} : { area: 'settings' as const })} title="Sign in with a link" back={inSetup ? '#/existing' : '#/settings'} backLabel="Back" busy={state.kind === 'fetching'}>
+    <AppScreen {...(inSetup ? {} : { area: 'settings' as const })} title="Sign in with a device link" back={inSetup ? '#/existing' : '#/settings'} backLabel="Back" busy={state.kind === 'fetching'}>
       <p className="move-status sr-only" role="status" aria-live="polite">
         {state.kind === 'fetching' ? 'Opening the link…' : state.kind === 'ready' ? `${cameIn(state.t.summary.items, state.t.summary.lists)} are ready.` : ''}
       </p>
@@ -119,7 +119,7 @@ export default function LinkScreen() {
           <p className="app-note">
             {signs
               ? 'Continue only if you made this link yourself.'
-              : 'This link is from an older Hippo: it copies once and does not stay in step.'}
+              : 'This link is from an older Hippo: it copies once and does not sync.'}
           </p>
           <div className="app-row app-row--fill">
             <Button variant="primary" fullWidth icon={<LogIn />} loading={state.kind === 'saving'} onClick={() => void bringIn()}>

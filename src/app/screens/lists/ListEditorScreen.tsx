@@ -287,7 +287,7 @@ function ListEditor({ list }: { list: SharedList }) {
         if (!r.ok) nudgeSyncRetry()
         notify(
           !r.ok
-            ? `${message ?? 'Saved.'} It reaches friends once online.`
+            ? `${message ?? 'Saved.'} Friends see the change once you are online.`
             : message
               ? `${message} Friends will see the update.`
               : 'Updated for friends.',
@@ -378,7 +378,7 @@ function ListEditor({ list }: { list: SharedList }) {
       notify(
         r.ok
           ? 'Sharing stopped.'
-          : 'Sharing stopped here. Friends see it once online.',
+          : 'Sharing stopped here. Friends see this once you are online.',
       )
     })
 
@@ -391,7 +391,7 @@ function ListEditor({ list }: { list: SharedList }) {
       notify(
         r.published.ok && r.unpublishedOld.ok
           ? 'New link ready. The old link no longer works.'
-          : 'New link made. It works once sent.',
+          : 'New link made. It works once it has synced.',
       )
     })
 
@@ -451,7 +451,7 @@ function ListEditor({ list }: { list: SharedList }) {
           </>
         ) : (
           <>
-            <p className="app-note">Sharing is stopped. People with the link see that.</p>
+            <p className="app-note">Sharing is stopped. People with the link see it is no longer shared.</p>
             <Button variant="primary" fullWidth icon={<Send />} loading={busy === 'publish'} onClick={() => void publish()}>
               Share again
             </Button>
@@ -542,7 +542,7 @@ function ListEditor({ list }: { list: SharedList }) {
         open={confirm === 'unpublish'}
         onClose={() => setConfirm(null)}
         title="Stop sharing this list?"
-        description="People with the link will see that. You can share it again with the same link."
+        description="People with the link will see it is no longer shared. You can share it again with the same link."
       >
         <div className="app-stack">
           <Button variant="danger" fullWidth onClick={() => void unpublish()}>

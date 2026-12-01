@@ -120,7 +120,7 @@ describe('account screens', () => {
     expect(await screen.findByTestId('account-status')).toBeInTheDocument()
     expect(screen.getByText(/Save your recovery code\. Without it/)).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: 'Sync on this device' })).toBeChecked()
-    expect(screen.getByText(/Hippo cannot reset your recovery code/)).toBeInTheDocument()
+    expect(screen.getByText(/Hippo cannot recover it/)).toBeInTheDocument()
     await markRecoveryCodeSaved(core)
     await waitFor(() => expect(screen.queryByText(/Save your recovery code\. Without it/)).toBeNull())
 

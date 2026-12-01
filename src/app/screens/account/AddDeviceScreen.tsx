@@ -131,7 +131,7 @@ export default function AddDeviceScreen() {
         <h2 id="add-how" className="app-section-title">
           How it works
         </h2>
-        <p className="app-note">Open the link on your other device within 15 minutes. Both then stay in step.</p>
+        <p className="app-note">Open the link on your other device within 15 minutes. Both devices then sync.</p>
       </section>
 
       <p className="move-status" role="status" aria-live="polite">
@@ -192,7 +192,7 @@ export default function AddDeviceScreen() {
               {error}
             </p>
           ) : null}
-          <p className="app-note">Or sign in there with your recovery code.</p>
+          <p className="app-note">Or sign in on the other device with your recovery code.</p>
           <div>
             <LinkButton href="#/account/code" variant="ghost" size="md">
               Show recovery code

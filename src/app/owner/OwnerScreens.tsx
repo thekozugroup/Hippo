@@ -91,7 +91,7 @@ function KeptDataNote() {
   return (
     <section className="app-stack app-stack--tight owner-kept" aria-labelledby="owner-kept">
       <h2 id="owner-kept" className="app-section-title">
-        Your wishlist here
+        Your wishlist on this browser
       </h2>
       <p className="app-note">This browser has a wishlist from before this site had an owner. The site no longer opens it: save a backup to keep it.</p>
       <div>
@@ -234,7 +234,7 @@ function OtherKeyNote() {
     <div className="app-banner" role="note">
       <div className="app-banner__body">
         <p className="app-banner__title">This device has a different owner id</p>
-        <p>If you replaced it, set the new id on your site and redeploy.</p>
+        <p>If you replaced your owner id, set the new one on your site and redeploy.</p>
         <div>
           <LinkButton href="#/owner/claim" variant="secondary" size="md">
             Your owner id
@@ -847,7 +847,7 @@ export function PasskeysScreen() {
       <BottomSheet open={removing !== null} onClose={() => setRemoving(null)} title={`Remove ${removing?.label ?? 'this passkey'}?`}>
         <div className="app-stack">
           <p className="app-note">A new browser can no longer sign in with it; signed-in browsers stay signed in. Remove it from your passkey provider too.</p>
-          <p className="app-note app-note--warning">If someone else may have used it, removing it is not enough: they may keep a copy that opens your Hippo. Use Lock everyone else out (Settings, Owner id).</p>
+          <p className="app-note app-note--warning">If someone else may have this passkey, removing it is not enough: they may keep a copy that opens your Hippo. Use Lock everyone else out (Settings, Owner id).</p>
           <div className="app-row app-row--fill">
             <Button variant="danger" fullWidth loading={busy === 'remove'} onClick={() => void remove()}>
               Remove passkey

@@ -24,11 +24,11 @@ const MESSAGES: Record<TransferFailure, string> = {
   offline: 'Hippo cannot reach its sync servers. Check the connection and try again.',
   cancelled: 'This link was cancelled on the other device.',
   used: 'This link was already used. Make a new one.',
-  missing: 'Part of it is missing, so nothing came in. Make a new link.',
+  missing: 'Part of the link data is missing, so nothing came in. Make a new link.',
   tampered: 'Part of it did not match, so nothing came in. Make a new link.',
   'too-large': 'This is too large to receive. Move a backup file instead.',
-  'invalid-backup': 'What arrived is not valid, so nothing came in.',
-  unsupported: 'This browser cannot open it. Try another, or move a backup file.',
+  'invalid-backup': 'The data that arrived is not valid, so nothing came in.',
+  unsupported: 'This browser cannot open this link. Try another browser, or move a backup file.',
   'other-account': 'This device is signed in to another Hippo. Sign out in Settings first.',
 }
 

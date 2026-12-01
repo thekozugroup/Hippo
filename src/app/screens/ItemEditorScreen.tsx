@@ -779,7 +779,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
       <div className="app-stack">
         <Switch
           label="Let friends chip in"
-          description="Friends can pay part of the price."
+          description="Friends can promise part of the price."
           checked={f.allowContributions}
           onChange={(e) => set('allowContributions', e.target.checked)}
           aria-invalid={errors.allowContributions ? true : undefined}

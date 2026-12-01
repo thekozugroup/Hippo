@@ -94,7 +94,7 @@ export default function UpdatesPanel({ version = __HIPPO_VERSION__, check = chec
 
       <h3 className="settings-updates__title">Turn on automatic updates</h3>
       <p className="app-note">
-        Add one file to your copy on GitHub and it updates itself daily. Enter your repository, then press <strong>Commit changes</strong> on GitHub.
+        Add one file to your copy on GitHub to update it daily. Enter your repository, then press <strong>Commit changes</strong> on GitHub.
       </p>
       <form className="app-stack" onSubmit={openGitHub} noValidate>
         <TextField

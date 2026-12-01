@@ -229,7 +229,7 @@ export function OwnerSignIn({ after }: { after?: string }) {
           <h2 id="owner-local" className="app-section-title" tabIndex={-1}>
             This browser has its own wishes
           </h2>
-          <p className="app-note">Choose what happens to them. Hippo adds them to yours only if you say so.</p>
+          <p className="app-note">Choose what happens to them. Hippo adds them to your Hippo only if you say so.</p>
           <div className="owner-choices">
             <Button variant="secondary" fullWidth loading={busy === 'passkey'} onClick={() => void finishPending('remove')} data-testid="owner-local-remove">
               Back up and remove
@@ -256,7 +256,7 @@ export function OwnerSignIn({ after }: { after?: string }) {
               {unsentWarning ? <p className="app-note app-note--warning">Some changes here have not reached that Hippo yet, and signing out removes them. Press again to sign out anyway.</p> : null}
               <div>
                 <Button variant="secondary" size="md" loading={busy === 'signout'} onClick={() => void signOutOther()}>
-                  Sign out of it
+                  Sign out first
                 </Button>
               </div>
             </div>
@@ -287,7 +287,7 @@ export function OwnerSignIn({ after }: { after?: string }) {
               autoCorrect="off"
               spellCheck={false}
               translate="no"
-              hint="Hippo checks it belongs to this site's owner first."
+              hint="Hippo first checks that the code belongs to this site's owner."
               onChange={(e) => {
                 setCode(e.target.value)
                 if (codeError) setCodeError(undefined)

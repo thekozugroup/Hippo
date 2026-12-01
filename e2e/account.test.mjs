@@ -77,7 +77,7 @@ test('account: set up on one origin, sign in on another with the recovery code, 
   assert.equal(words.length, 13)
   await shots(a.page, 'recovery-code')
   await a.page.getByRole('button', { name: 'I have saved it' }).click()
-  await h1(a.page, /kept in step on your devices/).waitFor()
+  await h1(a.page, /synced across your devices/).waitFor()
   // The secret never reaches a relay in any form a relay could read.
   const pubkeys = new Set(relay.events.map((e) => e.pubkey))
   assert.ok(!relay.events.some((e) => JSON.stringify(e).includes('Blue teapot')))
@@ -93,7 +93,7 @@ test('account: set up on one origin, sign in on another with the recovery code, 
   await b.page.getByRole('button', { name: 'I already use Hippo' }).click()
   await h1(b.page, /Hippo here/).waitFor()
   await b.page.getByRole('button', { name: /Use recovery code/ }).click()
-  await h1(b.page, 'Sign in with your code').waitFor()
+  await h1(b.page, 'Sign in with your recovery code').waitFor()
   await b.page.getByRole('textbox', { name: 'Recovery code' }).fill(words.slice(0, 12).join(' '))
   await b.page.getByRole('button', { name: 'Sign in' }).click()
   await b.page.getByText('A recovery code has 13 words. This has 12.').waitFor()

@@ -243,12 +243,12 @@ test('device link: signs another browser in with wishes and a shared list, which
   // The payload leaves the address bar at once, and is never in the title.
   assert.equal(new URL(dst.page.url()).hash, '#/move/receive')
   assert.ok(!(await dst.page.title()).includes(payload.slice(0, 12)))
-  await h1(dst.page, 'Sign in with a link').waitFor()
+  await h1(dst.page, 'Sign in with a device link').waitFor()
   await dst.page.getByTestId('transfer-summary').getByText('1 wish and 1 list.').waitFor({ timeout: 15000 })
   assert.deepEqual(await axe(dst.page, 'sign in with a link'), [])
   await dst.page.getByRole('button', { name: 'Sign in here' }).click()
   await dst.page.waitForURL(/#\/$/)
-  await dst.page.getByText('Signed in. This device now stays in step.').waitFor()
+  await dst.page.getByText('Signed in. This device now syncs with your others.').waitFor()
   await dst.page.goto(baseUrl + '#/wishlist')
   await dst.page.getByText('Red wool scarf').waitFor()
 
@@ -293,7 +293,7 @@ test('device link: a cancelled link and an expired link are refused with their o
   const dst = await newUser(browser, relay, 'tc-dst', state)
   await dst.page.goto(baseUrl + '#/settings')
   await dst.page.getByRole('link', { name: 'Use a device link' }).click()
-  await h1(dst.page, 'Sign in with a link').waitFor()
+  await h1(dst.page, 'Sign in with a device link').waitFor()
   await dst.page.getByRole('textbox', { name: 'Device link' }).fill(`Here it is: ${link}`)
   await dst.page.getByRole('button', { name: 'Open link' }).click()
   await dst.page.getByText('This link was cancelled on the other device.').waitFor()
