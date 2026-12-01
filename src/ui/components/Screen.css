@@ -44,8 +44,8 @@
 }
 
 /* As the sheet rises, the hero's title recedes a little, so the sheet reads as the nearer layer.
-   The top bar's controls keep their full strength until the sheet covers them, and the title never
-   drops below the contrast its text needs. Driven by the page's scroll position; without
+   Only its size and place change, never its opacity, so its text keeps its contrast while any of
+   it shows; the top bar's controls do not move. Driven by the page's scroll position; without
    scroll-driven animations the hero simply stays put. */
 @supports (animation-timeline: scroll()) {
   @media (prefers-reduced-motion: no-preference) {
@@ -59,8 +59,7 @@
 }
 @keyframes screen-hero-recede {
   to {
-    opacity: 0.8;
-    transform: translateY(-8px) scale(0.94);
+    transform: translateY(-10px) scale(0.92);
   }
 }
 

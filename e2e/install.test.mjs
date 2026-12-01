@@ -256,7 +256,7 @@ test('install: on a phone, after skipping setup, the checklist offers installing
     await page.goto(baseUrl + '#/settings')
     const section = page.getByRole('region', { name: 'Install Hippo' })
     await section.getByRole('list').getByText('Add to home screen').waitFor()
-    await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running')) // contrast is measured at rest
+    await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.timeline !== document.timeline)) // contrast is measured at rest
     violations.push(...(await axe(page, 'settings')))
     assert.deepEqual(violations, [])
     assertNoProblems(u.problems)
