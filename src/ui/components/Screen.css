@@ -50,7 +50,7 @@
 @supports (animation-timeline: scroll()) {
   @media (prefers-reduced-motion: no-preference) {
     .screen--pinned > .screen__top .screen__headline {
-      transform-origin: 50% 0;
+      transform-origin: 0 0;
       animation: screen-hero-recede linear both;
       animation-timeline: scroll(root block);
       animation-range: 0px var(--hero-recede);
