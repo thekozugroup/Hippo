@@ -1,30 +1,46 @@
-/* Side navigation for medium and expanded windows (DESIGN.md section 5). A frosted panel on the
-   hero field. Two forms: a rail (icons over short labels) and a sidebar (icons beside labels).
+/* Side navigation for medium and expanded windows (DESIGN.md section 5). The Hippo mark, then a
+   frosted panel, on the hero field. Two forms: a rail (icons over short labels) and a sidebar (icons beside labels).
    `side-nav--auto` picks the rail on medium windows and the sidebar on expanded ones; the media
    queries are the two in src/ui/layout.ts, written out in full. */
 
 .side-nav {
-  --frost-elev: var(--shadow-nav);
   --focus-ring: var(--white);
   display: flex;
   flex-direction: column;
-  gap: var(--sp-5);
   box-sizing: border-box;
   min-height: 100%;
-  border-radius: var(--r-card);
   color: var(--white);
   font-size: var(--fs-secondary);
   line-height: var(--lh-secondary);
 }
 
+/* The mark and name, above the panel. On a screen this row is as tall as the title band
+   (Screen.css), so the mark sits level with the title. */
+.side-nav__head {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  box-sizing: border-box;
+  padding-block-end: var(--sp-3);
+}
+
 .side-nav__brand {
   display: inline-flex;
   align-items: center;
-  align-self: flex-start;
-  min-height: var(--h-min);
+  min-height: var(--lh-headline);
   padding-inline: var(--sp-2);
   border-radius: var(--r-pill);
   color: var(--white);
+}
+
+.side-nav__panel {
+  --frost-elev: var(--shadow-nav);
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-5);
+  box-sizing: border-box;
+  border-radius: var(--r-card);
 }
 
 .side-nav__items {
@@ -94,8 +110,11 @@
 }
 
 /* ---- Sidebar: icons beside labels ---- */
-.side-nav--sidebar {
-  padding: var(--sp-4) var(--sp-3);
+.side-nav--sidebar .side-nav__panel {
+  padding: var(--sp-3);
+}
+.side-nav--sidebar .side-nav__head {
+  padding-inline-start: var(--sp-3);
 }
 .side-nav--sidebar .side-nav__item,
 .side-nav--sidebar .side-nav__action {
@@ -106,12 +125,11 @@
 }
 
 /* ---- Rail: icons over short labels ---- */
-.side-nav--rail {
-  align-items: stretch;
-  padding: var(--sp-4) var(--sp-2);
+.side-nav--rail .side-nav__panel {
+  padding: var(--sp-3) var(--sp-2);
 }
-.side-nav--rail .side-nav__brand {
-  align-self: center;
+.side-nav--rail .side-nav__head {
+  justify-content: center;
 }
 .side-nav--rail .side-nav__brand .logo__word {
   display: none;
@@ -131,12 +149,12 @@
 
 /* ---- Auto: the rail on medium windows, the sidebar on expanded ones ---- */
 @media (min-width: 45em) and ((hover: hover) or (min-height: 32em)) {
-  .side-nav--auto {
-    align-items: stretch;
-    padding: var(--sp-4) var(--sp-2);
+  .side-nav--auto .side-nav__panel {
+    padding: var(--sp-3) var(--sp-2);
   }
-  .side-nav--auto .side-nav__brand {
-    align-self: center;
+  .side-nav--auto .side-nav__head {
+    justify-content: center;
+    padding-inline-start: 0;
   }
   .side-nav--auto .side-nav__brand .logo__word {
     display: none;
@@ -155,12 +173,12 @@
   }
 }
 @media (min-width: 67.5em) and ((hover: hover) or (min-height: 32em)) {
-  .side-nav--auto {
-    align-items: stretch;
-    padding: var(--sp-4) var(--sp-3);
+  .side-nav--auto .side-nav__panel {
+    padding: var(--sp-3);
   }
-  .side-nav--auto .side-nav__brand {
-    align-self: flex-start;
+  .side-nav--auto .side-nav__head {
+    justify-content: flex-start;
+    padding-inline-start: var(--sp-3);
   }
   .side-nav--auto .side-nav__brand .logo__word {
     display: inline;

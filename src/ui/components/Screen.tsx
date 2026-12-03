@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentPropsWithRef, type FocusEvent, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type FocusEvent, type ReactNode } from 'react'
 import { cx } from '../cx.ts'
 import { HeroBackground } from './HeroBackground.tsx'
 import { Sheet } from './Sheet.tsx'
@@ -34,10 +34,18 @@ const PIN_MAX_SHARE = 0.7
 function usePinnedHero(enabled: boolean) {
   const top = useRef<HTMLDivElement>(null)
   const [pinned, setPinned] = useState(enabled)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = top.current
     if (!enabled || !el || typeof ResizeObserver === 'undefined') return
-    const measure = () => setPinned(el.offsetHeight <= window.innerHeight * PIN_MAX_SHARE)
+    const measure = () => {
+      const fits = el.offsetHeight <= window.innerHeight * PIN_MAX_SHARE
+      setPinned(fits)
+      // The side navigation's head row takes the band's height, so its panel starts level with
+      // the sheet (Screen.css). A band too tall to pin scrolls away; the default height serves then.
+      const screen = el.parentElement
+      if (fits) screen?.style.setProperty('--band-h', `${el.offsetHeight}px`)
+      else screen?.style.removeProperty('--band-h')
+    }
     const observer = new ResizeObserver(measure)
     observer.observe(el)
     window.addEventListener('resize', measure)

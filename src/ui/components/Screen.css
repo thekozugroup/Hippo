@@ -192,7 +192,8 @@
     width: var(--rail-col);
     height: 100vh;
     height: 100dvh;
-    padding-block: calc(var(--sheet-inset) + var(--inset-top)) calc(var(--sheet-inset) + var(--inset-bottom));
+    /* No space above: the navigation's own head row is as tall as the title band. */
+    padding-block: 0 calc(var(--sheet-inset) + var(--inset-bottom));
     padding-inline-start: var(--sheet-inset);
     overflow-y: auto;
     scrollbar-width: none;
@@ -245,16 +246,26 @@
     grid-area: head;
     padding: 0;
   }
+  /* The sheet is a panel like the side navigation's: the same gap to the window's edges and to
+     the navigation, the same corners, the same top and bottom edges while the page is at rest. */
   .screen:not(.screen--contained) .screen__sheet {
     margin-inline: var(--sheet-inset);
-    padding: var(--sp-8) var(--page-pad) calc(var(--sp-9) + var(--inset-bottom));
+    margin-block-end: calc(var(--sheet-inset) + var(--inset-bottom));
+    padding: var(--sp-8) var(--page-pad) var(--sp-9);
+    border-radius: var(--r-card);
+  }
+  /* The mark sits in the band, level with the title; the panel under it starts where the sheet
+     does. --band-h is the band's measured height (Screen.tsx). */
+  .screen:not(.screen--contained) > .screen__rail .side-nav__head {
+    height: var(--band-h, 6.5rem);
+    padding-block-end: var(--sp-7);
   }
   /* The bottom navigation gives way to the side navigation. */
   .screen:not(.screen--contained) .screen__nav {
     display: none;
   }
   .screen--has-nav:not(.screen--contained) .screen__sheet {
-    padding-block-end: calc(var(--sp-9) + var(--inset-bottom));
+    padding-block-end: var(--sp-9);
   }
   .screen:not(.screen--contained) > .screen__rail > * {
     view-transition-name: hippo-rail;

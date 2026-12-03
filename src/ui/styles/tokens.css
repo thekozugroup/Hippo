@@ -109,7 +109,7 @@
   --page-max: 80rem;
   --measure: 40rem;
   --rail-w: 5.75rem;
-  --sheet-inset: var(--sp-4);
+  --sheet-inset: var(--sp-2);
   --page-pad: var(--sp-6);
 
   /* Control heights */
@@ -277,7 +277,7 @@
 @media (min-width: 67.5em) and ((hover: hover) or (min-height: 32em)) {
   :root {
     --rail-w: 15rem;
-    --sheet-inset: var(--sp-6);
+    --sheet-inset: var(--sp-3);
     --page-pad: var(--sp-8);
   }
 }

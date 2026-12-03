@@ -1,6 +1,7 @@
 import { useId } from 'react'
 import type { ComponentPropsWithRef } from 'react'
 import { cx } from '../cx.ts'
+import type { Wear } from '../occasion.ts'
 import './Logo.css'
 
 export interface LogoProps extends Omit<ComponentPropsWithRef<'span'>, 'children'> {
@@ -16,10 +17,12 @@ export interface LogoProps extends Omit<ComponentPropsWithRef<'span'>, 'children
    * change the layout. Set it for as long as the blink should run; `LogoIntro` does that.
    */
   blink?: boolean
+  /** Something the hippo wears for an occasion (src/ui/occasion.ts). Decorative. */
+  wear?: Wear | undefined
 }
 
 /** Hippo glyph (inline SVG, `currentColor`) with an optional wordmark. The eyes are separate shapes so they can blink. */
-export function Logo({ size = 28, markOnly = false, label = 'Hippo', blink = false, className, style, ...rest }: LogoProps) {
+export function Logo({ size = 28, markOnly = false, label = 'Hippo', blink = false, wear, className, style, ...rest }: LogoProps) {
   const id = useId()
   return (
     <span {...rest} className={cx('logo', blink && 'logo--blink', className)} style={{ fontSize: size * 0.82, ...style }}>
