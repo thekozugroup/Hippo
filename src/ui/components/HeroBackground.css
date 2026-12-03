@@ -21,6 +21,82 @@
     linear-gradient(180deg, var(--blue-800) 0%, var(--blue-900) 22%, var(--blue-950) 42%, var(--slate-950) 62%);
 }
 
+/* Two soft lights over the gradient. Three nested boxes, one movement each, all transforms:
+   __lean moves toward the current destination (HeroBackground.tsx sets --hero-lean, -1 to 1);
+   __give moves up a little as the page scrolls; each __light drifts on its own slow loop.
+   The lights are the field's own fill and its darkest blue, so no part of the field becomes
+   lighter than the fill and white text keeps its contrast everywhere. */
+.hero-bg__lean,
+.hero-bg__give,
+.hero-bg__light {
+  position: absolute;
+  display: block;
+}
+.hero-bg__lean,
+.hero-bg__give {
+  inset: 0;
+}
+.hero-bg__lean {
+  transform: translate3d(calc(var(--hero-lean, 0) * 7%), 0, 0);
+  transition: transform var(--dur-hero-lean) var(--ease);
+}
+.hero-bg__light {
+  border-radius: 50%;
+  will-change: transform;
+}
+.hero-bg__light--a {
+  inset: -30% 35% auto -20%;
+  height: 85%;
+  background: radial-gradient(closest-side, var(--hero-light-a) 0%, transparent 100%);
+}
+.hero-bg__light--b {
+  inset: -10% -25% auto 40%;
+  height: 75%;
+  background: radial-gradient(closest-side, var(--hero-light-b) 0%, transparent 100%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hero-bg__light--a {
+    animation: hero-drift-a var(--dur-hero-drift-a) ease-in-out var(--hero-phase, 0ms) infinite alternate;
+  }
+  .hero-bg__light--b {
+    animation: hero-drift-b var(--dur-hero-drift-b) ease-in-out var(--hero-phase, 0ms) infinite alternate;
+  }
+  @supports (animation-timeline: scroll()) {
+    .hero-bg__give {
+      animation: hero-give linear both;
+      animation-timeline: scroll(root block);
+      animation-range: 0px 320px;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-bg__lean {
+    transition: none;
+  }
+}
+@keyframes hero-drift-a {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(22%, 14%, 0) scale(1.18);
+  }
+}
+@keyframes hero-drift-b {
+  from {
+    transform: translate3d(0, 0, 0) scale(1.12);
+  }
+  to {
+    transform: translate3d(-24%, 12%, 0) scale(1);
+  }
+}
+@keyframes hero-give {
+  to {
+    transform: translate3d(0, -28px, 0);
+  }
+}
+
 /* Film grain: inline SVG turbulence blended over the gradient. It also dithers the
    gradient, which hides 8-bit banding. */
 .hero-bg::after {
@@ -40,7 +116,8 @@
   .hero-bg {
     background: Canvas;
   }
-  .hero-bg::after {
+  .hero-bg::after,
+  .hero-bg__lean {
     display: none;
   }
 }

@@ -12,6 +12,9 @@ const NAV = [
   { id: 'settings', label: 'Settings', icon: <Settings />, href: '#/settings' },
 ] as const
 
+/** Where the hero field's light leans for each destination: across the field in the navigation's order. */
+const LEAN: Record<NavId, number> = { home: -1, wishlist: -0.34, lists: 0.34, settings: 1 }
+
 const ADD_WISH = { label: 'Add a wish', icon: <Plus />, href: '#/item/new' }
 
 export interface AppScreenProps {
@@ -58,6 +61,7 @@ export function AppScreen({ title, compactTitle, intro, back, backLabel = 'Back'
   const compact = useLayoutSize() === 'compact'
   return (
     <Screen
+      lean={section ? LEAN[section] : undefined}
       {...(section && !compact ? { rail: <SideNav items={NAV} activeId={section} label="Main" homeHref="#/" action={ADD_WISH} /> } : {})}
       hero={
         <TopBar

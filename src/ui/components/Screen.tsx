@@ -21,6 +21,8 @@ export interface ScreenProps extends Omit<ComponentPropsWithRef<'div'>, 'childre
   sheetAs?: 'main' | 'div' | 'section'
   /** Fit its content instead of filling the viewport (used for previews). */
   contained?: boolean
+  /** Where the hero field's light leans, -1 to 1 (HeroBackground). */
+  lean?: number | undefined
 }
 
 /** The hero stays put only while it leaves this share of the window's height to the sheet. */
@@ -87,6 +89,7 @@ export function Screen({
   variant = 'blue',
   sheetAs = 'main',
   contained = false,
+  lean,
   className,
   ...rest
 }: ScreenProps) {
@@ -106,7 +109,7 @@ export function Screen({
     >
       {rail ? <div className="screen__rail">{rail}</div> : null}
       <div className="screen__top" ref={top} onFocus={pinned ? revealHero : undefined}>
-        <HeroBackground variant={variant} />
+        <HeroBackground variant={variant} lean={lean} />
         <div className="screen__col screen__hero">
           <div className="screen__hero-inner">
             {hero}

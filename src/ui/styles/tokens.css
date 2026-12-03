@@ -130,6 +130,11 @@
   --dur-intro: 2000ms;
   --dur-intro-travel: 600ms;
   --dur-blink: 1400ms;
+  /* The hero field's lights (HeroBackground.css): ambient, so outside the limits above. Two slow
+     loops of different lengths, and the move toward a new destination. */
+  --dur-hero-drift-a: 26s;
+  --dur-hero-drift-b: 34s;
+  --dur-hero-lean: 1100ms;
   --ease: ease-out;
   --ease-in: cubic-bezier(0.4, 0, 1, 1); /* exits: leave quickly, no lingering */
   --ease-move: cubic-bezier(0.3, 0, 0, 1); /* moves on screen: fast start, soft landing, no overshoot */
@@ -226,6 +231,12 @@
       light-dark(var(--blue-700), var(--slate-950)) 76%,
       var(--hero-fill) 100%
     );
+
+  /* The two lights that drift over the hero field (HeroBackground.css). Light: the fill itself,
+     which lifts the dark side of the diagonal no further than the fill, and blue-950, which
+     deepens it. Dark: two blues well under the text's contrast floor. */
+  --hero-light-a: light-dark(color-mix(in srgb, var(--blue-600) 62%, transparent), color-mix(in srgb, var(--blue-800) 46%, transparent));
+  --hero-light-b: light-dark(color-mix(in srgb, var(--blue-950) 46%, transparent), color-mix(in srgb, var(--blue-700) 26%, transparent));
 
   /* Semantic colours. light-dark() reads the used color-scheme, so this one block serves
      the system theme (color-scheme: light dark) and the data-theme override. */
