@@ -21,13 +21,13 @@ import type { AccountRecordRow, HippoDb, Stamp } from '../db/schema.ts'
 import { getSettings, sanitizeRelays } from '../db/settings.ts'
 import { LIMITS } from '../model/limits.ts'
 import { SchemaError } from '../model/guards.ts'
-import type { GuestList, RetiredList, SharedList } from '../model/types.ts'
+import type { GuestList, ListRule, RetiredList, SharedList } from '../model/types.ts'
 import { expirationOf, nextCreatedAt, REFRESH_BEFORE_EXPIRY } from '../protocol/build.ts'
 import { HIPPO_KIND } from '../protocol/slots.ts'
 import type { CoreDeps } from '../services/deps.ts'
 import { LINK_PREVIEW_SETTING_KEY } from '../services/link-preview.ts'
 import { primeOwnerCache, retiredRecordFor } from '../services/owner-lists.ts'
-import { isMainList, reconcileLists } from '../services/list-rules.ts'
+import { reconcileLists } from '../services/list-rules.ts'
 import { isOwnListIdentity } from '../services/ownership.ts'
 import { collectEvents } from '../transport/collect.ts'
 import type { NostrEvent, Transport, Unsubscribe } from '../transport/types.ts'
@@ -49,6 +49,7 @@ import {
   projectGuest,
   projectItem,
   projectList,
+  projectRule,
   projectPasskey,
   projectProfile,
   projectRetired,
@@ -63,6 +64,10 @@ import {
   toPasskey,
   toProfile,
   toRetired,
+  toRule,
+  stripLegacyRule,
+  ruleFieldsOf,
+  withoutRuleFields,
   toSite,
   SITE_ID,
   type AcceptedAccountEvent,
@@ -164,8 +169,12 @@ async function readLocal(db: HippoDb, keys: AccountKeys, rows: Map<string, Accou
   for (const i of items) add('wish', i.id, projectItem(i))
   for (const c of categories) add('category', c.id, projectCategory(c))
   for (const l of lists) {
-    const rotated = retired.filter((r) => r.listId === l.id && r.reason === 'rotated').map((r) => r.topic)
+    const rotated = retired
+      .filter((r) => r.listId === l.id && r.reason === 'rotated')
+      .sort((a, b) => b.retiredAt - a.retiredAt || (a.topic < b.topic ? -1 : 1))
+      .map((r) => r.topic)
     add('list', l.id, projectList(l, rotated))
+    add('rule', l.id, projectRule(l))
   }
   for (const r of retired) add('retired', r.topic, projectRetired(r))
   for (const g of guests) add('guest', g.topic, projectGuest(g))
@@ -200,6 +209,8 @@ interface ApplyContext {
   deps: Pick<CoreDeps, 'db' | 'now'>
   /** Lists whose keys are new here: their published events are fetched and cached after the pass. */
   primeLists: Set<string>
+  /** The merged `rule` record of a list, as this pass holds it. */
+  ruleOf: (listId: string) => RecordState | undefined
 }
 
 async function purgeGuestFor(db: HippoDb, topic: string, ownerPubkey: string): Promise<void> {
@@ -246,6 +257,15 @@ async function applyRecord(ctx: ApplyContext, type: RecordType, id: string, s: R
     }
     case 'list':
       return applyList(ctx, id, s)
+    case 'rule': {
+      // A list's rule. Without its list yet (it comes in a later pass), the record waits here and
+      // `applyList` takes it; until a rule comes, a list counts as picked by hand.
+      const local = await db.sharedLists.get(id)
+      if (!local) return undefined
+      const next: SharedList = { ...withoutRuleFields(local), ...(s.del ? {} : toRule(s.data)) }
+      if (JSON.stringify(next) !== JSON.stringify(local)) await db.sharedLists.put(next)
+      return undefined
+    }
     case 'retired': {
       if (s.del) return undefined
       const r = toRetired(id, s.data)
@@ -334,19 +354,21 @@ async function applyList(ctx: ApplyContext, id: string, s: RecordState): Promise
     const retired: RetiredList | undefined = await db.retiredLists.get(localTopic)
     if (prev.includes(localTopic) || retired?.listId === id) {
       if (!retired) await db.retiredLists.put(await retiredRecordFor(ctx.deps, local, 'rotated'))
-    } else if (isMainList(local)) {
-      // Two devices made the main list before they synced: one record wins (the merge is the same
-      // everywhere). A draft has no link to keep; a shared one stays as an ordinary list with its
-      // own link, so that link keeps working.
-      if (local.status !== 'draft') {
-        const { main: _m, ...rest } = local
-        await db.sharedLists.put({ ...rest, id: randomId(), inWishlist: false })
-      }
     } else {
       await db.sharedLists.put({ ...local, id: randomId() })
     }
   }
-  const out: SharedList = { ...list }
+  // The rule is its own record: the one this pass holds, else what the device has.
+  const rule = ctx.ruleOf(id)
+  let ruleFields: ListRule = {}
+  if (rule && !rule.del) {
+    try {
+      ruleFields = toRule(rule.data)
+    } catch (e) {
+      if (!(e instanceof SchemaError)) throw e
+    }
+  } else if (local && !rule) ruleFields = ruleFieldsOf(local)
+  const out: SharedList = { ...withoutRuleFields(list), ...ruleFields }
   if (sameKeys) {
     if (local.syncPending) out.syncPending = true
     if (local.linkPending) out.linkPending = true
@@ -403,12 +425,31 @@ interface MergeInput {
 /** Step 2 of a pass, in one transaction. Returns how many records changed locally and the lists to prime. */
 async function mergePass(deps: Pick<CoreDeps, 'db' | 'now'>, m: MergeInput): Promise<{ applied: number; primeLists: Set<string> }> {
   const { db } = deps
-  const ctx: ApplyContext = { deps, primeLists: new Set() }
+  let rows = new Map<string, AccountRecordRow>()
+  const ctx: ApplyContext = {
+    deps,
+    primeLists: new Set(),
+    ruleOf: (listId) => {
+      const row = rows.get(accountSlot(m.keys, 'rule', listId))
+      return row && !row.refused ? stateOf(row) : undefined
+    },
+  }
   let applied = 0
   await db.transaction('rw', tables(db), async () => {
     const now = deps.now()
-    const rows = new Map((await db.accountRecords.toArray()).map((r) => [r.d, r]))
+    rows = new Map((await db.accountRecords.toArray()).map((r) => [r.d, r]))
     const changed = new Set<string>()
+    // A list record held from a build that put the rule inside it: the rule goes, and the record is
+    // sent again as 0.2.2 reads it.
+    for (const row of rows.values()) {
+      if (row.type !== 'list' || row.del) continue
+      const data = { ...row.data }
+      const f = { ...row.f }
+      if (stripLegacyRule(data, f)) {
+        rows.set(row.d, { ...row, data, f, pending: true })
+        changed.add(row.d)
+      }
+    }
 
     const scan = async () => {
       const local = await readLocal(db, m.keys, rows)

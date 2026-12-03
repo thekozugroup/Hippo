@@ -3,6 +3,7 @@
 // change ends with `reconcileLists`, so lists with rules (and the main list)
 // follow the wishlist.
 
+import Dexie from 'dexie'
 import { systemNow } from '../clock.ts'
 import { randomId } from '../crypto/bytes.ts'
 import type { HippoDb } from '../db/schema.ts'
@@ -12,7 +13,12 @@ import { LIMITS } from '../model/limits.ts'
 import type { Category, Importance, Item, Money } from '../model/types.ts'
 import { IMPORTANCE_LEVELS } from '../model/types.ts'
 import { readMoney } from '../model/validate.ts'
-import { reconcileLists } from './list-rules.ts'
+
+/**
+ * The list rules' code loads on first use, so the first screen does not carry it. A caller's
+ * transaction (setup saves its wish in one) is kept open while it loads (`Dexie.waitFor`).
+ */
+const reconcileLists = async (db: HippoDb, now: number): Promise<string[]> => (await Dexie.waitFor(import('./list-rules.ts'))).reconcileLists(db, now)
 
 export interface ItemInput {
   title: string

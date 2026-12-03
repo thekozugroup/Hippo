@@ -424,8 +424,9 @@ function ItemLists({ item, lists }: { item: Item; lists: SharedList[] }) {
         due.map((l) => l.id),
         notify,
       )
-    } catch {
-      notify('Could not change this. Please try again.')
+    } catch (e) {
+      const capped = isHippoError(e, 'too-many-added') ? `You can add up to ${LIMITS.ruleIds} wishes by hand.` : isHippoError(e, 'too-many-left-out') ? `You can leave out up to ${LIMITS.ruleIds} wishes.` : null
+      notify(capped ?? 'Could not change this. Please try again.')
     } finally {
       setBusy(false)
     }

@@ -1,7 +1,7 @@
 // Public API of the framework-free core. See README.md for a one-line summary of each export.
 
 export type * from './model/types.ts'
-export { IMPORTANCE_LEVELS } from './model/types.ts'
+export { IMPORTANCE_LEVELS, LIST_RULE_FIELDS } from './model/types.ts'
 export { LIMITS } from './model/limits.ts'
 export { isSafeHttpUrl } from './model/guards.ts'
 export { HippoError, isHippoError, type HippoErrorCode } from './errors.ts'
@@ -95,20 +95,28 @@ export {
   sharedItemIdFor,
   localItemIdFor,
   ensureMainList,
+  draftMainList,
   getMainList,
+  refreshMainList,
   addWishToList,
   removeWishFromList,
   type SharedListInput,
   type SharedListPatch,
   type SyncReport,
+  type DeleteReport,
   type PublishedEventReport,
   type RetryReport,
 } from './services/owner-lists.ts'
 
 export {
-  MAIN_LIST_ID,
   MAIN_LIST_NAME,
   isMainList,
+  mainListOf,
+  listPlaceInWishlist,
+  wishlistLayout,
+  type ListPlace,
+  type WishlistLayout,
+  type WishlistLeftReason,
   isRuleList,
   mainListName,
   resolveListItemIds,

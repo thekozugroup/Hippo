@@ -16,7 +16,7 @@ import { expirationOf } from '../protocol/build.ts'
 import { exportData, importData } from '../services/backup.ts'
 import { addGuestListFromLink, openGuestList, type GiverListSession } from '../services/giver-lists.ts'
 import { buildShareLink, createSharedList, deleteSharedList, ensureMainList, publishList, rotateList, sharedItemIdFor, syncList, topicOfList, updateSharedList } from '../services/owner-lists.ts'
-import { MAIN_LIST_ID } from '../services/list-rules.ts'
+import type { SharedList } from '../model/types.ts'
 import { createTransfer, fetchTransfer, receiveTransfer } from '../services/transfer.ts'
 import { createCategory, createItem, deleteItem, getItem, listItems, mergeItemEdit, updateItem } from '../services/wishlist.ts'
 import { flush, testClock, testDevice, waitFor, type TestClock, type TestDevice } from '../testing/fixtures.ts'
@@ -497,25 +497,94 @@ describe('lists and gifts after signing in', () => {
     expect(await b.db.sharedLists.get(list.id)).toEqual(await a.db.sharedLists.get(list.id))
   })
 
-  it('the wishlist made on two devices before they synced ends up as one record', async () => {
+  for (const order of ['a first', 'b first'] as const) {
+    for (const shared of ['neither', 'a', 'b', 'both'] as const) {
+      it(`the wishlist made on two devices before they synced ends up as one (${shared} shared, ${order})`, async () => {
+        const network = new MemoryNetwork()
+        const { d: a, secret } = await accountDevice(network, 'a')
+        await createItem(a.db, { title: 'Kite' }, a.now())
+        await sync(a)
+        const b = device(network, 'b')
+        await signInToAccount(b, secret)
+        await converge(a, b)
+        // Each device makes its own wishlist (B a little later), and shares it or not, before they sync.
+        const mainA = await ensureMainList(a)
+        b.clock.advance(5000)
+        const mainB = await ensureMainList(b)
+        expect(mainA.id).not.toBe(mainB.id)
+        if (shared === 'b' || shared === 'both') await publishList(b, mainB.id)
+        if (shared === 'a' || shared === 'both') {
+          a.clock.advance(10_000)
+          await publishList(a, mainA.id)
+        }
+        const originals = new Map([
+          [mainA.id, (await a.db.sharedLists.get(mainA.id))!],
+          [mainB.id, (await b.db.sharedLists.get(mainB.id))!],
+        ])
+        if (order === 'a first') {
+          await sync(a)
+          await sync(b)
+        } else {
+          await sync(b)
+          await sync(a)
+        }
+        await converge(a, b)
+        // The shared one wins (the one shared first when both are), else the one made first.
+        const winnerId = shared === 'b' || shared === 'both' ? mainB.id : mainA.id
+        const loserId = winnerId === mainA.id ? mainB.id : mainA.id
+        const loserShared = shared === 'both' || (shared === 'a' && loserId === mainA.id) || (shared === 'b' && loserId === mainB.id)
+        const winner = originals.get(winnerId)!
+        const loser = originals.get(loserId)!
+        for (const d of [a, b]) {
+          const lists = await d.db.sharedLists.toArray()
+          const mains = lists.filter((l) => l.main === true)
+          expect(mains.map((l) => l.id)).toEqual([winnerId])
+          // Keys, status and publishedAt all from one original record.
+          const w = mains[0]!
+          expect({ k: w.ownerSecretKey, s: w.listSecret, st: w.status, p: w.publishedAt }).toEqual({ k: winner.ownerSecretKey, s: winner.listSecret, st: winner.status, p: winner.publishedAt })
+          // The loser: gone when it was never shared, else an ordinary list that keeps its link.
+          const kept = lists.find((l) => l.id === loserId)
+          if (loserShared) {
+            expect(kept).toMatchObject({ scope: 'all', status: loser.status, listSecret: loser.listSecret, ownerSecretKey: loser.ownerSecretKey, publishedAt: loser.publishedAt })
+            expect(kept?.main).toBeUndefined()
+            expect(kept?.inWishlist).toBeUndefined()
+          } else {
+            expect(kept).toBeUndefined()
+            expect(await d.db.retiredLists.get(topicForSecret(loser.listSecret))).toMatchObject({ listId: loserId, reason: 'deleted' })
+          }
+        }
+        // Both devices hold the same lists, field for field.
+        const strip = (ls: SharedList[]) => ls.map(({ syncPending: _s, linkPending: _l, ...rest }) => rest).sort((x, y) => (x.id < y.id ? -1 : 1))
+        expect(strip(await b.db.sharedLists.toArray())).toEqual(strip(await a.db.sharedLists.toArray()))
+      })
+    }
+  }
+
+  it('a list record that arrives before its rule is a list picked by hand until the rule comes', async () => {
     const network = new MemoryNetwork()
     const { d: a, secret } = await accountDevice(network, 'a')
-    await createItem(a.db, { title: 'Kite' }, a.now())
-    const mainA = await ensureMainList(a)
+    const books = await createCategory(a.db, 'Books')
+    const novel = await createItem(a.db, { title: 'Novel', categoryIds: [books.id] }, a.now())
     await sync(a)
     const b = device(network, 'b')
-    b.clock.advance(5000)
-    await ensureMainList(b)
     await signInToAccount(b, secret)
     await converge(a, b)
-    const onA = await a.db.sharedLists.get(MAIN_LIST_ID)
-    const onB = await b.db.sharedLists.get(MAIN_LIST_ID)
-    expect(onA?.listSecret).toBe(onB?.listSecret)
-    expect(onA?.main).toBe(true)
-    // Drafts: no second list is kept on either device.
-    expect(await a.db.sharedLists.count()).toBe(1)
-    expect(await b.db.sharedLists.count()).toBe(1)
-    expect([mainA.listSecret, onB?.listSecret]).toContain(onA?.listSecret)
+    a.clock.advance(1000)
+    const list = await createSharedList(a, { name: 'Reading', scope: 'categories', includeCategoryIds: [books.id] })
+    await sync(a)
+    const keys = deriveAccountKeys(secret)
+    const ruleSlot = accountSlot(keys, 'rule', list.id)
+    const all = network.store.query(accountFilter(keys))
+    const withoutRule = all.filter((e) => !e.tags.some((t) => t[0] === 'd' && t[1] === ruleSlot))
+    // A pass on B sees everything but the rule.
+    await runAccountSync(b, { events: withoutRule })
+    expect(await b.db.sharedLists.get(list.id)).toMatchObject({ itemIds: [novel.id] })
+    expect((await b.db.sharedLists.get(list.id))?.scope).toBeUndefined()
+    await converge(a, b)
+    a.clock.advance(1000)
+    const atlas = await createItem(a.db, { title: 'Atlas', categoryIds: [books.id] }, a.now())
+    await converge(a, b)
+    expect(await b.db.sharedLists.get(list.id)).toMatchObject({ scope: 'categories', includeCategoryIds: [books.id], itemIds: [novel.id, atlas.id] })
   })
 
   it('deleting a list on A retires it on B as well', async () => {

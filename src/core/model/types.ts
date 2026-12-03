@@ -71,7 +71,10 @@ export interface SharedList {
    * shows the list as not shared yet and does not offer the link.
    */
   linkPending?: boolean
-  /** The main list: the whole wishlist (`MAIN_LIST_ID`). Always `scope: 'all'`; only `leftOutItemIds` apply. */
+  /**
+   * The wishlist itself (a random id like any list). Always `scope: 'all'`; only `leftOutItemIds`
+   * apply. When two devices each made one, `reconcileLists` keeps one (`mainListOf`).
+   */
   main?: true
   /** Absent: picked by hand. Otherwise `itemIds` is the resolved membership, kept current by `reconcileLists`. */
   scope?: ListScope
@@ -84,6 +87,15 @@ export interface SharedList {
   /** Shown as a list inside the shared wishlist (the main list's meta, `highlights`). */
   inWishlist?: boolean
 }
+
+/**
+ * The fields of a list that say how its wishes are chosen. Locally they are fields of the
+ * `SharedList` row; between devices they travel in their own account record (`rule`), so devices
+ * on 0.2.2, which reject a `list` record with fields they do not know, still get every list.
+ */
+export const LIST_RULE_FIELDS = ['main', 'scope', 'includeCategoryIds', 'excludeCategoryIds', 'addedItemIds', 'leftOutItemIds', 'inWishlist'] as const
+
+export type ListRule = Pick<SharedList, (typeof LIST_RULE_FIELDS)[number]>
 
 /** A list shared with me. */
 export interface GuestList {

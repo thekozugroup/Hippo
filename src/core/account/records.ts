@@ -15,8 +15,8 @@ import { topicForSecret } from '../crypto/keys.ts'
 import type { PasskeyRow, Stamp } from '../db/schema.ts'
 import { codePointLength, isHex, isObject, readArray, readHex, SchemaError } from '../model/guards.ts'
 import { LIMITS } from '../model/limits.ts'
-import type { Category, GuestList, Item, RetiredList, SharedList } from '../model/types.ts'
-import { parseCategory, parseGuestList, parseItem, parseRetiredList, parseSharedList, readRelayList } from '../model/validate.ts'
+import { LIST_RULE_FIELDS, type Category, type GuestList, type Item, type ListRule, type RetiredList, type SharedList } from '../model/types.ts'
+import { parseCategory, parseGuestList, parseItem, parseRetiredList, parseSharedList, readListRule, readRelayList } from '../model/validate.ts'
 import { expirationFor, expirationOf, isExpired } from '../protocol/build.ts'
 import { sanitizeEvent } from '../protocol/receive.ts'
 import { HIPPO_KIND } from '../protocol/slots.ts'
@@ -27,14 +27,16 @@ import { recordSlotId, type AccountKeys } from './keys.ts'
 
 export type { Stamp }
 
-export type RecordType = 'wish' | 'category' | 'list' | 'retired' | 'guest' | 'profile' | 'site' | 'passkey'
+export type RecordType = 'wish' | 'category' | 'list' | 'rule' | 'retired' | 'guest' | 'profile' | 'site' | 'passkey'
 
 /**
- * The order a batch is applied in: retired lists before lists, lists before wishes. `site` and
- * `passkey` (0.2.0, the site owner) come last; devices older than 0.2.0 do not know them and ignore
- * those records, which changes nothing else for them.
+ * The order a batch is applied in: retired lists before lists, lists before wishes, a list's rule
+ * after its list and the wishes it names (so a rule never names a wish this device has not received
+ * yet in the same batch, and is sent after them). `site` and `passkey` (0.2.0, the site owner) come
+ * last; devices older than 0.2.0 do not know them and ignore those records, which changes nothing
+ * else for them. Devices on 0.2.2 do not know `rule` (0.3.0) and ignore it the same way.
  */
-export const RECORD_TYPES: readonly RecordType[] = ['profile', 'retired', 'list', 'category', 'wish', 'guest', 'site', 'passkey']
+export const RECORD_TYPES: readonly RecordType[] = ['profile', 'retired', 'list', 'category', 'wish', 'rule', 'guest', 'site', 'passkey']
 
 export const PROFILE_ID = 'profile'
 export const SITE_ID = 'site'
@@ -43,11 +45,10 @@ export const SITE_ID = 'site'
 export const RECORD_FIELDS: Record<RecordType, readonly string[]> = {
   wish: ['title', 'url', 'imageUrl', 'price', 'quantity', 'importance', 'notes', 'categoryIds', 'allowContributions', 'createdAt', 'updatedAt', 'archivedAt'],
   category: ['name', 'emoji', 'order'],
-  list: [
-    'name', 'message', 'eventDate', 'itemIds', 'showPrices', 'showNotes', 'keys', 'relays', 'status', 'createdAt', 'updatedAt', 'publishedAt', 'prev',
-    // A list's rules. Devices on 0.2.x reject a list record that carries any of these (unknown fields reject a record).
-    'main', 'scope', 'includeCategoryIds', 'excludeCategoryIds', 'addedItemIds', 'leftOutItemIds', 'inWishlist',
-  ],
+  // Exactly the fields 0.2.2 knows: it rejects a whole record with any other field.
+  list: ['name', 'message', 'eventDate', 'itemIds', 'showPrices', 'showNotes', 'keys', 'relays', 'status', 'createdAt', 'updatedAt', 'publishedAt', 'prev'],
+  // A list's rule, same id as the list (PROTOCOL.md section 12.3).
+  rule: LIST_RULE_FIELDS,
   retired: ['ownerPubkey', 'listId', 'reason', 'retiredAt', 'pending'],
   guest: ['ownerPubkey', 'listSecret', 'relays', 'identity', 'nickname', 'hiddenAt', 'claimTitles'],
   profile: ['ownerName', 'linkPreview', 'relays', 'setupDone', 'recoverySavedAt'],
@@ -60,6 +61,8 @@ export const ACCOUNT_MAX_RECORDS = 30_000
 /** How far ahead of this device's corrected clock a stamp may be. */
 export const STAMP_FUTURE_MS = 24 * 60 * 60 * 1000
 const MAX_PREV = 200
+/** Rotated-away topics a device writes into a list record: the newest, enough to recognise a rotation. */
+const WRITE_PREV = 20
 
 export interface RecordState {
   data: Record<string, unknown>
@@ -205,12 +208,35 @@ export function projectCategory(c: Category): Record<string, unknown> {
   return clean(rest)
 }
 
-/** `prev` lists the topics this list was rotated away from, so another device can tell a rotation from a conflict. */
+/** A list's own fields, without its rule (which travels as its own record, `projectRule`). */
+export function withoutRuleFields(list: SharedList): SharedList {
+  const { main: _m, scope: _s, includeCategoryIds: _i, excludeCategoryIds: _e, addedItemIds: _a, leftOutItemIds: _o, inWishlist: _w, ...rest } = list
+  return rest
+}
+
+/** A list's rule fields only. */
+export function ruleFieldsOf(list: SharedList): ListRule {
+  const out: ListRule = {}
+  for (const k of LIST_RULE_FIELDS) if (list[k] !== undefined) Object.assign(out, { [k]: list[k] })
+  return out
+}
+
+/**
+ * Exactly the fields of a 0.2.2 `list` record, so a device on 0.2.2 takes every list (the wishlist
+ * as an ordinary list with its resolved `itemIds`). `prev` lists the topics this list was rotated
+ * away from, newest first by `rotated` order (at most `WRITE_PREV`), so another device can tell a
+ * rotation from a conflict.
+ */
 export function projectList(list: SharedList, rotatedTopics: readonly string[]): Record<string, unknown> {
-  const { id: _id, syncPending: _s, linkPending: _l, ownerSecretKey, listSecret, ...rest } = list
+  const { id: _id, syncPending: _s, linkPending: _l, ownerSecretKey, listSecret, ...rest } = withoutRuleFields(list)
   const out: Record<string, unknown> = { ...rest, keys: { ownerSecretKey, listSecret } }
-  if (rotatedTopics.length > 0) out.prev = [...rotatedTopics].sort().slice(0, MAX_PREV)
+  if (rotatedTopics.length > 0) out.prev = rotatedTopics.slice(0, WRITE_PREV).sort()
   return clean(out)
+}
+
+/** A list's rule (`LIST_RULE_FIELDS`); empty for a list picked by hand. */
+export function projectRule(list: SharedList): Record<string, unknown> {
+  return clean({ ...ruleFieldsOf(list) })
 }
 
 export function projectRetired(r: RetiredList): Record<string, unknown> {
@@ -266,11 +292,18 @@ export interface ListRecord {
 }
 
 export function toList(id: string, data: Record<string, unknown>): ListRecord {
-  const { keys, prev, ...rest } = data
+  const { keys, prev, ...fields } = data
+  // The rule is not part of a list record (it is the `rule` record), whatever a record carries.
+  const rest: Record<string, unknown> = { ...fields }
+  stripLegacyRule(rest, {})
   if (!isObject(keys)) throw new SchemaError('list.keys', 'expected keys')
   const list = parseSharedList({ ...rest, id, ownerSecretKey: keys.ownerSecretKey, listSecret: keys.listSecret }, 'list')
   const topics = prev === undefined ? [] : readArray(prev, 'list.prev', MAX_PREV).map((t, i) => readHex(t, `list.prev[${i}]`, 32))
   return { list, prev: topics }
+}
+
+export function toRule(data: Record<string, unknown>): ListRule {
+  return readListRule(data, 'rule')
 }
 
 export function toRetired(id: string, data: Record<string, unknown>): RetiredList {
@@ -384,6 +417,9 @@ export function checkState(type: RecordType, id: string, s: RecordState): void {
       if (prev.includes(topicForSecret(list.listSecret))) throw new SchemaError('list.prev', 'holds the current topic')
       return
     }
+    case 'rule':
+      toRule(s.data)
+      return
     case 'retired':
       toRetired(id, s.data)
       return
@@ -417,6 +453,7 @@ export function parseRecordPayload(value: unknown, now: number): RecordPayload |
     const id = readIdFor(t, value.id)
     const maxMs = now + STAMP_FUTURE_MS
     if (!isObject(value.data) || !isObject(value.f)) return null
+    if (t === 'list') stripLegacyRule(value.data, value.f)
     const allowed = RECORD_FIELDS[t]
     const f: Record<string, Stamp> = {}
     for (const [k, st] of Object.entries(value.f)) {
@@ -435,6 +472,23 @@ export function parseRecordPayload(value: unknown, now: number): RecordPayload |
     if (e instanceof SchemaError) return null
     throw e
   }
+}
+
+/**
+ * Builds made between 0.2.2 and 0.3.0 put a list's rule into its `list` record. Those fields are
+ * dropped from a `list` record (received, or held by this device) instead of rejecting it: the rule
+ * travels in the `rule` record now. Returns true when anything was dropped.
+ */
+export function stripLegacyRule(data: Record<string, unknown>, f: Record<string, unknown>): boolean {
+  let dropped = false
+  for (const k of LIST_RULE_FIELDS) {
+    if (k in data || k in f) {
+      delete data[k]
+      delete f[k]
+      dropped = true
+    }
+  }
+  return dropped
 }
 
 // ------------------------------------------------------------------ events

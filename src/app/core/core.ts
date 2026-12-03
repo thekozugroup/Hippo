@@ -66,6 +66,14 @@ export function getAppCore(): Core {
       await reconciled
       return (await sending).retryPendingSync(core)
     })
+    // Once at start: what the relays hold for the shared wishlist may differ from what this device
+    // would publish (a device on 0.2.2 sent it without the lists inside it); then it is sent again.
+    void reconciled
+      .then(async () => (await sending).refreshMainList(core))
+      .then((pending) => {
+        if (pending) retry?.resume()
+      })
+      .catch(() => undefined)
     // Your Hippo account: loads its sync engine only on a signed-in device.
     bootAccount(core)
     // The site's owner: keeps the front page and the passkey lockers current, on a device with a site key.

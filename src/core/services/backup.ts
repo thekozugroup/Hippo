@@ -13,7 +13,6 @@ import { HippoError } from '../errors.ts'
 import { SchemaError, readArray, readObject, readTimestamp } from '../model/guards.ts'
 import type { Category, GuestList, Item, RetiredList, SharedList } from '../model/types.ts'
 import { parseCategory, parseGuestList, parseItem, parseRetiredList, parseSharedList } from '../model/validate.ts'
-import { reconcileLists } from './list-rules.ts'
 import { getSiteKey, putSiteKey, readFrontIds, siteKeyFrom } from '../owner/site-key.ts'
 
 export const EXPORT_FORMAT = 'hippo-export'
@@ -318,7 +317,8 @@ export async function importData(
     },
   )
   // Lists with rules (and the wishlist) follow the wishes that came in.
-  await reconcileLists(db, now)
+  // Loaded here, so the first screen (which can open a backup) does not carry the list rules' code.
+  await (await import('./list-rules.ts')).reconcileLists(db, now)
   return {
     items: file.items.length,
     categories: file.categories.length,

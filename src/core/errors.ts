@@ -10,6 +10,10 @@ export type HippoErrorCode =
   | 'item-unavailable'
   | 'contributions-disabled'
   | 'not-my-claim'
+  /** More than `LIMITS.ruleIds` wishes added by hand to a list with a rule. */
+  | 'too-many-added'
+  /** More than `LIMITS.ruleIds` wishes left out of a list with a rule (the wishlist included). */
+  | 'too-many-left-out'
 
 /** Typed error for every expected failure; the UI switches on `code`. */
 export class HippoError extends Error {

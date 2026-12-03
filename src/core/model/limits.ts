@@ -14,10 +14,13 @@ export const LIMITS = {
   emoji: 16,
   /** Items per shared list. */
   itemIds: 1000,
-  /** Categories named in a list's rules. */
-  categories: 1000,
-  /** Wishes named in a list's left-out set (any wish of the wishlist). */
-  wishes: 30_000,
+  /**
+   * Categories named in each of a list's included and excluded sets. With `ruleIds` this keeps the
+   * largest `rule` account record within the content limit.
+   */
+  categories: 100,
+  /** Wishes named in each of a list's added and left-out sets (`addedItemIds`, `leftOutItemIds`). */
+  ruleIds: 500,
   /** Quantity wanted per item. */
   quantity: 9999,
   /**
