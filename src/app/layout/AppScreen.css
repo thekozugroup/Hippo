@@ -16,23 +16,23 @@
   color: var(--white);
 }
 
-/* A list named for an occasion, on a screen that shows no Hippo mark of its own: the hippo, dressed
-   for it, sits at the end of the title's first line. */
-.app-hero--marked {
+/* A screen with a back link: the link leads the title's row, the rest of the hero runs under both. */
+.app-hero--back {
+  --focus-ring: var(--white);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-related) var(--sp-4);
-  align-items: start;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-related) var(--sp-3);
+  align-items: center;
 }
-.app-hero--marked > .app-hero__mark {
-  grid-area: 1 / 2;
-  /* Room for what it wears, which reaches past the glyph's box. */
-  margin: var(--sp-1) var(--sp-2) 0 0;
-}
-.app-hero--marked > .app-hero__title {
+.app-hero--back > .app-hero__back {
   grid-area: 1 / 1;
+  /* The round control's edge sits on the gutter, like the mark above it. */
+  margin-inline-start: calc(-1 * var(--sp-1));
 }
-.app-hero--marked > .app-hero__intro {
+.app-hero--back > .app-hero__title {
+  grid-area: 1 / 2;
+}
+.app-hero--back > .app-hero__intro {
   grid-column: 1 / -1;
 }
 

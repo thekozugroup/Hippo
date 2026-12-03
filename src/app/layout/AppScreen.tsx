@@ -24,7 +24,7 @@ export interface AppScreenProps {
   compactTitle?: boolean
   /** Extra hero content under the title (dates, messages, filters). */
   intro?: ReactNode
-  /** Back link destination; when absent the logo links home. */
+  /** Back link destination, shown before the title; when absent the logo links home. */
   back?: string
   backLabel?: string
   /** Trailing top-bar actions. */
@@ -47,7 +47,7 @@ export interface AppScreenProps {
   busy?: boolean
   /**
    * The name of the list or occasion this screen is about ("Christmas 2026"). When it names an
-   * occasion Hippo knows, the hippo wears something for it. Decorative only.
+   * occasion Hippo knows, the hippo in the top left corner wears something for it. Decorative only.
    */
   occasion?: string
   children: ReactNode
@@ -59,10 +59,10 @@ export function AppScreen({ title, compactTitle, intro, back, backLabel = 'Back'
   // One navigation at a time: the bottom one on phones, the side one on wider windows (the CSS
   // hides the other as well, for the first frame of a resize).
   const compact = useLayoutSize() === 'compact'
-  // An occasion's name dresses the hippo wherever this screen shows it: the side navigation, or the
-  // top bar's mark. A screen that shows neither (a back link on a phone) gets a mark beside its title.
+  // The hippo keeps one place on every screen: the top left corner (the side navigation's head on
+  // wider windows, the top bar otherwise). An occasion's name dresses it there. On a screen with a
+  // back link it is not a link itself, so a tap meant for "back" cannot leave an unsaved form.
   const wear = wearFor(occasion)
-  const markShown = Boolean(section && !compact) || !back
   return (
     <Screen
       lean={section ? LEAN[section] : undefined}
@@ -71,7 +71,9 @@ export function AppScreen({ title, compactTitle, intro, back, backLabel = 'Back'
         <TopBar
           start={
             back ? (
-              <IconLink href={back} variant="frost" aria-label={backLabel} icon={<ArrowLeft />} />
+              <span className="app-logo-link">
+                <Logo size={30} wear={wear} />
+              </span>
             ) : (
               <a href="#/" className="app-logo-link" aria-label="Hippo home">
                 <Logo size={30} wear={wear} />
@@ -82,8 +84,8 @@ export function AppScreen({ title, compactTitle, intro, back, backLabel = 'Back'
         />
       }
       headline={
-        <div className={cx('app-hero', wear && !markShown && 'app-hero--marked')}>
-          {wear && !markShown ? <Logo className="app-hero__mark" size={40} markOnly aria-hidden="true" wear={wear} /> : null}
+        <div className={cx('app-hero', back && 'app-hero--back')}>
+          {back ? <IconLink className="app-hero__back" href={back} variant="frost" aria-label={backLabel} icon={<ArrowLeft />} /> : null}
           <h1 className={cx('app-hero__title', compactTitle ? 't-title' : 't-headline')} tabIndex={-1}>
             {title}
           </h1>

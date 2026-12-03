@@ -43,7 +43,7 @@
     text-decoration: underline;
     text-underline-offset: 3px;
   }
-  .app-logo-link:hover {
+  a.app-logo-link:hover {
     background: color-mix(in srgb, var(--white) 14%, transparent);
   }
 }
