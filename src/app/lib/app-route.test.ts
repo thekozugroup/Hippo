@@ -10,6 +10,16 @@ describe('the routes a browser may hand to the app', () => {
     expect(parseAppRoute(`/t/${PAYLOAD}`)).toEqual({ kind: 'transfer', payload: PAYLOAD })
   })
 
+  it('accepts one list of a shared wishlist, and only as 16 bytes of lowercase hex after a list link', () => {
+    const list = '0123456789abcdef0123456789abcdef'
+    expect(parseAppRoute(`/l/${PAYLOAD}/${list}`)).toEqual({ kind: 'list', payload: PAYLOAD, highlight: list })
+    expect(routePath({ kind: 'list', payload: PAYLOAD, highlight: list })).toBe(`/l/${PAYLOAD}/${list}`)
+    expect(appRouteFromOpenUrl(`hippo://open/l/${PAYLOAD}/${list}`)).toEqual({ kind: 'list', payload: PAYLOAD, highlight: list })
+    for (const bad of [`/l/${PAYLOAD}/`, `/l/${PAYLOAD}/abc`, `/l/${PAYLOAD}/${list.toUpperCase()}`, `/l/${PAYLOAD}/${list}/`, `/l/${PAYLOAD}/${list}0`, `/t/${PAYLOAD}/${list}`]) {
+      expect(parseAppRoute(bad)).toEqual(HOME_ROUTE)
+    }
+  })
+
   it('opens Home for anything else', () => {
     for (const bad of ['', '/item/new', '/item/abc', '/list/abc', '/g/topic', '/l/', '/l/a/b', '/l/a b', '/l/a%2Fb', '/t/../x', '/welcome/start', '/lists/', 'lists', '/l/' + 'a'.repeat(4097), 42, null, undefined]) {
       expect(parseAppRoute(bad)).toEqual(HOME_ROUTE)

@@ -24,7 +24,7 @@ export function MainListRow({ list, liveCount }: { list: SharedList | null; live
       href="#/list/main"
       leading={<Gift aria-hidden="true" />}
       title="Your wishlist"
-      secondary={plural(liveCount, 'wish', 'wishes')}
+      secondary={shared ? `${plural(liveCount, 'wish', 'wishes')} · Shared` : plural(liveCount, 'wish', 'wishes')}
       trailing={shared ? undefined : <StatusPill status="draft" label={list ? listStatusLabel(list) : 'Not shared yet'} />}
     />
   )

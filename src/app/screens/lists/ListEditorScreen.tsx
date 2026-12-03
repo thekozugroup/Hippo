@@ -187,6 +187,8 @@ function CategoryRules({
     )
   }
   const toggle = (list: readonly string[], id: string, on: boolean) => (on ? [...list.filter((x) => x !== id), id] : list.filter((x) => x !== id))
+  // A category the list takes its wishes from cannot also be left out, so "Except" offers the others.
+  const others = categories.filter((c) => !include.includes(c.id))
   return (
     <>
       <CategoryChips
@@ -195,12 +197,14 @@ function CategoryRules({
         selected={include}
         onToggle={(id, on) => onChange({ include: toggle(include, id, on), exclude: on ? exclude.filter((x) => x !== id) : [...exclude] })}
       />
-      <CategoryChips
-        label="Except"
-        categories={categories}
-        selected={exclude}
-        onToggle={(id, on) => onChange({ exclude: toggle(exclude, id, on), include: on ? include.filter((x) => x !== id) : [...include] })}
-      />
+      {others.length > 0 ? (
+        <CategoryChips
+          label="Except"
+          categories={others}
+          selected={exclude}
+          onToggle={(id, on) => onChange({ exclude: toggle(exclude, id, on), include: [...include] })}
+        />
+      ) : null}
     </>
   )
 }
@@ -1144,6 +1148,7 @@ export function ListEditorScreen({ id }: { id?: string }) {
       area="lists"
       width="wide"
       title={list ? list.name : 'List'}
+      occasion={list?.name}
       compactTitle
       intro={list?.eventDate ? <p>{formatEventDate(list.eventDate)}</p> : null}
       back="#/lists"

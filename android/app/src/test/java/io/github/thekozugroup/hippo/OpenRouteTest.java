@@ -25,6 +25,11 @@ public class OpenRouteTest {
     @Test
     public void listAndTransferRoutesPassWithAValidPayload() {
         assertEquals("/l/" + PAYLOAD, OpenRoute.routeOf("hippo://open/l/" + PAYLOAD));
+        String list = "0123456789abcdef0123456789abcdef";
+        assertEquals("/l/" + PAYLOAD + "/" + list, OpenRoute.routeOf("hippo://open/l/" + PAYLOAD + "/" + list));
+        assertEquals("/", OpenRoute.routeOf("hippo://open/l/" + PAYLOAD + "/abc"));
+        assertEquals("/", OpenRoute.routeOf("hippo://open/l/" + PAYLOAD + "/" + list + "/"));
+        assertEquals("/", OpenRoute.routeOf("hippo://open/t/" + PAYLOAD + "/" + list));
         assertEquals("/t/" + PAYLOAD, OpenRoute.routeOf("hippo://open/t/" + PAYLOAD));
     }
 

@@ -12,6 +12,7 @@ import java.util.regex.Pattern;
  * <pre>
  *   /  /wishlist  /lists  /settings   a destination
  *   /l/&lt;payload&gt;                       a shared list
+ *   /l/&lt;payload&gt;/&lt;list&gt;            one list of a shared wishlist (16 bytes hex)
  *   /t/&lt;payload&gt;                       a device link (also the address-change hand-off)
  * </pre>
  *
@@ -27,7 +28,7 @@ final class OpenRoute {
 
     private static final int MAX_CHARS = 8192;
     private static final Pattern ADDRESS = Pattern.compile("(?i)hippo://open(/[^?#]*)?");
-    private static final Pattern PAYLOAD_ROUTE = Pattern.compile("/([lt])/([A-Za-z0-9_-]{1,4096})");
+    private static final Pattern PAYLOAD_ROUTE = Pattern.compile("/(?:t/[A-Za-z0-9_-]{1,4096}|l/[A-Za-z0-9_-]{1,4096}(?:/[0-9a-f]{32})?)");
 
     private OpenRoute() {}
 

@@ -22,7 +22,7 @@ import { SystemBars, SystemBarsStyle, SystemBarType } from '@capacitor/core'
 import { Keyboard } from '@capacitor/keyboard'
 import { SplashScreen } from '@capacitor/splash-screen'
 import { captureShared } from '../core/capture.ts'
-import { appRouteFromOpenUrl, type AppRoute } from '../lib/app-route.ts'
+import { appRouteFromOpenUrl, routePath, type AppRoute } from '../lib/app-route.ts'
 import { appResumed } from '../core/core.ts'
 import { historyIndex, navigate } from '../layout/motionLocation.ts'
 import { isSheetUnderStatusBar, onStatusAreaChange } from '../layout/statusArea.ts'
@@ -171,7 +171,7 @@ async function takeShare(): Promise<void> {
  * history at once); anything not on the list opens Home.
  */
 function openAppRoute(route: AppRoute): void {
-  if (route.kind === 'list') navigate(`/l/${route.payload}`)
+  if (route.kind === 'list') navigate(routePath(route))
   else if (route.kind === 'transfer') {
     holdTransferPayload(route.payload)
     navigate('/move/receive')

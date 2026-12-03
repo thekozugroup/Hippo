@@ -10,6 +10,7 @@
 // The app accepts only these route shapes; anything else opens Home:
 //   /  /wishlist  /lists  /settings      a destination
 //   /l/<payload>                         a shared list (the payload holds the list's key)
+//   /l/<payload>/<list>                  one list of a shared wishlist (16 bytes hex, PROTOCOL.md section 3)
 //   /t/<payload>                         a device link (PROTOCOL.md section 12): the payload holds the
 //                                        secret to every list and to the account. The address-change
 //                                        notice hands a person to the new address with the same link.
@@ -29,7 +30,7 @@ export const APP_HOST = 'open'
 const DESTINATIONS = ['/', '/wishlist', '/lists', '/settings'] as const
 export type Destination = (typeof DESTINATIONS)[number]
 
-export type AppRoute = { kind: 'destination'; path: Destination } | { kind: 'list'; payload: string } | { kind: 'transfer'; payload: string }
+export type AppRoute = { kind: 'destination'; path: Destination } | { kind: 'list'; payload: string; highlight?: string } | { kind: 'transfer'; payload: string }
 
 export const HOME_ROUTE: AppRoute = { kind: 'destination', path: '/' }
 
@@ -44,15 +45,17 @@ function isDestination(path: string): path is Destination {
 export function parseAppRoute(path: unknown): AppRoute {
   if (typeof path !== 'string' || path.length > MAX_URL) return HOME_ROUTE
   if (isDestination(path)) return { kind: 'destination', path }
-  const m = /^\/(l|t)\/([^/?#]*)$/.exec(path)
-  if (m?.[2] && PAYLOAD.test(m[2])) return m[1] === 'l' ? { kind: 'list', payload: m[2] } : { kind: 'transfer', payload: m[2] }
-  return HOME_ROUTE
+  const m = /^\/(l|t)\/([^/?#]*)(?:\/([0-9a-f]{32}))?$/.exec(path)
+  if (!m?.[2] || !PAYLOAD.test(m[2])) return HOME_ROUTE
+  if (m[1] === 't') return m[3] ? HOME_ROUTE : { kind: 'transfer', payload: m[2] }
+  return m[3] ? { kind: 'list', payload: m[2], highlight: m[3] } : { kind: 'list', payload: m[2] }
 }
 
 /** The path for a route, as the router knows it. */
 export function routePath(r: AppRoute): string {
   if (r.kind === 'destination') return r.path
-  return `/${r.kind === 'list' ? 'l' : 't'}/${r.payload}`
+  if (r.kind === 'transfer') return `/t/${r.payload}`
+  return r.highlight ? `/l/${r.payload}/${r.highlight}` : `/l/${r.payload}`
 }
 
 /**

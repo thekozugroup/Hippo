@@ -185,7 +185,7 @@ function useGiverIntro(): [boolean, () => void] {
  * computer, an iPhone or inside the app). The link carries the list's own link payload, built from
  * what this device saved; the page's address (the fallback) holds no secret.
  */
-function OpenListInApp({ topic }: { topic: string }) {
+function OpenListInApp({ topic, highlight }: { topic: string; highlight?: string | undefined }) {
   const core = useCore()
   const [offered] = useState(() => offersOpenInApp(installGuideFor(readInstallEnv(false))))
   const [payload, setPayload] = useState<string | undefined>()
@@ -201,17 +201,20 @@ function OpenListInApp({ topic }: { topic: string }) {
       live = false
     }
   }, [offered, core, topic])
-  return payload ? <OpenInAppLink route={{ kind: 'list', payload }} /> : null
+  return payload ? <OpenInAppLink route={{ kind: 'list', payload, ...(highlight ? { highlight } : {}) }} /> : null
 }
 
-function InviteOthers({ topic, listName }: { topic: string; listName: string }) {
+function InviteOthers({ topic, listName, highlight }: { topic: string; listName: string; highlight?: string | undefined }) {
   const core = useCore()
   const notify = useNotify()
   const canShare = canShareSheet()
 
   const linkFor = async (): Promise<string | null> => {
     const guest = await getGuestList(core.db, topic)
-    return guest ? buildGuestShareLink(guest, shareBaseUrl()) : null
+    if (!guest) return null
+    // From a list opened on its own, the link to pass on is that list's, not the whole wishlist's.
+    const link = buildGuestShareLink(guest, shareBaseUrl())
+    return highlight ? `${link}/${highlight}` : link
   }
 
   const copy = async () => {
@@ -487,13 +490,13 @@ function GiverList({
 
       <GiverRemovedSection view={view} onRequest={setRequest} />
 
-      {meta && view.status !== 'unpublished' ? <InviteOthers topic={view.topic} listName={meta.name} /> : null}
+      {meta && view.status !== 'unpublished' ? <InviteOthers topic={view.topic} listName={own?.name ?? meta.name} highlight={own?.id} /> : null}
 
       <section className="app-stack app-stack--tight giver-footer" aria-label="About this list">
         <p className="app-note giver-privacy">
           <LockKeyhole aria-hidden="true" size={16} /> {OWNER_HIDDEN_NOTE}
         </p>
-        {meta && view.status !== 'unpublished' ? <OpenListInApp topic={view.topic} /> : null}
+        {meta && view.status !== 'unpublished' ? <OpenListInApp topic={view.topic} highlight={own?.id} /> : null}
         {place.canRemove ? (
           <div>
             <Button variant="ghost" size="md" onClick={() => setConfirmForget(true)}>
