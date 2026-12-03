@@ -1,7 +1,7 @@
 // The single Core instance for the running app. `applyRelayOverrideFromUrl`
 // must run before `createCore`, so both happen here, once.
 
-import { applyRelayOverrideFromUrl, createCore, retryPendingSync, TimeSync, type Core } from '../../core/index.ts'
+import { applyRelayOverrideFromUrl, createCore, TimeSync, type Core } from '../../core/index.ts'
 import { startSyncRetry, type SyncRetry } from '../lib/sync-retry.ts'
 import { siteAddress } from '../lib/site-address.ts'
 import { clockFetch, isNativeApp, siteFileFetcher } from '../native/index.ts'
@@ -58,7 +58,14 @@ export function getAppCore(): Core {
     // Finish sending list changes, unpublishes and link cut-offs that no relay
     // has accepted yet: at start, when back online, when the page becomes
     // visible, and on a backoff timer while anything is pending.
-    retry = startSyncRetry(() => retryPendingSync(core))
+    // Lists with rules follow the wishlist; once at start (a change may have been cut short), then
+    // after every change. Sending loads with the first pass, outside the first screen's code.
+    const sending = import('../../core/services/owner-lists.ts')
+    const reconciled = import('../../core/services/list-rules.ts').then((m) => m.reconcileLists(core.db, core.now())).catch(() => [])
+    retry = startSyncRetry(async () => {
+      await reconciled
+      return (await sending).retryPendingSync(core)
+    })
     // Your Hippo account: loads its sync engine only on a signed-in device.
     bootAccount(core)
     // The site's owner: keeps the front page and the passkey lockers current, on a device with a site key.

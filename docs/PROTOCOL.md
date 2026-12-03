@@ -34,7 +34,15 @@ interface SharedList {                 // a list I own
   name: string;
   message?: string;
   eventDate?: string;                  // YYYY-MM-DD
-  itemIds: string[];                   // ordered links into Item (local ids)
+  itemIds: string[];                   // ordered links into Item (local ids); for a list by rule, the
+                                       // resolved membership (kept up to date, see below)
+  main?: true;                         // the wishlist itself (id MAIN_LIST_ID); scope is 'all'
+  scope?: 'all' | 'categories';        // absent: picked by hand (itemIds are the picks)
+  includeCategoryIds?: string[];       // scope 'categories': wishes in any of these
+  excludeCategoryIds?: string[];       // scope 'categories': except wishes in any of these
+  addedItemIds?: string[];             // a list by rule: wishes added by hand on top of the rule
+  leftOutItemIds?: string[];           // a list by rule (the wishlist too): wishes taken off
+  inWishlist?: boolean;                // shown inside the shared wishlist (section 4, highlights)
   showPrices: boolean;
   showNotes: boolean;
   ownerSecretKey: string;              // hex, secp256k1, per list
@@ -77,6 +85,10 @@ interface RetiredList {                // a topic this device no longer owns (ro
 }
 ```
 
+The wishlist is shared as one `SharedList` with `main: true` and the fixed id `MAIN_LIST_ID = 00000000000000000000000000000001`. It is made on demand (a draft until shared), cannot be deleted, and never has a name, date or rule of its own: its scope is `'all'` and only `leftOutItemIds` applies. Only that id may carry `main`.
+
+Membership of a list by rule is resolved by a pure function of the list and the wishes: active (not archived) wishes, for `'categories'` those with a category in `includeCategoryIds` and none in `excludeCategoryIds`, then `addedItemIds` that are active, minus `leftOutItemIds`; ordered by the wish's `createdAt` ascending, then id; at most the 1000 newest. The result is stored in `itemIds`, so everything that reads `itemIds` (publishing, sync between devices, backups) works unchanged. Every device recomputes it after changes to wishes, categories or lists, after account sync, after an import and at start (`reconcileLists`); a published list whose membership changed gets a new `updatedAt` and `syncPending`. Two devices with the same data compute the same `itemIds`.
+
 A cache table stores the latest verified event per `(topic, d-tag)` so giver views work offline and can be re-broadcast. A row may be marked `pending` (my event, no relay accepted it yet) and, for claims, `unsent` (no relay has ever accepted this claim's slot). Retired lists are kept for good, without secrets once cut off, so the device never opens them as a guest (section 10).
 
 ## 2. Keys
@@ -105,11 +117,14 @@ Encryption: XChaCha20-Poly1305 (`@noble/ciphers`) with a random 24-byte nonce. P
 
 ```
 https://<host><base>/#/l/<payload>
+https://<host><base>/#/l/<payload>/<highlight>     // one list inside a shared wishlist (section 4)
 payload = base64url( 0x01 || ownerPubkey(32) || listSecret(32) )            // default relays
 payload = base64url( 0x02 || ownerPubkey(32) || listSecret(32) || utf8(relays joined by ",") )
 ```
 
 `<host><base>` is the address of the Hippo website that made the link. The Android app has no public address of its own (its pages come from `https://localhost` inside the APK), so links it makes use the public website it was built for (`HIPPO_SITE_URL`); the payload is the same. When Android opens such a link in the app, the app reads the payload only from a link to that website, and the same parsing rules apply.
+
+`<highlight>` is the 16-byte hex id of one list inside the wishlist the payload opens (`highlights` in its meta). It is optional; a client that does not know it, or an id the wishlist does not have, opens the whole wishlist. After opening, the remembered address is `#/g/<topic>/<highlight>`.
 
 The payload is in the URL fragment, so it is never sent to the web host. Parsing must reject unknown versions, wrong lengths, non-canonical base64url, payloads over 4,096 characters, an `ownerPubkey` that is not a curve point, and a v2 relay list that is empty, has more than 20 entries, or has any entry that is not a public relay URL.
 
@@ -141,6 +156,17 @@ interface ListMetaPayload {
   showNotes: boolean;
   status: 'published' | 'unpublished';
   updatedAt: number;
+  highlights?: ListHighlight[];   // the wishlist only: lists inside it, at most 24
+}
+
+interface ListHighlight {
+  id: string;                 // 16 bytes hex: HMAC-SHA256(slotKey of this list, local list id), first 16 bytes
+                              // (derived like a shared item id, section 2)
+  name: string;               // max 100
+  eventDate?: string;         // YYYY-MM-DD
+  message?: string;           // max 1000
+  items: string;              // bitmap over this meta's itemIds: bit i is byte i >> 3, mask 1 << (i & 7),
+                              // lowercase hex, exactly 2 * ceil(itemIds.length / 8) characters
 }
 
 interface ItemPayload {
@@ -175,6 +201,8 @@ Unknown payload fields are dropped by validation.
 
 The owner publishes meta and items encrypted with `contentKey`. Removing an item from a list removes its id from `itemIds`; the item event is left to expire (section 10).
 
+Highlights. The shared wishlist's meta carries the lists the owner shows inside it (`inWishlist`, not the wishlist itself), oldest first (`createdAt`, then id), each as a bitmap over the meta's own `itemIds`: a giver needs no other event to show one list. A list with no wish in the wishlist is left out. At most 24 are sent; if the encrypted meta would be over the content limit (section 5), highlights are dropped from the end until it fits. Givers show them as choices on the wishlist and open one on its own from a link that names it (section 3). A highlight's id is derived from the wishlist's slot key, so it changes with the wishlist's link and says nothing about the local list id. A change to a highlight (name, date, message, membership, added or removed) marks the published wishlist `syncPending` (compared with the meta it last published), so it is sent like any other change.
+
 Givers publish claims encrypted with `claimsKey`. A claim is edited by publishing a replacement in the same slot. Withdrawing sets `status: 'withdrawn'`.
 
 ## 5. Validation (receiving side)
@@ -187,7 +215,7 @@ An event is accepted only if all of these hold:
 4. At most one `expiration` tag, and the event has not expired (judged by the corrected clock).
 5. Meta and item events: `pubkey === ownerPubkey`. Anything else in those slots is dropped.
 6. Claim events: any pubkey, but the slot's `claimId` must equal the decrypted `payload.id`; `created_at`, `payload.createdAt` and `payload.updatedAt` may not be more than 10 minutes in the future of the receiving device's corrected clock (section 10, note 13); and a slot once seen from pubkey A is never overwritten by pubkey B (first author owns the slot; ties broken by lower `created_at`, then lower event id). At most 5,000 claim slots are kept per list; new slots beyond that are ignored.
-7. Decryption succeeds with the right key and AAD, and the payload passes schema validation (types, lengths, non-negative integers, known enums, ids are 16 bytes hex). Strings are length-limited in code points: title 200, notes 2000, url 2000, nickname 40, ownerName 40, name 100, message 1000. Quantities are 1 to 9,999; money is at most 10^11 minor units. An item event with empty content is an owner tombstone.
+7. Decryption succeeds with the right key and AAD, and the payload passes schema validation (types, lengths, non-negative integers, known enums, ids are 16 bytes hex). Strings are length-limited in code points: title 200, notes 2000, url 2000, nickname 40, ownerName 40, name 100, message 1000. Quantities are 1 to 9,999; money is at most 10^11 minor units. An item event with empty content is an owner tombstone. A meta's `highlights` is checked as a whole: an array of at most 24 objects, each with a 16-byte hex `id` (no duplicates), a valid `name`, optional `eventDate` and `message` as for the meta, and an `items` bitmap of lowercase hex of exactly the right length for `itemIds`, with no bit set past the last item. If any part fails, `highlights` is dropped and the rest of the meta is kept.
 8. For the same slot and author, the event with the higher `created_at` wins; ties broken by lower event id.
 
 URLs from payloads that are not `http:` or `https:` are dropped during validation, and are only rendered as links or images if their scheme is `http:` or `https:`. Expired events are also removed from the local cache when a list is opened.
@@ -336,6 +364,8 @@ The secret is stored only in the device's database (settings key `account`, neve
 | `site` | `site` | `key` (`{ secretKey, createdAt }`, travelling together) and `front` (ids of lists I own on the front page), section 13 |
 | `passkey` | 16 bytes hex | `label`, `createdAt`, `credentialId`, `prf` (section 13.3) |
 
+A `list` record also carries the fields of lists by rule and the wishlist (`main`, `scope`, `includeCategoryIds`, `excludeCategoryIds`, `addedItemIds`, `leftOutItemIds`, `inWishlist`, section 1). Each is merged on its own like any other field, and every device then recomputes `itemIds` from the rule (`reconcileLists`) and sends what changed. A device on 0.2.x rejects a record with a field it does not know: such a device does not get that list (or the wishlist) until it is updated, and the rest of its sync is unaffected. The wishlist made on two devices before they first synced has the same id and different keys: the record with the newer keys wins as usual; the other device drops its own copy if it was never shared, or, if it was shared, keeps it as an ordinary list (no `main`, not on the wishlist) so its link keeps working.
+
 `site` and `passkey` are new in 0.2.0. A device older than 0.2.0 does not know these types and ignores their events (section 12.5's validation rejects an unknown type), which changes nothing else for it. A device never deletes the `site` record because it has no site key itself (like the profile, it is only ever replaced).
 
 Not synced: theme, install hints, the Android app's site address and shop-page setting, the device id, relay caches, what this device last published as the front page and the lockers.
@@ -451,12 +481,13 @@ The owner's devices keep one addressable event that tells visitors who the owner
 interface FrontPayload {
   v: 1
   ownerName?: string            // max 40 characters, from the profile
-  lists: { name: string; link: string }[]   // at most 20; `link` is a share payload (section 3)
+  lists: { name: string; link: string; highlight?: string }[]   // at most 20; `link` is a share payload (section 3)
   updatedAt: number
 }
 ```
 
-- Only lists the owner turned on ("Show on this site's front page", off by default, per list) that are shared and whose current link a relay accepted are in it. The choice syncs in the `site` record (`front`).
+- `highlight` (optional, 16 bytes hex) names one list inside the wishlist that `link` opens (its id in the meta's `highlights`, section 4): a visitor's front page opens that entry as the list on its own (section 3's `<highlight>`), with a way to the whole wishlist. Its `name` is that list's name. A malformed `highlight` makes the payload invalid, like any other field; clients before it ignore the field (unknown fields are dropped) and open the wishlist. Entries are unique by `link` and `highlight` together.
+- The `site` record's `front` keeps local list ids, the owner's choice ("Show on this site's front page", off by default, per list). Each id is resolved when the front page is written: the wishlist (`main`) is an entry with the wishlist's link, named "<ownerName>’s wishlist" (or "Wishlist"); a list shared with its own link keeps that link; otherwise a list on the wishlist (`inWishlist`, with at least one wish) becomes an entry with the wishlist's link and its `highlight`, if the wishlist is shared. Only a link that is shared and that a relay accepted goes in; an id that resolves to nothing is left out until it does. Turning the switch on for a list on the wishlist shares the wishlist first if it is not; sharing the wishlist from its own page the first time puts it on the front page on an owned site. The choice syncs in the `site` record (`front`).
 - **This is not secrecy.** Anyone can compute the keys from the public owner id; the encryption only keeps relays from indexing list names in plain text. A list on the front page can be opened by anyone who opens the site's address, as the owner was told when turning it on.
 - A browser that has not chosen yet sees a welcome first (the owner's name from the front page, "See the list", and a smaller "Owner sign in"); nothing about claims is fetched or cached until "See the list" (the choice is remembered per browser; a share link opens directly). The owner's own way to sign in therefore never downloads claims.
 - Visitors fetch `{ kinds: [30078], authors: [ownerPubkey], "#t": [topic] }` from the default relays and the device's own, and accept an event only if it passes section 5 rule 1 (shape, fresh copy, signature), is kind 30078 by the owner id, has exactly one `t` and one `d` with the values above, at most one unexpired `expiration`, content within 65,536 characters, decrypts with the slot as associated data, and validates strictly (every list link decodes exactly as a share link). The newest valid event wins (section 5 rule 8). An empty event means "no front page". No relay answering, relays answering with nothing, one list (the list is the page), several (a chooser) and none each have their own screen; the owner sign-in is always offered.

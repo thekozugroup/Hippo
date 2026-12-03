@@ -4,7 +4,7 @@
 // most one leads. Self-contained (its own profiles).
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { animationsDone, need, test, transitionDone } from './harness.mjs'
+import { animationsDone, need, ownLinkButton, test, transitionDone } from './harness.mjs'
 import { addItem, assertNoProblems, skipSetup } from './flows.test.mjs'
 import { deviceUser } from './install.test.mjs'
 
@@ -61,11 +61,12 @@ test(MAKER, async ({ browser, relay, baseUrl, state }) => {
   await addItem(page, baseUrl, { title: 'Linen napkins' })
   await page.goto(baseUrl + '#/list/new')
   await page.getByRole('textbox', { name: 'List name' }).fill('New home')
+  await page.getByRole('radio', { name: 'Picked' }).check()
   await page.getByRole('checkbox', { name: 'Walnut cutting board' }).check()
   await page.getByRole('checkbox', { name: 'Linen napkins' }).check()
   await page.getByRole('button', { name: 'Create list' }).click()
   await page.waitForURL((url) => /^#\/list\/[0-9a-f]{32}$/.test(url.hash))
-  await page.getByRole('button', { name: 'Share list' }).click()
+  await (await ownLinkButton(page)).click()
   await page.getByText('Saved to the sync server.').waitFor()
   state.tg.link = await page.getByRole('textbox', { name: 'Share link' }).inputValue()
 

@@ -38,7 +38,10 @@ export function SetupChecklist({
           secondary: install?.guide.kind === 'in-app' ? `Open Hippo in ${install.guide.realBrowser} first` : 'Opens like an app',
         },
     wishes: { title: 'Add three wishes', secondary: `${Math.min(wishes, CHECKLIST_WISHES)} of ${CHECKLIST_WISHES}`, href: '#/item/new' },
-    share: { title: 'Share your list', secondary: 'Friends get a private link', href: draft ? `#/list/${draft.id}` : '#/list/new' },
+    // A list made during setup and not shared yet is shared from its page (with the wishlist).
+    share: draft
+      ? { title: 'Share your list', secondary: 'Friends get a private link', href: `#/list/${draft.id}` }
+      : { title: 'Share your wishlist', secondary: 'Friends get a private link', href: '#/list/main' },
     recovery: { title: 'Save your recovery code', secondary: 'Signs you in on other devices', href: '#/account/code' },
     claim: { title: 'Set your owner id', secondary: 'On your site, then redeploy', href: '#/owner/claim' },
     passkey: { title: 'Add a passkey', secondary: 'Sign in on a new browser', href: '#/owner/passkeys' },

@@ -10,6 +10,7 @@ import {
   markSeen,
   type ClaimPayload,
   type ClaimRow,
+  type GiverHighlight,
   type GiverListSession,
   type GiverListView,
 } from '../../../core/index.ts'
@@ -25,7 +26,7 @@ import { canShareSheet, haptic, shareSheet } from '../../native/index.ts'
 import { formatEventDate, plural, possessive } from '../../lib/format.ts'
 import { ClaimSheet, type SheetRequest } from './ClaimSheet.tsx'
 import { GiverItemCard, MyGiftLine } from './GiverItemCard.tsx'
-import { actionErrorMessage, claimResultMessage, describeRow, isCounted, itemHeadingId, OWNER_HIDDEN_NOTE, requestItemId } from './giverText.ts'
+import { actionErrorMessage, claimResultMessage, describeRow, isCounted, itemHeadingId, orderHighlights, OWNER_HIDDEN_NOTE, requestItemId, todayIso } from './giverText.ts'
 import { offersOpenInApp } from '../../pwa/open-in-app.ts'
 import { OpenInAppLink } from '../../pwa/OpenInAppLink.tsx'
 import { installGuideFor, readInstallEnv } from '../../pwa/guide.ts'
@@ -249,7 +250,56 @@ function InviteOthers({ topic, listName }: { topic: string; listName: string }) 
   )
 }
 
-function GiverList({ session, view }: { session: GiverListSession; view: GiverListView }) {
+/** The lists inside a shared wishlist, as one row of chips: "All wishes" first. */
+function HighlightChips({ highlights, selected, onSelect }: { highlights: GiverHighlight[]; selected: string | undefined; onSelect: (id: string | undefined) => void }) {
+  const [today] = useState(todayIso)
+  return (
+    <div className="app-chips giver-lists" role="group" aria-label="Lists">
+      <Chip selected={selected === undefined} onClick={() => onSelect(undefined)}>
+        All wishes
+      </Chip>
+      {orderHighlights(highlights, today).map((h) => (
+        <Chip key={h.id} selected={selected === h.id} onClick={() => onSelect(h.id)}>
+          {h.name}
+        </Chip>
+      ))}
+    </div>
+  )
+}
+
+const CHIP_KEY = 'hippo:giver-chip:'
+
+/** The chip chosen on a shared wishlist, kept for the browser tab so a reload keeps it. */
+function readChip(topic: string): string | undefined {
+  try {
+    return globalThis.sessionStorage?.getItem(CHIP_KEY + topic) ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+function writeChip(topic: string, id: string | undefined): void {
+  try {
+    if (id) globalThis.sessionStorage?.setItem(CHIP_KEY + topic, id)
+    else globalThis.sessionStorage?.removeItem(CHIP_KEY + topic)
+  } catch {
+    // Not kept: the choice still holds on this screen.
+  }
+}
+
+function GiverList({
+  session,
+  view,
+  dedicated,
+  showAll,
+}: {
+  session: GiverListSession
+  view: GiverListView
+  /** One list inside a shared wishlist, opened from its own link: the dedicated view. */
+  dedicated: string | undefined
+  /** The way from the dedicated view to the whole wishlist: an address, or an action on the front page. */
+  showAll: { href: string } | { onClick: () => void }
+}) {
   const core = useCore()
   const notify = useNotify()
   const [, navigate] = useLocation()
@@ -265,7 +315,19 @@ function GiverList({ session, view }: { session: GiverListSession; view: GiverLi
   if (!request && cardsView !== view) setCardsView(view)
   const cards = request ? cardsView : view
   const meta = view.meta
-  const available = view.items.filter((v) => v.state.status === 'available' || v.state.status === 'partial').length
+  // A list inside a shared wishlist, opened from its link: only its wishes, under its name, date
+  // and message. An id the wishlist does not have (an old link) shows the whole wishlist.
+  const own = view.highlights.find((h) => h.id === dedicated)
+  // The whole wishlist: a chip per list inside it, chosen on the screen (kept for the tab).
+  const [chip, setChip] = useState(() => readChip(view.topic))
+  const choose = (id: string | undefined) => {
+    setChip(id)
+    writeChip(view.topic, id)
+  }
+  const chosen = own ?? view.highlights.find((h) => h.id === chip)
+  const inChosen = chosen ? new Set(chosen.itemIds) : undefined
+  const visible = (items: GiverListView['items']) => (inChosen ? items.filter((v) => inChosen.has(v.item.id)) : items)
+  const available = visible(view.items).filter((v) => v.state.status === 'available' || v.state.status === 'partial').length
   const myActive = new Set<string>()
   for (const v of view.items) if (v.state.rows.some((r) => r.mine)) myActive.add(v.item.id)
   for (const r of view.removedItemsWithMyClaims) myActive.add(r.itemId)
@@ -312,12 +374,16 @@ function GiverList({ session, view }: { session: GiverListSession; view: GiverLi
     }
   }
 
-  const title = meta?.name ?? (view.status === 'loading' ? 'Opening list…' : 'Shared list')
+  const title = own?.name ?? meta?.name ?? (view.status === 'loading' ? 'Opening list…' : 'Shared list')
+  const eventDate = chosen ? chosen.eventDate : meta?.eventDate
+  const message = chosen ? chosen.message : meta?.message
+  // A wishlist's name already says whose it is.
+  const ownerLine = meta?.ownerName && (own || meta.name !== `${possessive(meta.ownerName)} wishlist`) ? `${possessive(meta.ownerName)} list` : undefined
   const intro = meta ? (
     <>
-      {meta.ownerName ? <p className="giver-owner">{`${possessive(meta.ownerName)} list`}</p> : null}
-      {meta.eventDate ? <p className="giver-date">{formatEventDate(meta.eventDate)}</p> : null}
-      {meta.message ? <p className="giver-message">{meta.message}</p> : null}
+      {ownerLine ? <p className="giver-owner">{ownerLine}</p> : null}
+      {eventDate ? <p className="giver-date">{formatEventDate(eventDate)}</p> : null}
+      {message ? <p className="giver-message">{message}</p> : null}
     </>
   ) : null
 
@@ -327,6 +393,7 @@ function GiverList({ session, view }: { session: GiverListSession; view: GiverLi
       title={title}
       compactTitle
       intro={intro}
+      {...(meta ? { occasion: chosen?.name ?? meta.name } : {})}
       {...(place.back ? { back: place.back.href, backLabel: place.back.label } : {})}
       busy={view.status === 'loading' && !meta}
       actions={
@@ -342,6 +409,10 @@ function GiverList({ session, view }: { session: GiverListSession; view: GiverLi
         ) : undefined
       }
     >
+      {meta && view.status !== 'unpublished' && !own && view.highlights.length > 0 ? (
+        <HighlightChips highlights={view.highlights} selected={chosen?.id} onSelect={choose} />
+      ) : null}
+
       {view.status === 'offline' ? <ConnectionBanner hasList={meta !== null} onRetry={() => session.retryNow()} /> : null}
 
       {showIntro && meta && view.status !== 'unpublished' ? (
@@ -379,15 +450,15 @@ function GiverList({ session, view }: { session: GiverListSession; view: GiverLi
         <section className="app-stack" aria-labelledby="giver-items">
           <div className="app-row app-row--between">
             <h2 id="giver-items" className="app-section-title" tabIndex={-1}>
-              Wishes
+              {chosen && !own ? chosen.name : 'Wishes'}
             </h2>
             <span className="app-note">{`${available} still open`}</span>
           </div>
-          {view.items.length === 0 ? (
+          {visible(view.items).length === 0 ? (
             <p className="app-note">Nothing on this list yet. Check back later.</p>
           ) : (
             <div className="giver-items motion-reveal">
-              {cards.items.map((v) => (
+              {visible(cards.items).map((v) => (
                 <GiverItemCard
                   key={v.item.id}
                   view={v}
@@ -398,6 +469,19 @@ function GiverList({ session, view }: { session: GiverListSession; view: GiverLi
               ))}
             </div>
           )}
+          {own ? (
+            <p>
+              {'href' in showAll ? (
+                <a className="app-text-link" href={showAll.href}>
+                  See the whole wishlist
+                </a>
+              ) : (
+                <button type="button" className="app-text-link giver-all-link" onClick={showAll.onClick}>
+                  See the whole wishlist
+                </button>
+              )}
+            </p>
+          ) : null}
         </section>
       ) : null}
 
@@ -445,10 +529,14 @@ function GiverList({ session, view }: { session: GiverListSession; view: GiverLi
   )
 }
 
-function GiverReady({ session }: { session: GiverListSession }) {
+function GiverReady({ session, highlight, routed }: { session: GiverListSession; highlight: string | undefined; routed: boolean }) {
   const view = useGiverView(session)
+  // On the front page there is no address of its own: "See the whole wishlist" switches in place.
+  const [whole, setWhole] = useState(false)
   if (!view) return null
-  return <GiverList session={session} view={view} />
+  const dedicated = routed || !whole ? highlight : undefined
+  const showAll = routed ? { href: `#/g/${session.topic}` } : { onClick: () => setWhole(true) }
+  return <GiverList key={dedicated ?? ''} session={session} view={view} dedicated={dedicated} showAll={showAll} />
 }
 
 function Opening() {
@@ -524,23 +612,28 @@ function Problem({ problem }: { problem: GiverProblem }) {
  * `#/l/<payload>`: adds the list, then replaces this history entry with
  * `#/g/<topic>` so the link's secret leaves the address bar and history.
  */
-export function GiverLinkScreen({ payload }: { payload: string }) {
+export function GiverLinkScreen({ payload, highlight }: { payload: string; highlight?: string }) {
   const state = useAddGuestLink(payload)
   const [, navigate] = useLocation()
   const done = useRef(false)
   useEffect(() => {
     if (state.kind !== 'added' || done.current) return
     done.current = true
-    navigate(`/g/${state.topic}`, { replace: true })
-  }, [state, navigate])
+    const part = highlight && /^[0-9a-f]{32}$/.test(highlight) ? `/${highlight}` : ''
+    navigate(`/g/${state.topic}${part}`, { replace: true })
+  }, [state, navigate, highlight])
   if (state.kind === 'opening' || state.kind === 'added') return <Opening />
   return <Problem problem={state} />
 }
 
-/** `#/g/<topic>`: a remembered list shared with me. */
-export function GiverScreen({ topic }: { topic: string }) {
+/**
+ * `#/g/<topic>`: a remembered list shared with me; `#/g/<topic>/<id>` opens one of the lists inside
+ * a shared wishlist on its own (the dedicated view). On the front page (`routed` false) the
+ * dedicated view comes from the page's entry and "See the whole wishlist" switches in place.
+ */
+export function GiverScreen({ topic, highlight, routed = true }: { topic: string; highlight?: string; routed?: boolean }) {
   const state = useGiverSession(topic)
-  if (state.kind === 'ready') return <GiverReady key={state.session.topic} session={state.session} />
+  if (state.kind === 'ready') return <GiverReady key={state.session.topic} session={state.session} highlight={highlight} routed={routed} />
   if (state.kind === 'opening') return <Opening />
   return <Problem problem={state} />
 }

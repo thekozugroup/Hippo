@@ -2,7 +2,7 @@
 // profiles; later tests build on earlier ones through `state.o`.
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { animationsDone, need, test, transitionDone } from './harness.mjs'
+import { animationsDone, need, ownLinkButton, test, transitionDone } from './harness.mjs'
 import { assertNoProblems, newUser } from './flows.test.mjs'
 
 const { AxeBuilder } = createRequire(import.meta.url)('@axe-core/playwright')
@@ -105,8 +105,9 @@ test('setup: a new owner answers each step with the keyboard and lands on Home w
   await page.getByRole('link', { name: /Wool scarf/ }).waitFor()
   await page.getByRole('link', { name: /Birthday 2027/ }).click()
   await h1(page, 'Birthday 2027').waitFor()
-  await page.getByRole('button', { name: 'Share list' }).waitFor() // a draft
-  assert.equal(await page.getByRole('checkbox', { name: 'Wool scarf' }).isChecked(), true)
+  await page.getByRole('button', { name: 'Share this list' }).waitFor() // not shared yet
+  // The list made in setup takes every wish, so the wish is on it.
+  await page.getByRole('button', { name: 'Take Wool scarf off this list' }).waitFor()
   // Back from Home never returns into setup.
   await page.goBack()
   await page.waitForURL(/#\/$/)
@@ -116,7 +117,7 @@ test('setup: a new owner answers each step with the keyboard and lands on Home w
   // Share it for the giver tests.
   await page.goto(baseUrl + '#/lists')
   await page.getByRole('link', { name: /Birthday 2027/ }).click()
-  await page.getByRole('button', { name: 'Share list' }).click()
+  await (await ownLinkButton(page)).click()
   state.o.link = await page.getByRole('textbox', { name: 'Share link' }).inputValue()
 
   // Dark theme scan of the steps, through the replay in Settings.

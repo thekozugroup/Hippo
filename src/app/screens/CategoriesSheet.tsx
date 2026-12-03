@@ -11,12 +11,14 @@ import {
   type Category,
 } from '../../core/index.ts'
 import { useCore } from '../core/context.ts'
+import { resyncLists } from '../lib/sync.ts'
 import { useCategories } from '../core/data.ts'
 import { useNotify } from '../core/notify.ts'
 import './CategoriesSheet.css'
 
 function CategoryRow({ category, index, total, all }: { category: Category; index: number; total: number; all: Category[] }) {
-  const { db } = useCore()
+  const core = useCore()
+  const { db } = core
   const notify = useNotify()
   const [name, setName] = useState(category.name)
   // The name as this field loaded it: a rename elsewhere replaces an untouched field, and only a
@@ -75,8 +77,15 @@ function CategoryRow({ category, index, total, all }: { category: Category; inde
 
   const remove = () =>
     once(async () => {
-      await deleteCategory(db, category.id)
+      await deleteCategory(db, category.id, core.now())
       notify(`Deleted ${category.name}. Its wishes stay.`)
+      // Lists by category that changed with it update for friends.
+      const due = (await db.sharedLists.toArray()).filter((l) => l.status === 'published' && l.syncPending === true)
+      resyncLists(
+        core,
+        due.map((l) => l.id),
+        notify,
+      )
     }, `Could not delete ${category.name}. Please try again.`)
 
   return (

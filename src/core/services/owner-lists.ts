@@ -20,7 +20,7 @@ import { getSettings } from '../db/settings.ts'
 import { HippoError } from '../errors.ts'
 import { SchemaError, isObject, readOptionalDate, readOptionalString, readString } from '../model/guards.ts'
 import { LIMITS } from '../model/limits.ts'
-import type { Item, ItemPayload, ListMetaPayload, RetiredList, SharedList } from '../model/types.ts'
+import type { Item, ItemPayload, ListMetaPayload, ListScope, RetiredList, SharedList } from '../model/types.ts'
 import { parseListMetaPayload, tryParse } from '../model/validate.ts'
 import {
   buildItemEvent,
@@ -37,23 +37,54 @@ import type { NostrEvent, PublishResult } from '../transport/types.ts'
 import type { CoreDeps } from './deps.ts'
 import { OwnerChannel } from './owner-channel.ts'
 import { serialize, stableStringify } from './util.ts'
+import {
+  MAIN_LIST_ID,
+  MAIN_LIST_NAME,
+  isMainList,
+  isRuleList,
+  mainMetaPayload,
+  metaPayloadFor,
+  reconcileLists,
+  resolveListItemIds,
+} from './list-rules.ts'
+
+export { metaPayloadFor }
 
 export interface SharedListInput {
   name: string
   message?: string
   eventDate?: string
+  /** Picks, for a list picked by hand (no `scope`). */
   itemIds?: string[]
   showPrices?: boolean
   showNotes?: boolean
+  /** Absent: picked by hand (`itemIds`). */
+  scope?: ListScope
+  includeCategoryIds?: string[]
+  excludeCategoryIds?: string[]
+  addedItemIds?: string[]
+  leftOutItemIds?: string[]
+  inWishlist?: boolean
 }
 
 export type SharedListPatch = {
   name?: string
   message?: string | null
   eventDate?: string | null
+  /** Picks; only for a list picked by hand. */
   itemIds?: string[]
   showPrices?: boolean
   showNotes?: boolean
+  /**
+   * Switches how wishes are chosen. From picked to a rule, the picks become `addedItemIds`; to
+   * picked (`null`), the current wishes become the picks and the rule fields are cleared.
+   */
+  scope?: ListScope | null
+  includeCategoryIds?: string[]
+  excludeCategoryIds?: string[]
+  addedItemIds?: string[]
+  leftOutItemIds?: string[]
+  inWishlist?: boolean
 }
 
 export interface PublishedEventReport {
@@ -76,8 +107,46 @@ function invalidInput(e: unknown): never {
   throw e
 }
 
+function idSet(ids: readonly string[], path: string, max: number): string[] {
+  const out = [...new Set(ids)]
+  if (out.length > max) throw new SchemaError(path, `more than ${max} entries`)
+  return out
+}
+
+/** Fields the main list never takes: it is the whole wishlist, named after its owner. */
+const MAIN_FIXED: readonly (keyof SharedListPatch)[] = ['name', 'eventDate', 'itemIds', 'scope', 'includeCategoryIds', 'excludeCategoryIds', 'addedItemIds', 'inWishlist']
+
 function applyListPatch(list: SharedList, patch: SharedListPatch): void {
   try {
+    if (isMainList(list)) {
+      const bad = MAIN_FIXED.find((k) => patch[k] !== undefined)
+      if (bad) throw new SchemaError(bad, 'not used by the main list')
+    }
+    if (patch.scope !== undefined) {
+      if (patch.scope === null) {
+        if (isRuleList(list)) {
+          // Back to picked: what the list holds now becomes the picks.
+          delete list.scope
+          delete list.includeCategoryIds
+          delete list.excludeCategoryIds
+          delete list.addedItemIds
+          delete list.leftOutItemIds
+        }
+      } else {
+        // From picked: the picks stay on the list as wishes added on top of the rule.
+        if (!isRuleList(list)) list.addedItemIds = [...list.itemIds]
+        list.scope = patch.scope
+      }
+    }
+    if (patch.itemIds !== undefined) {
+      if (isRuleList(list)) throw new SchemaError('itemIds', 'a list with a rule takes addedItemIds and leftOutItemIds')
+      list.itemIds = idSet(patch.itemIds, 'itemIds', LIMITS.itemIds)
+    }
+    if (patch.includeCategoryIds !== undefined) list.includeCategoryIds = idSet(patch.includeCategoryIds, 'includeCategoryIds', LIMITS.categories)
+    if (patch.excludeCategoryIds !== undefined) list.excludeCategoryIds = idSet(patch.excludeCategoryIds, 'excludeCategoryIds', LIMITS.categories)
+    if (patch.addedItemIds !== undefined) list.addedItemIds = idSet(patch.addedItemIds, 'addedItemIds', LIMITS.itemIds)
+    if (patch.leftOutItemIds !== undefined) list.leftOutItemIds = idSet(patch.leftOutItemIds, 'leftOutItemIds', LIMITS.wishes)
+    if (patch.inWishlist !== undefined) list.inWishlist = patch.inWishlist
     if (patch.name !== undefined) list.name = readString(patch.name.trim(), 'name', LIMITS.name, 1)
     if (patch.message !== undefined) {
       const m = patch.message === null ? undefined : readOptionalString(patch.message.trim(), 'message', LIMITS.message)
@@ -88,11 +157,6 @@ function applyListPatch(list: SharedList, patch: SharedListPatch): void {
       const d = patch.eventDate === null || patch.eventDate === '' ? undefined : readOptionalDate(patch.eventDate, 'eventDate')
       if (d) list.eventDate = d
       else delete list.eventDate
-    }
-    if (patch.itemIds !== undefined) {
-      const ids = [...new Set(patch.itemIds)]
-      if (ids.length > LIMITS.itemIds) throw new SchemaError('itemIds', `more than ${LIMITS.itemIds} items`)
-      list.itemIds = ids
     }
     if (patch.showPrices !== undefined) list.showPrices = patch.showPrices
     if (patch.showNotes !== undefined) list.showNotes = patch.showNotes
@@ -107,6 +171,10 @@ export async function relaysForNewList(db: HippoDb): Promise<string[]> {
   return s.relays ?? [...DEFAULT_RELAYS]
 }
 
+/**
+ * Makes a list. Without `scope` it is picked by hand (`itemIds`); with one it follows the rule and
+ * its `itemIds` are worked out at once.
+ */
 export async function createSharedList(deps: CoreDeps, input: SharedListInput): Promise<SharedList> {
   const now = deps.now()
   const list: SharedList = {
@@ -122,9 +190,52 @@ export async function createSharedList(deps: CoreDeps, input: SharedListInput): 
     createdAt: now,
     updatedAt: now,
   }
-  applyListPatch(list, input)
+  const { scope, ...rest } = input
+  if (scope !== undefined && input.itemIds !== undefined) throw new HippoError('invalid-input', 'a list with a rule takes addedItemIds')
+  applyListPatch(list, rest)
+  if (scope !== undefined) list.scope = scope
   await deps.db.sharedLists.add(list)
-  return list
+  if (!isRuleList(list) && !list.inWishlist) return list
+  await reconcileLists(deps.db, deps.now())
+  return (await deps.db.sharedLists.get(list.id)) ?? list
+}
+
+/**
+ * The main list, the whole wishlist (`MAIN_LIST_ID`), made on first use as a draft. Two devices of
+ * one account that make it end up with one record (account sync merges by id).
+ */
+export async function ensureMainList(deps: Pick<CoreDeps, 'db' | 'now'>): Promise<SharedList> {
+  const existing = await deps.db.sharedLists.get(MAIN_LIST_ID)
+  if (existing) return existing
+  const relays = await relaysForNewList(deps.db)
+  return deps.db.transaction('rw', deps.db.items, deps.db.sharedLists, async () => {
+    const again = await deps.db.sharedLists.get(MAIN_LIST_ID)
+    if (again) return again
+    const now = deps.now()
+    const list: SharedList = {
+      id: MAIN_LIST_ID,
+      name: MAIN_LIST_NAME,
+      main: true,
+      scope: 'all',
+      itemIds: [],
+      showPrices: true,
+      showNotes: true,
+      ownerSecretKey: generateSigningKey(),
+      listSecret: generateListSecret(),
+      relays,
+      status: 'draft',
+      createdAt: now,
+      updatedAt: now,
+    }
+    list.itemIds = resolveListItemIds(list, await deps.db.items.toArray())
+    await deps.db.sharedLists.add(list)
+    return list
+  })
+}
+
+/** The main list if it was made, else undefined (it is made on first use, `ensureMainList`). */
+export async function getMainList(db: HippoDb): Promise<SharedList | undefined> {
+  return db.sharedLists.get(MAIN_LIST_ID)
 }
 
 async function requireList(db: HippoDb, id: string): Promise<SharedList> {
@@ -135,7 +246,7 @@ async function requireList(db: HippoDb, id: string): Promise<SharedList> {
 
 /** Changes the list locally. Call `syncList` afterwards to republish a published list. */
 export async function updateSharedList(deps: CoreDeps, id: string, patch: SharedListPatch): Promise<SharedList> {
-  return deps.db.transaction('rw', deps.db.sharedLists, async () => {
+  const updated = await deps.db.transaction('rw', deps.db.sharedLists, async () => {
     const list = await requireList(deps.db, id)
     applyListPatch(list, patch)
     list.updatedAt = Math.max(deps.now(), list.updatedAt + 1)
@@ -143,12 +254,37 @@ export async function updateSharedList(deps: CoreDeps, id: string, patch: Shared
     await deps.db.sharedLists.put(list)
     return list
   })
+  // Rules may change what the list holds, and the shared wishlist shows the lists inside it.
+  const changed = await reconcileLists(deps.db, deps.now())
+  return changed.includes(id) ? ((await deps.db.sharedLists.get(id)) ?? updated) : updated
+}
+
+/**
+ * Puts a wish on a list: a pick on a list picked by hand, else a wish added on top of the rule
+ * (and no longer left out). The main list takes it by no longer leaving it out.
+ */
+export async function addWishToList(deps: CoreDeps, listId: string, itemId: string): Promise<SharedList> {
+  const list = await requireList(deps.db, listId)
+  if (!isRuleList(list)) return updateSharedList(deps, listId, { itemIds: [...list.itemIds.filter((x) => x !== itemId), itemId] })
+  const patch: SharedListPatch = { leftOutItemIds: (list.leftOutItemIds ?? []).filter((x) => x !== itemId) }
+  if (!isMainList(list)) patch.addedItemIds = [...(list.addedItemIds ?? []).filter((x) => x !== itemId), itemId]
+  return updateSharedList(deps, listId, patch)
+}
+
+/** Takes a wish off a list: unpicked, or left out of a list with a rule (the main list included). */
+export async function removeWishFromList(deps: CoreDeps, listId: string, itemId: string): Promise<SharedList> {
+  const list = await requireList(deps.db, listId)
+  if (!isRuleList(list)) return updateSharedList(deps, listId, { itemIds: list.itemIds.filter((x) => x !== itemId) })
+  const patch: SharedListPatch = { leftOutItemIds: [...(list.leftOutItemIds ?? []).filter((x) => x !== itemId), itemId] }
+  if (!isMainList(list) && list.addedItemIds?.includes(itemId)) patch.addedItemIds = list.addedItemIds.filter((x) => x !== itemId)
+  return updateSharedList(deps, listId, patch)
 }
 
 export async function getSharedList(db: HippoDb, id: string): Promise<SharedList | undefined> {
   return db.sharedLists.get(id)
 }
 
+/** Every list I own, the main list included (newest first). */
 export async function listSharedLists(db: HippoDb): Promise<SharedList[]> {
   const all = await db.sharedLists.toArray()
   return all.sort((a, b) => b.createdAt - a.createdAt)
@@ -190,23 +326,6 @@ export function itemPayloadFor(item: Item, list: Pick<SharedList, 'showPrices' |
   if (item.imageUrl) p.imageUrl = item.imageUrl
   if (item.price && list.showPrices) p.price = { ...item.price }
   if (item.notes && list.showNotes) p.notes = item.notes
-  return p
-}
-
-/** `sharedItemIds` are the live items' shared ids, in list order. */
-export function metaPayloadFor(list: SharedList, sharedItemIds: string[], ownerName?: string): ListMetaPayload {
-  const p: ListMetaPayload = {
-    v: 1,
-    name: list.name,
-    itemIds: sharedItemIds,
-    showPrices: list.showPrices,
-    showNotes: list.showNotes,
-    status: 'published',
-    updatedAt: list.updatedAt,
-  }
-  if (list.message) p.message = list.message
-  if (list.eventDate) p.eventDate = list.eventDate
-  if (ownerName) p.ownerName = ownerName
   return p
 }
 
@@ -299,7 +418,10 @@ async function syncPublished(deps: CoreDeps, ctx: OwnerContext, list: SharedList
     await publishIfChanged(itemSlot(topic, sharedId), itemPayloadFor(item, list, sharedId), 'item')
   }
   const { ownerName } = await getSettings(deps.db)
-  await publishIfChanged(metaSlot(topic), metaPayloadFor(list, sharedIds, ownerName), 'meta')
+  const meta = isMainList(list)
+    ? mainMetaPayload(list, items.map((i) => i.id), await deps.db.sharedLists.toArray(), ownerName)
+    : metaPayloadFor(list, sharedIds, ownerName)
+  await publishIfChanged(metaSlot(topic), meta, 'meta')
   return out
 }
 
@@ -346,9 +468,13 @@ export function syncList(deps: CoreDeps, listId: string, options: { force?: bool
   })
 }
 
-/** Syncs every published list that links the item. Call after creating, editing, archiving or deleting it. */
+/**
+ * Syncs every published list that links the item, and every other published list waiting to be
+ * sent (a wish can join or leave lists with rules, and the lists inside the shared wishlist). Call
+ * after creating, editing, archiving or deleting it.
+ */
 export async function syncListsForItem(deps: CoreDeps, itemId: string): Promise<SyncReport[]> {
-  const lists = await findListsContainingItem(deps.db, itemId)
+  const lists = (await deps.db.sharedLists.toArray()).filter((l) => l.status === 'published' && (l.itemIds.includes(itemId) || l.syncPending === true))
   return Promise.all(lists.map((l) => syncList(deps, l.id)))
 }
 
@@ -608,12 +734,15 @@ export function rotateList(deps: CoreDeps, listId: string): Promise<{ list: Shar
 export function deleteSharedList(deps: CoreDeps, listId: string): Promise<SyncReport | null> {
   return serialize(lockKey(deps, listId), async () => {
     const list = await requireList(deps.db, listId)
+    if (isMainList(list)) throw new HippoError('invalid-input', 'the wishlist cannot be deleted; stop sharing it instead')
     const retired = await retiredRecordFor(deps, list, 'deleted')
     await deps.db.transaction('rw', deps.db.sharedLists, deps.db.retiredLists, async () => {
       // Keep an older rotation record for the same topic if there is one.
       if (!(await deps.db.retiredLists.get(retired.topic))) await deps.db.retiredLists.put(retired)
       await deps.db.sharedLists.delete(listId)
     })
+    // The shared wishlist may have shown it.
+    await reconcileLists(deps.db, deps.now())
     if (!retired.pending) {
       await deleteCachedTopic(deps.db, retired.topic)
       return null

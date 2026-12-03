@@ -14,7 +14,7 @@ import { Check, Copy, Download, ExternalLink, KeyRound, LogIn, Pencil, Plus, Ref
 import { BottomSheet, Button, EmptyState, LinkButton, List, ListRow, SectionHeader, Skeleton, StepScreen, TextField, TwoTone } from '../../ui/index.ts'
 import { addGuestListFromLink, isHippoError, watchTransfer, type OutgoingTransfer } from '../../core/index.ts'
 import { encodeOwnerId } from '../../core/owner/owner-id.ts'
-import { fetchFrontPage, type FrontPayload } from '../../core/owner/front-page.ts'
+import { fetchFrontPage, type FrontList, type FrontPayload } from '../../core/owner/front-page.ts'
 import { ownerRelays } from '../../core/owner/owner-sync.ts'
 import { addPasskey, claimSite, lockEveryoneOut, removePasskey, replaceOwnerId } from '../../core/owner/service.ts'
 import { SITE_KEY_LOST_KEY } from '../../core/owner/owner-state.ts'
@@ -116,7 +116,10 @@ function FrontFooter() {
   )
 }
 
-type FrontState = { kind: 'loading' } | { kind: 'offline' } | { kind: 'none' } | { kind: 'found'; payload: FrontPayload } | { kind: 'single'; topic: string; ownerName?: string } | { kind: 'broken' }
+type FrontState = { kind: 'loading' } | { kind: 'offline' } | { kind: 'none' } | { kind: 'found'; payload: FrontPayload } | { kind: 'single'; topic: string; highlight?: string; ownerName?: string } | { kind: 'broken' }
+
+/** One entry on the front page: a list's link, or the wishlist's link and one list inside it. */
+const entryKey = (l: FrontList): string => (l.highlight ? `${l.link}/${l.highlight}` : l.link)
 
 /** Fetches the front page and, for a single list, adds it as a list shared with this device. */
 async function readFront(core: ReturnType<typeof useCore>): Promise<FrontState> {
@@ -127,8 +130,14 @@ async function readFront(core: ReturnType<typeof useCore>): Promise<FrontState> 
   if (got.kind !== 'found') return { kind: got.kind }
   if (got.payload.lists.length !== 1) return { kind: 'found', payload: got.payload }
   try {
-    const g = await addGuestListFromLink(core, got.payload.lists[0]?.link ?? '')
-    return { kind: 'single', topic: g.topic, ...(got.payload.ownerName ? { ownerName: got.payload.ownerName } : {}) }
+    const only = got.payload.lists[0]
+    const g = await addGuestListFromLink(core, only?.link ?? '')
+    return {
+      kind: 'single',
+      topic: g.topic,
+      ...(only?.highlight ? { highlight: only.highlight } : {}),
+      ...(got.payload.ownerName ? { ownerName: got.payload.ownerName } : {}),
+    }
   } catch {
     return { kind: 'broken' }
   }
@@ -156,12 +165,13 @@ export function FrontPageScreen() {
     setAttempt((n) => n + 1)
   }
 
-  const open = async (link: string) => {
+  const open = async (entry: FrontList) => {
     if (opening) return
-    setOpening(link)
+    setOpening(entryKey(entry))
     try {
-      const g = await addGuestListFromLink(core, link)
-      navigate(`/g/${g.topic}`)
+      const g = await addGuestListFromLink(core, entry.link)
+      // A list inside the shared wishlist opens on its own, like its own link does.
+      navigate(`/g/${g.topic}${entry.highlight ? `/${entry.highlight}` : ''}`)
     } catch {
       setOpening(null)
       setState({ kind: 'broken' })
@@ -174,7 +184,7 @@ export function FrontPageScreen() {
     return (
       <GiverPlaceContext value={{ canRemove: false, footer: <FrontFooter /> }}>
         <Suspense fallback={<Loading title="Opening list…" />}>
-          <GiverScreen topic={state.topic} />
+          <GiverScreen topic={state.topic} highlight={state.highlight} routed={false} />
         </Suspense>
       </GiverPlaceContext>
     )
@@ -191,7 +201,7 @@ export function FrontPageScreen() {
           ) : (
             <List aria-label="Lists on this site">
               {state.payload.lists.map((l) => (
-                <ListRow key={l.link} onClick={() => void open(l.link)} title={l.name} secondary={opening === l.link ? 'Opening…' : 'Open the list'} leading={<Users aria-hidden="true" />} />
+                <ListRow key={entryKey(l)} onClick={() => void open(l)} title={l.name} secondary={opening === entryKey(l) ? 'Opening…' : 'Open the list'} leading={<Users aria-hidden="true" />} />
               ))}
             </List>
           )}

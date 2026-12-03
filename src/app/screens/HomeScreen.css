@@ -22,7 +22,7 @@
   .home-layout > :not(.home-layout__main) {
     grid-column: 2;
   }
-  /* "Share a list" alone (Add a wish is in the side navigation): as wide as its label. */
+  /* "Share your wishlist" alone (Add a wish is in the side navigation): as wide as its label. */
   .home-layout__main > .app-row--fill > * {
     flex: 0 1 auto;
     min-width: 14rem;

@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react'
 import { Plus } from 'lucide-react'
 import { useLocation } from 'wouter'
-import { Button, EmptyState, IconLink, LinkButton, List, SectionHeader, Skeleton, TextField, TwoTone } from '../../../ui/index.ts'
-import { useGuestLists, useItems, useSharedLists } from '../../core/data.ts'
+import { Button, IconLink, LinkButton, List, SectionHeader, Skeleton, TextField } from '../../../ui/index.ts'
+import { useGuestLists, useItems, useMainList, useSharedLists } from '../../core/data.ts'
 import { AppScreen } from '../../layout/AppScreen.tsx'
-import { GuestListRow, OwnedListRow } from './ListRows.tsx'
+import { GuestListRow, MainListRow, OwnedListRow } from './ListRows.tsx'
 import { payloadFromPastedLink } from '../../lib/site-address.ts'
 import { isNativeApp } from '../../native/platform.ts'
 
@@ -53,10 +53,13 @@ function OpenFromLink() {
 
 export function ListsScreen() {
   const lists = useSharedLists()
+  const main = useMainList()
   const guests = useGuestLists()
   const items = useItems()
   const live = new Set((items ?? []).map((i) => i.id))
   const hasLists = (lists?.length ?? 0) > 0
+  // Before it is first shared the wishlist has no list of its own yet: it holds every wish.
+  const wishlistCount = main ? main.itemIds.filter((id) => live.has(id)).length : live.size
 
   return (
     <AppScreen
@@ -65,22 +68,32 @@ export function ListsScreen() {
       title="Lists"
       // With no lists yet, the empty state below offers the same action, so the icon is left out.
       actions={hasLists ? <IconLink href="#/list/new" variant="frost" aria-label="Make a list" icon={<Plus />} /> : undefined}
-      busy={lists === undefined || guests === undefined}
+      busy={lists === undefined || guests === undefined || main === undefined}
     >
+      <section aria-labelledby="lists-wishlist" className="app-stack">
+        <SectionHeader title={<span id="lists-wishlist">Your wishlist</span>} />
+        {main === undefined || items === undefined ? (
+          <Skeleton height={64} shape="tile" />
+        ) : (
+          <List layout="cards">
+            <MainListRow list={main} liveCount={wishlistCount} />
+          </List>
+        )}
+      </section>
+
       <section aria-labelledby="lists-mine" className="app-stack">
-        <SectionHeader title={<span id="lists-mine">Your lists</span>} />
+        <SectionHeader title={<span id="lists-mine">Lists</span>} />
         {lists === undefined ? (
           <Skeleton height={64} shape="tile" />
         ) : lists.length === 0 ? (
-          <EmptyState
-            title={<TwoTone muted="No lists yet." bright="Make one for your next occasion." />}
-            description="Pick wishes for an occasion, then send the link."
-            action={
-              <LinkButton href="#/list/new" variant="primary" icon={<Plus />}>
+          <>
+            <p className="app-note">A list groups some of your wishes for one occasion, like a birthday.</p>
+            <div>
+              <LinkButton href="#/list/new" variant="secondary" icon={<Plus />}>
                 Make a list
               </LinkButton>
-            }
-          />
+            </div>
+          </>
         ) : (
           <List layout="cards">
             {lists.map((l) => (

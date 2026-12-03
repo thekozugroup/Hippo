@@ -1,7 +1,7 @@
 import { Plus, Share2 } from 'lucide-react'
 import { BigValue, LinkButton, List, ListRow, MoneyText, SectionHeader, Skeleton, Thumb, TwoTone } from '../../ui/index.ts'
 import { useCore } from '../core/context.ts'
-import { useAccountFlags, useGuestLists, useItems, useSettings, useSharedLists } from '../core/data.ts'
+import { useAccountFlags, useGuestLists, useItems, useMainList, useSettings, useSharedLists } from '../core/data.ts'
 import { AppScreen } from '../layout/AppScreen.tsx'
 import { setupChecklist } from '../core/onboarding.ts'
 import { useInstallGuide } from '../pwa/useInstall.ts'
@@ -40,6 +40,7 @@ export function HomeScreen() {
   const core = useCore()
   const items = useItems()
   const lists = useSharedLists()
+  const main = useMainList()
   const guests = useGuestLists()
   const settings = useSettings()
   const account = useAccountFlags()
@@ -48,7 +49,6 @@ export function HomeScreen() {
   const empty = !loading && count === 0
   const recent = [...(items ?? [])].sort((a, b) => b.createdAt - a.createdAt).slice(0, RECENT_SHOWN)
   const liveIds = new Set((items ?? []).map((i) => i.id))
-  const shareHref = lists && lists.length > 0 ? '#/lists' : '#/list/new'
   const { guide, installedHere } = useInstallGuide()
   // On Android, Chrome can say whether Hippo is already installed here (pwa/open-in-app.ts).
   const here = useInstalledHere(offersOpenInApp(guide))
@@ -70,7 +70,7 @@ export function HomeScreen() {
           stored: settings.onboarding,
           hiddenAt: settings.seen.setupChecklist,
           wishes: count,
-          sharedLists: (lists ?? []).filter((l) => l.status === 'published').length,
+          sharedLists: [...(lists ?? []), ...(main ? [main] : [])].filter((l) => l.status === 'published').length,
           recoverySaved: account?.codeSaved === true,
           // Only phones and tablets are asked to install; the Android app is already installed.
           install: { possible: guide.canInstall && guide.handheld && !isNativeApp(), done: installed },
@@ -118,8 +118,8 @@ export function HomeScreen() {
             Add a wish
           </LinkButton>
           {count > 0 ? (
-            <LinkButton href={shareHref} variant="secondary" icon={<Share2 />} fullWidth>
-              Share a list
+            <LinkButton href="#/list/main" variant="secondary" icon={<Share2 />} fullWidth>
+              Share your wishlist
             </LinkButton>
           ) : null}
         </div>

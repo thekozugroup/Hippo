@@ -156,8 +156,11 @@ export function WebLinkLookupSection() {
   )
 }
 
-/** On the list page, for the site's owner: whether this list is on the site's front page (off by default). */
-export function FrontPageSwitch({ listId, shared }: { listId: string; shared: boolean }) {
+/**
+ * On the list page, for the site's owner: whether this list is on the site's front page (off by
+ * default). `prepare` runs before turning it on (a list on the wishlist shares the wishlist first).
+ */
+export function FrontPageSwitch({ listId, shared, prepare }: { listId: string; shared: boolean; prepare?: () => Promise<boolean> }) {
   const core = useCore()
   const notify = useNotify()
   const role = useSiteRole()
@@ -171,6 +174,10 @@ export function FrontPageSwitch({ listId, shared }: { listId: string; shared: bo
   const change = async (next: boolean) => {
     setPending(next)
     try {
+      if (next && prepare && !(await prepare())) {
+        setPending(null)
+        return
+      }
       await setOnFrontPage(core.db, listId, next)
       notify(next ? `Anyone who opens ${host} can now see this list.` : 'Off the front page. The link still works.')
       // The stored value takes over once the change has gone through.
@@ -183,7 +190,7 @@ export function FrontPageSwitch({ listId, shared }: { listId: string; shared: bo
   return (
     <Switch
       label="Show on this site's front page"
-      description={`Anyone who opens ${host} can see it, without a link.${shared ? '' : ' Shows once the list is shared.'}`}
+      description={`Anyone who opens ${host} can see it, without a link.${shared ? '' : prepare ? ' Turning this on shares your wishlist.' : ' Shows once the list is shared.'}`}
       checked={pending ?? on}
       onChange={(e) => void change(e.target.checked)}
       data-testid="front-page-switch"

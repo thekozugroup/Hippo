@@ -1,17 +1,31 @@
+import { Gift } from 'lucide-react'
 import { ListRow, StatusPill, Thumb } from '../../../ui/index.ts'
 import type { GuestListSummary, SharedList } from '../../../core/index.ts'
-import { formatEventDate, listStatusLabel, plural } from '../../lib/format.ts'
+import { formatEventDate, listPlaceLabel, listStatusLabel, plural } from '../../lib/format.ts'
 
-/** A list I own. Shared is the normal state, so only "Not shared yet" and "Sharing stopped" get a pill. Never shows claim state (FR-17). */
+/** A list I made. Never shows claim state (FR-17). */
 export function OwnedListRow({ list, liveCount }: { list: SharedList; liveCount: number }) {
-  const shared = list.status === 'published' && !list.linkPending
   return (
     <ListRow
       href={`#/list/${list.id}`}
       leading={<Thumb name={list.name} size="sm" />}
       title={list.name}
-      secondary={[plural(liveCount, 'wish', 'wishes'), list.eventDate ? formatEventDate(list.eventDate) : null].filter(Boolean).join(' · ')}
-      trailing={shared ? undefined : <StatusPill status="draft" label={listStatusLabel(list)} />}
+      secondary={[plural(liveCount, 'wish', 'wishes'), list.eventDate ? formatEventDate(list.eventDate) : null, listPlaceLabel(list)].filter(Boolean).join(' · ')}
+      trailing={list.status === 'unpublished' ? <StatusPill status="draft" label="Sharing stopped" /> : undefined}
+    />
+  )
+}
+
+/** The wishlist itself: every wish, shared through one link. Shown before it is first shared, too. */
+export function MainListRow({ list, liveCount }: { list: SharedList | null; liveCount: number }) {
+  const shared = list?.status === 'published' && !list.linkPending
+  return (
+    <ListRow
+      href="#/list/main"
+      leading={<Gift aria-hidden="true" />}
+      title="Your wishlist"
+      secondary={plural(liveCount, 'wish', 'wishes')}
+      trailing={shared ? undefined : <StatusPill status="draft" label={list ? listStatusLabel(list) : 'Not shared yet'} />}
     />
   )
 }

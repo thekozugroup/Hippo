@@ -27,6 +27,7 @@ import { HIPPO_KIND } from '../protocol/slots.ts'
 import type { CoreDeps } from '../services/deps.ts'
 import { LINK_PREVIEW_SETTING_KEY } from '../services/link-preview.ts'
 import { primeOwnerCache, retiredRecordFor } from '../services/owner-lists.ts'
+import { isMainList, reconcileLists } from '../services/list-rules.ts'
 import { isOwnListIdentity } from '../services/ownership.ts'
 import { collectEvents } from '../transport/collect.ts'
 import type { NostrEvent, Transport, Unsubscribe } from '../transport/types.ts'
@@ -333,6 +334,14 @@ async function applyList(ctx: ApplyContext, id: string, s: RecordState): Promise
     const retired: RetiredList | undefined = await db.retiredLists.get(localTopic)
     if (prev.includes(localTopic) || retired?.listId === id) {
       if (!retired) await db.retiredLists.put(await retiredRecordFor(ctx.deps, local, 'rotated'))
+    } else if (isMainList(local)) {
+      // Two devices made the main list before they synced: one record wins (the merge is the same
+      // everywhere). A draft has no link to keep; a shared one stays as an ordinary list with its
+      // own link, so that link keeps working.
+      if (local.status !== 'draft') {
+        const { main: _m, ...rest } = local
+        await db.sharedLists.put({ ...rest, id: randomId(), inWishlist: false })
+      }
     } else {
       await db.sharedLists.put({ ...local, id: randomId() })
     }
@@ -556,6 +565,9 @@ export async function runAccountSync(deps: CoreDeps, options: RunOptions = {}): 
     return { state: 'replaced', pending: false, applied: 0, published: 0 }
   }
   const { applied, primeLists } = await mergePass(deps, { keys, device, bySlot, initial: st.needsMerge === true, full: full && answered })
+  // Wishes, categories or rules came from another device: lists with rules follow. What this
+  // changes is a local change, stamped and sent by the next pass (two devices agree, so it settles).
+  if (applied > 0 && (await reconcileLists(deps.db, deps.now())).length > 0) await mergePass(deps, { keys, device, bySlot: new Map(), initial: false, full: false })
   const pub = await publishPending(deps, keys, transport)
 
   const patch: Partial<AccountState> = {}

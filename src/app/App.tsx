@@ -449,8 +449,8 @@ export function Routes() {
         <Route path="/lists">{() => <OwnerOnly><ListsScreen /></OwnerOnly>}</Route>
         <Route path="/list/new">{() => <OwnerOnly><ListEditorScreen /></OwnerOnly>}</Route>
         <Route path="/list/:id">{(p) => <OwnerOnly><ListEditorScreen id={p.id} /></OwnerOnly>}</Route>
-        <Route path="/l/:payload">{(p) => <GiverLinkScreen payload={p.payload} />}</Route>
-        <Route path="/g/:topic">{(p) => <GiverScreen topic={p.topic} />}</Route>
+        <Route path="/l/:payload/:highlight?">{(p) => <GiverLinkScreen payload={p.payload} {...(p.highlight ? { highlight: p.highlight } : {})} />}</Route>
+        <Route path="/g/:topic/:highlight?">{(p) => <GiverScreen topic={p.topic} {...(p.highlight ? { highlight: p.highlight } : {})} />}</Route>
         <Route path="/settings">{() => <OwnerOnly><SettingsScreen /></OwnerOnly>}</Route>
         <Route path="/welcome/:step">{(p) => <OwnerOnly><OnboardingScreen step={p.step} /></OwnerOnly>}</Route>
         <Route path="/existing">{() => <OwnerOnly><ExistingScreen /></OwnerOnly>}</Route>

@@ -69,3 +69,10 @@
   gap: var(--sp-2);
   margin-block-end: calc(-1 * var(--sp-2));
 }
+
+/* The lists a wish is on, as toggles that wrap. */
+.item-lists {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}

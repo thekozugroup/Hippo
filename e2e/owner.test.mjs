@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
-import { animationsDone, need, ROOT, test, transitionDone } from './harness.mjs'
+import { animationsDone, need, ownLinkButton, ROOT, test, transitionDone } from './harness.mjs'
 import { addItem, assertNoProblems, card, newUser } from './flows.test.mjs'
 import { createRequire } from 'node:module'
 
@@ -300,9 +300,10 @@ test('owner: the front page shows chosen lists; visitors claim and chip in but c
   await addItem(page, L, { title: 'Wool blanket', price: '120', contrib: true })
   await page.goto(L + '#/list/new')
   await page.getByRole('textbox', { name: 'List name' }).fill('Winter wishes')
+  await page.getByRole('radio', { name: 'Picked' }).check()
   for (const t of ['Tea set', 'Wool blanket']) await page.getByRole('checkbox', { name: t }).check()
   await page.getByRole('button', { name: 'Create list' }).click()
-  await page.getByRole('button', { name: 'Share list' }).click()
+  await (await ownLinkButton(page)).click()
   await page.getByRole('textbox', { name: 'Share link' }).waitFor({ timeout: 20000 })
   const listUrl = page.url()
   // Off by default, with what it means said plainly.
@@ -370,9 +371,10 @@ test('owner: the front page shows chosen lists; visitors claim and chip in but c
   // A second list on the front page: visitors choose.
   await page.goto(L + '#/list/new')
   await page.getByRole('textbox', { name: 'List name' }).fill('Birthday ideas')
+  await page.getByRole('radio', { name: 'Picked' }).check()
   await page.getByRole('checkbox', { name: 'Tea set' }).check()
   await page.getByRole('button', { name: 'Create list' }).click()
-  await page.getByRole('button', { name: 'Share list' }).click()
+  await (await ownLinkButton(page)).click()
   await page.getByRole('textbox', { name: 'Share link' }).waitFor({ timeout: 20000 })
   const secondUrl = page.url()
   let before = frontEvents()

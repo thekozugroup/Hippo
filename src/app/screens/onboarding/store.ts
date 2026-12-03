@@ -2,7 +2,7 @@
 // database transaction keyed on the stored progress, so setup open in two
 // tabs (or a double press) creates one list and one wish, never two.
 
-import { createItem, createSharedList, getItem, getSettings, getSharedList, setOnboarding, updateItem, updateSharedList, type Core, type HippoDb } from '../../../core/index.ts'
+import { addWishToList, createItem, createSharedList, getItem, getSettings, getSharedList, setOnboarding, updateItem, updateSharedList, type Core, type HippoDb } from '../../../core/index.ts'
 import { toStored, type Flow } from '../../core/onboarding.ts'
 import type { WishDraft } from './flow.ts'
 
@@ -19,10 +19,16 @@ export async function persistFlow(db: HippoDb, f: Flow, now: number): Promise<vo
   })
 }
 
-/** The setup list: updated when setup made one already (in this tab or another), else created. Returns its id. */
+/** Every table a change to wishes or lists touches: lists by rule are brought up to date with it. */
+const tablesOf = (db: HippoDb) => [db.items, db.categories, db.sharedLists, db.events, db.settings]
+
+/**
+ * The setup list: updated when setup made one already (in this tab or another), else created as a
+ * list of every wish, shown on the wishlist. Returns its id.
+ */
 export async function ensureSetupList(core: Core, f: Flow, fields: { name: string; eventDate: string }): Promise<string> {
   const { db } = core
-  return db.transaction('rw', [db.sharedLists, db.settings], async () => {
+  return db.transaction('rw', tablesOf(db), async () => {
     const stored = (await getSettings(db)).onboarding
     for (const id of [f.listId, stored?.listId]) {
       if (id && (await getSharedList(db, id))) {
@@ -31,16 +37,16 @@ export async function ensureSetupList(core: Core, f: Flow, fields: { name: strin
         return id
       }
     }
-    const list = await createSharedList(core, { name: fields.name, ...(fields.eventDate ? { eventDate: fields.eventDate } : {}) })
+    const list = await createSharedList(core, { name: fields.name, scope: 'all', inWishlist: true, ...(fields.eventDate ? { eventDate: fields.eventDate } : {}) })
     await setOnboarding(db, toStored({ ...f, listId: list.id, ...(stored?.itemId && !f.itemId ? { itemId: stored.itemId } : {}) }, core.now()))
     return list.id
   })
 }
 
-/** The setup wish, likewise; it is also put on the setup list. */
+/** The setup wish, likewise; it is also on the setup list (a list of every wish has it already). */
 export async function ensureSetupWish(core: Core, f: Flow, draft: WishDraft): Promise<{ itemId: string; created: boolean }> {
   const { db } = core
-  return db.transaction('rw', [db.items, db.sharedLists, db.settings], async () => {
+  return db.transaction('rw', tablesOf(db), async () => {
     const stored = (await getSettings(db)).onboarding
     const listId = f.listId ?? stored?.listId
     let itemId: string | undefined
@@ -58,7 +64,7 @@ export async function ensureSetupWish(core: Core, f: Flow, draft: WishDraft): Pr
     }
     await setOnboarding(db, toStored({ ...f, itemId, ...(listId ? { listId } : {}) }, core.now()))
     const list = listId ? await getSharedList(db, listId) : undefined
-    if (list && !list.itemIds.includes(itemId)) await updateSharedList(core, list.id, { itemIds: [...list.itemIds, itemId] })
+    if (list && !list.itemIds.includes(itemId)) await addWishToList(core, list.id, itemId)
     return { itemId, created }
   })
 }

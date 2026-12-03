@@ -23,6 +23,8 @@ import { buildFrontEvent, buildFrontTombstone, type FrontPayload } from './front
 import { buildLockerEvent, buildLockerTombstone, fetchLockerEvent, isOwnLocker, lockerPublic } from './locker.ts'
 import { FRONT_CLEANUP_KEY, FRONT_STATE_KEY, LOCKER_CLEANUP_KEY, LOCKER_STATE_KEY } from './owner-state.ts'
 import { getSiteKey, type SiteKey } from './site-key.ts'
+import { highlightIdFor, isMainList, mainListName, MAIN_LIST_ID } from '../services/list-rules.ts'
+import type { SharedList } from '../model/types.ts'
 import { listPasskeys } from './passkeys.ts'
 
 /** Where the owner publishes: the default relays always (visitors look there), plus any set in Settings. */
@@ -59,23 +61,39 @@ function due(p: Published | undefined, hash: string, nowMs: number): boolean {
   return p.expiresAt === undefined || p.expiresAt - Math.floor(nowMs / 1000) < REFRESH_BEFORE_EXPIRY
 }
 
-/** What the front page should say now: the owner's name and the chosen lists that are shared. */
+/** The share link's payload of a published list. */
+function linkOf(l: SharedList): string {
+  return encodeSharePayload({
+    ownerPubkey: publicKeyOf(l.ownerSecretKey),
+    listSecret: l.listSecret,
+    ...(sameRelaySet(l.relays, DEFAULT_RELAYS) ? {} : { relays: [...l.relays] }),
+  })
+}
+
+/** Shared, and its current link accepted by a relay: its link works for visitors. */
+const linkWorks = (l: SharedList): boolean => l.status === 'published' && !l.linkPending
+
+/**
+ * What the front page should say now: the owner's name and the chosen lists that are shared. Each
+ * chosen id is resolved here (PROTOCOL.md section 13.2): the wishlist is itself; a list shared on its
+ * own keeps its own link; a list shown on the shared wishlist becomes the wishlist's link with that
+ * list's id in `highlight`. A chosen list that is none of these is left out until it is.
+ */
 export async function frontPayloadFor(db: HippoDb, site: SiteKey, now: number): Promise<FrontPayload> {
   const settings = await getSettings(db)
   const lists = await db.sharedLists.bulkGet(site.front)
+  const main = await db.sharedLists.get(MAIN_LIST_ID)
   const out: FrontPayload = { v: 1, lists: [], updatedAt: now }
   if (settings.ownerName) out.ownerName = settings.ownerName
   for (const l of lists) {
-    // Only a list that is shared and whose current link a relay accepted: its link works for visitors.
-    if (!l || l.status !== 'published' || l.linkPending) continue
-    out.lists.push({
-      name: l.name,
-      link: encodeSharePayload({
-        ownerPubkey: publicKeyOf(l.ownerSecretKey),
-        listSecret: l.listSecret,
-        ...(sameRelaySet(l.relays, DEFAULT_RELAYS) ? {} : { relays: [...l.relays] }),
-      }),
-    })
+    if (!l) continue
+    if (isMainList(l)) {
+      if (linkWorks(l)) out.lists.push({ name: mainListName(settings.ownerName), link: linkOf(l) })
+    } else if (linkWorks(l)) {
+      out.lists.push({ name: l.name, link: linkOf(l) })
+    } else if (l.inWishlist && l.itemIds.length > 0 && main && linkWorks(main)) {
+      out.lists.push({ name: l.name, link: linkOf(main), highlight: highlightIdFor(main, l.id) })
+    }
   }
   return out
 }

@@ -11,7 +11,8 @@ import { openDb } from '../db/schema.ts'
 import { setOwnerName } from '../db/settings.ts'
 import { HIPPO_KIND } from '../protocol/slots.ts'
 import { exportData, importData, parseExportFile } from '../services/backup.ts'
-import { createSharedList, publishList } from '../services/owner-lists.ts'
+import { createSharedList, ensureMainList, publishList } from '../services/owner-lists.ts'
+import { highlightIdFor } from '../services/list-rules.ts'
 import { createItem } from '../services/wishlist.ts'
 import { testClock, testDevice } from '../testing/fixtures.ts'
 import { MemoryNetwork } from '../transport/memory.ts'
@@ -22,7 +23,7 @@ import { parseSiteConfig, resolveOwner, SiteConfigError } from './site-config.ts
 import { acceptFrontEvent, buildFrontEvent, fetchFrontPage, frontKeys, parseFrontPayload } from './front-page.ts'
 import { acceptLockerEvent, buildLockerEvent, fetchLocker, lockerFromPrf, lockerPublic, openSealedJson, PRF_SALT, sealJson } from './locker.ts'
 import { FRONT_STATE_KEY, LOCKER_STATE_KEY } from './owner-state.ts'
-import { runOwnerSync } from './owner-sync.ts'
+import { frontPayloadFor, runOwnerSync } from './owner-sync.ts'
 import { addPasskey, claimSite, openLocker, peekAccountSite, removePasskey, replaceOwnerId, signInAsOwner } from './service.ts'
 import { getSiteKey, sanitizeSiteKey, setOnFrontPage } from './site-key.ts'
 import { listPasskeys, renamePasskey } from './passkeys.ts'
@@ -231,6 +232,56 @@ describe('front page', () => {
     expect((await owner.db.settings.get(FRONT_STATE_KEY))?.value).not.toEqual(before)
     const after = await fetchFrontPage(visitor.transports([]), site.pubkey, visitor.now, 60)
     expect(after.kind === 'found' && after.payload.lists).toEqual([])
+  })
+
+  it('resolves each chosen list: the wishlist, a list with its own link, a list inside the wishlist', async () => {
+    const net = new MemoryNetwork()
+    const clock = testClock()
+    const owner = testDevice(net, clock, 'owner')
+    await setOwnerName(owner.db, 'Michael')
+    const site = await claimSite(owner)
+    const item = await createItem(owner.db, { title: 'Hippo' }, owner.now())
+    const inside = await createSharedList(owner, { name: 'Birthday', scope: 'all', inWishlist: true })
+    const own = await createSharedList(owner, { name: 'Christmas', itemIds: [item.id] })
+    await publishList(owner, own.id)
+    await setOnFrontPage(owner.db, inside.id, true)
+    await setOnFrontPage(owner.db, own.id, true)
+    // The wishlist is not shared yet: the list inside it waits.
+    await runOwnerSync(owner)
+    let got = await fetchFrontPage(owner.transports([]), site.pubkey, owner.now, 60)
+    expect(got.kind === 'found' && got.payload.lists.map((l) => l.name)).toEqual(['Christmas'])
+
+    const main = await ensureMainList(owner)
+    await publishList(owner, main.id)
+    await setOnFrontPage(owner.db, main.id, true)
+    clock.advance(2000)
+    await runOwnerSync(owner)
+    got = await fetchFrontPage(owner.transports([]), site.pubkey, owner.now, 60)
+    expect(got.kind).toBe('found')
+    if (got.kind !== 'found') return
+    const [birthday, christmas, wishlist] = got.payload.lists
+    expect(birthday?.name).toBe('Birthday')
+    expect(birthday?.highlight).toBe(highlightIdFor(main, inside.id))
+    expect(wishlist).toEqual({ name: 'Michael’s wishlist', link: birthday?.link })
+    expect(christmas?.highlight).toBeUndefined()
+    expect(christmas?.link).not.toBe(birthday?.link)
+  })
+
+  it('validates the highlight of a front page entry', async () => {
+    const net = new MemoryNetwork()
+    const owner = testDevice(net, testClock(), 'owner')
+    const list = await createSharedList(owner, { name: 'A' })
+    await publishList(owner, list.id)
+    await claimSite(owner)
+    await setOnFrontPage(owner.db, list.id, true)
+    await runOwnerSync(owner)
+    const link = (await frontPayloadFor(owner.db, (await getSiteKey(owner.db))!, 1)).lists[0]?.link ?? ''
+    const h = 'ab'.repeat(16)
+    expect(parseFrontPayload({ v: 1, lists: [{ name: 'a', link, highlight: h }], updatedAt: 1 })?.lists).toEqual([{ name: 'a', link, highlight: h }])
+    expect(parseFrontPayload({ v: 1, lists: [{ name: 'a', link }, { name: 'b', link, highlight: h }, { name: 'c', link, highlight: h }], updatedAt: 1 })?.lists).toHaveLength(2)
+    for (const bad of ['ab', 'AB'.repeat(16), 'zz'.repeat(16), 7, null]) {
+      expect(parseFrontPayload({ v: 1, lists: [{ name: 'a', link, highlight: bad }], updatedAt: 1 })).toBeNull()
+    }
   })
 
   it('a draft list or one whose link no relay accepted is never on it', async () => {

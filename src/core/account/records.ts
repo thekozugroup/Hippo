@@ -43,7 +43,11 @@ export const SITE_ID = 'site'
 export const RECORD_FIELDS: Record<RecordType, readonly string[]> = {
   wish: ['title', 'url', 'imageUrl', 'price', 'quantity', 'importance', 'notes', 'categoryIds', 'allowContributions', 'createdAt', 'updatedAt', 'archivedAt'],
   category: ['name', 'emoji', 'order'],
-  list: ['name', 'message', 'eventDate', 'itemIds', 'showPrices', 'showNotes', 'keys', 'relays', 'status', 'createdAt', 'updatedAt', 'publishedAt', 'prev'],
+  list: [
+    'name', 'message', 'eventDate', 'itemIds', 'showPrices', 'showNotes', 'keys', 'relays', 'status', 'createdAt', 'updatedAt', 'publishedAt', 'prev',
+    // A list's rules. Devices on 0.2.x reject a list record that carries any of these (unknown fields reject a record).
+    'main', 'scope', 'includeCategoryIds', 'excludeCategoryIds', 'addedItemIds', 'leftOutItemIds', 'inWishlist',
+  ],
   retired: ['ownerPubkey', 'listId', 'reason', 'retiredAt', 'pending'],
   guest: ['ownerPubkey', 'listSecret', 'relays', 'identity', 'nickname', 'hiddenAt', 'claimTitles'],
   profile: ['ownerName', 'linkPreview', 'relays', 'setupDone', 'recoverySavedAt'],

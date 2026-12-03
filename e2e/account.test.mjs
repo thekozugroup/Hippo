@@ -4,7 +4,7 @@
 // the account screens go to HIPPO_SHOTS when set.
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
-import { animationsDone, test } from './harness.mjs'
+import { animationsDone, ownLinkButton, test } from './harness.mjs'
 import { addItem, assertNoProblems, newUser } from './flows.test.mjs'
 
 const h1 = (page, name) => page.getByRole('heading', { level: 1, name })
@@ -64,6 +64,7 @@ test('account: set up on one origin, sign in on another with the recovery code, 
   await addItem(a.page, baseUrl, { title: 'Cotton apron' })
   await a.page.goto(baseUrl + '#/list/new')
   await a.page.getByRole('textbox', { name: 'List name' }).fill('Housewarming')
+  await a.page.getByRole('radio', { name: 'Picked' }).check()
   await a.page.getByRole('checkbox', { name: 'Blue teapot' }).check()
   await a.page.getByRole('button', { name: 'Create list' }).click()
   await a.page.waitForURL((url) => /^#\/list\/[0-9a-f]{32}$/.test(url.hash))
@@ -157,9 +158,10 @@ test('account: a giver opening a shared list sees nothing about accounts or reco
   await addItem(owner.page, baseUrl, { title: 'Garden hose' })
   await owner.page.goto(baseUrl + '#/list/new')
   await owner.page.getByRole('textbox', { name: 'List name' }).fill('Spring')
+  await owner.page.getByRole('radio', { name: 'Picked' }).check()
   await owner.page.getByRole('checkbox', { name: 'Garden hose' }).check()
   await owner.page.getByRole('button', { name: 'Create list' }).click()
-  await owner.page.getByRole('button', { name: 'Share list' }).click()
+  await (await ownLinkButton(owner.page)).click()
   await owner.page.getByText('Saved to the sync server.').waitFor()
   const link = await owner.page.getByRole('textbox', { name: 'Share link' }).inputValue()
 

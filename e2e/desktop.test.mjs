@@ -3,7 +3,7 @@
 // and axe on every screen at 1440 wide in both themes. Self-contained (its own profiles).
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { animationsDone, need, test, transitionDone } from './harness.mjs'
+import { animationsDone, need, ownLinkButton, test, transitionDone } from './harness.mjs'
 import { assertNoProblems } from './flows.test.mjs'
 import { deviceUser } from './install.test.mjs'
 
@@ -87,16 +87,13 @@ test('desktop owner: setup (slide only on step 1), wishes from the sidebar, a li
   await h1(page, 'Christmas 2026').waitFor()
   // A list's page is in the Lists area.
   assert.equal(await sidebar(page).getByRole('link', { name: 'Lists' }).getAttribute('aria-current'), 'page')
-  for (const t of ['Espresso machine', 'Wool socks', 'Board game night']) {
-    await page.getByRole('checkbox', { name: t }).click()
-    await page.waitForFunction((n) => document.querySelectorAll('.list-picker input:checked').length >= n, 1)
-  }
-  await page.waitForFunction(() => document.querySelectorAll('.list-picker input:checked').length === 3)
-  // Sharing and details beside the wish picker.
+  // The list made during setup takes every wish.
+  for (const t of ['Espresso machine', 'Wool socks', 'Board game night']) await page.getByRole('button', { name: `Take ${t} off this list` }).waitFor()
+  // Sharing and details beside the wishes.
   const share = await page.getByRole('heading', { name: 'Sharing' }).boundingBox()
   const picker = await page.locator('.list-editor__wishes').boundingBox()
   assert.ok(picker.x > share.x + share.width, 'the picker is beside sharing')
-  await page.getByRole('button', { name: 'Share list' }).click()
+  await (await ownLinkButton(page)).click()
   state.d.link = await page.getByRole('textbox', { name: 'Share link' }).inputValue()
   assertNoProblems(u.problems)
 })

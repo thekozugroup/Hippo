@@ -13,6 +13,7 @@ import { HippoError } from '../errors.ts'
 import { SchemaError, readArray, readObject, readTimestamp } from '../model/guards.ts'
 import type { Category, GuestList, Item, RetiredList, SharedList } from '../model/types.ts'
 import { parseCategory, parseGuestList, parseItem, parseRetiredList, parseSharedList } from '../model/validate.ts'
+import { reconcileLists } from './list-rules.ts'
 import { getSiteKey, putSiteKey, readFrontIds, siteKeyFrom } from '../owner/site-key.ts'
 
 export const EXPORT_FORMAT = 'hippo-export'
@@ -250,8 +251,11 @@ export async function importData(
       if (options.mode === 'replace') {
         // Remember owned lists that the file drops, so FR-25 still holds for them.
         const fileSecrets = new Set(file.sharedLists.map((l) => l.listSecret))
+        // The wishlist (main list) cannot be deleted: a file without one keeps this device's.
+        const keepMain = file.sharedLists.some((l) => l.main === true) ? undefined : localShared.find((l) => l.main === true)
+        if (keepMain) sharedIn = [...sharedIn, keepMain]
         for (const l of localShared) {
-          if (fileSecrets.has(l.listSecret)) continue
+          if (fileSecrets.has(l.listSecret) || l === keepMain) continue
           const topic = topicForSecret(l.listSecret)
           if (keptRetired.some((r) => r.topic === topic)) continue
           keptRetired.push({ topic, ownerPubkey: publicKeyOf(l.ownerSecretKey), listId: l.id, reason: 'deleted', retiredAt: now })
@@ -273,7 +277,7 @@ export async function importData(
       }
 
       // FR-25 across the device and the file.
-      const finalShared = options.mode === 'replace' ? sharedIn : [...localShared, ...sharedIn]
+      const finalShared: SharedList[] = options.mode === 'replace' ? sharedIn : [...localShared, ...sharedIn]
       const finalGuests = options.mode === 'replace' ? guestsIn : [...localGuests, ...guestsIn]
       const owned = ownedBy(finalShared, [...keptRetired, ...retiredIn])
       try {
@@ -313,6 +317,8 @@ export async function importData(
       }
     },
   )
+  // Lists with rules (and the wishlist) follow the wishes that came in.
+  await reconcileLists(db, now)
   return {
     items: file.items.length,
     categories: file.categories.length,

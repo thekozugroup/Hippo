@@ -1,5 +1,7 @@
 // Private wishlist: items and categories (PRD 4.1). Local only; callers
-// republish affected shared lists via owner-lists `syncListsForItem`.
+// republish affected shared lists via owner-lists `syncListsForItem`. Every
+// change ends with `reconcileLists`, so lists with rules (and the main list)
+// follow the wishlist.
 
 import { systemNow } from '../clock.ts'
 import { randomId } from '../crypto/bytes.ts'
@@ -10,6 +12,7 @@ import { LIMITS } from '../model/limits.ts'
 import type { Category, Importance, Item, Money } from '../model/types.ts'
 import { IMPORTANCE_LEVELS } from '../model/types.ts'
 import { readMoney } from '../model/validate.ts'
+import { reconcileLists } from './list-rules.ts'
 
 export interface ItemInput {
   title: string
@@ -83,6 +86,7 @@ export async function createItem(db: HippoDb, input: ItemInput, now = systemNow(
   }
   applyFields(item, input)
   await db.items.add(item)
+  await reconcileLists(db, now)
   return item
 }
 
@@ -107,7 +111,7 @@ async function markListsWithItem(db: HippoDb, id: string): Promise<void> {
 }
 
 export async function updateItem(db: HippoDb, id: string, patch: ItemPatch, now = systemNow()): Promise<Item> {
-  return db.transaction('rw', db.items, db.sharedLists, async () => {
+  const item = await db.transaction('rw', db.items, db.sharedLists, async () => {
     const item = await requireItem(db, id)
     applyFields(item, patch)
     item.updatedAt = Math.max(now, item.updatedAt + 1)
@@ -115,6 +119,8 @@ export async function updateItem(db: HippoDb, id: string, patch: ItemPatch, now 
     await markListsWithItem(db, id)
     return item
   })
+  await reconcileLists(db, now)
+  return item
 }
 
 export interface MergeResult {
@@ -134,7 +140,7 @@ function sameValue(a: unknown, b: unknown): boolean {
  * value wins, and they are reported so the person can be told.
  */
 export async function mergeItemEdit(db: HippoDb, id: string, patch: ItemPatch, base: ItemPatch, now = systemNow()): Promise<MergeResult> {
-  return db.transaction('rw', db.items, db.sharedLists, async () => {
+  const result = await db.transaction('rw', db.items, db.sharedLists, async () => {
     const item = await requireItem(db, id)
     const keys = Object.keys(patch) as (keyof ItemPatch)[]
     const changedElsewhere = keys.filter((k) => k in base && !sameValue(item[k], base[k]))
@@ -146,11 +152,13 @@ export async function mergeItemEdit(db: HippoDb, id: string, patch: ItemPatch, b
     }
     return { item, changedElsewhere }
   })
+  await reconcileLists(db, now)
+  return result
 }
 
 /** Archived items stay in the wishlist but are left out of published lists. */
 export async function archiveItem(db: HippoDb, id: string, now = systemNow()): Promise<Item> {
-  return db.transaction('rw', db.items, db.sharedLists, async () => {
+  const item = await db.transaction('rw', db.items, db.sharedLists, async () => {
     const item = await requireItem(db, id)
     item.archivedAt = now
     item.updatedAt = Math.max(now, item.updatedAt + 1)
@@ -158,10 +166,12 @@ export async function archiveItem(db: HippoDb, id: string, now = systemNow()): P
     await markListsWithItem(db, id)
     return item
   })
+  await reconcileLists(db, now)
+  return item
 }
 
 export async function unarchiveItem(db: HippoDb, id: string, now = systemNow()): Promise<Item> {
-  return db.transaction('rw', db.items, db.sharedLists, async () => {
+  const item = await db.transaction('rw', db.items, db.sharedLists, async () => {
     const item = await requireItem(db, id)
     delete item.archivedAt
     item.updatedAt = Math.max(now, item.updatedAt + 1)
@@ -169,23 +179,30 @@ export async function unarchiveItem(db: HippoDb, id: string, now = systemNow()):
     await markListsWithItem(db, id)
     return item
   })
+  await reconcileLists(db, now)
+  return item
 }
 
 /** Deletes the item and unlinks it from every shared list. Returns the ids of lists that changed. */
 export async function deleteItem(db: HippoDb, id: string, now = systemNow()): Promise<string[]> {
-  return db.transaction('rw', db.items, db.sharedLists, async () => {
+  const changed = await db.transaction('rw', db.items, db.sharedLists, async () => {
     await db.items.delete(id)
     const changed: string[] = []
     await db.sharedLists.toCollection().modify((list) => {
+      const named = list.addedItemIds?.includes(id) === true || list.leftOutItemIds?.includes(id) === true
+      if (list.addedItemIds?.includes(id)) list.addedItemIds = list.addedItemIds.filter((x) => x !== id)
+      if (list.leftOutItemIds?.includes(id)) list.leftOutItemIds = list.leftOutItemIds.filter((x) => x !== id)
       if (list.itemIds.includes(id)) {
         list.itemIds = list.itemIds.filter((x) => x !== id)
-        list.updatedAt = Math.max(now, list.updatedAt + 1)
         if (list.status === 'published') list.syncPending = true
         changed.push(list.id)
       }
+      if (named || changed.includes(list.id)) list.updatedAt = Math.max(now, list.updatedAt + 1)
     })
     return changed
   })
+  const reconciled = await reconcileLists(db, now)
+  return [...new Set([...changed, ...reconciled])]
 }
 
 export async function getItem(db: HippoDb, id: string): Promise<Item | undefined> {
@@ -293,9 +310,12 @@ export async function reorderCategories(db: HippoDb, orderedIds: readonly string
   })
 }
 
-/** Deletes the category and removes its id from every item; items themselves stay. */
-export async function deleteCategory(db: HippoDb, id: string): Promise<void> {
-  await db.transaction('rw', db.categories, db.items, async () => {
+/**
+ * Deletes the category and removes its id from every item and from every list's rules; items
+ * themselves stay. Lists by category follow (`reconcileLists`).
+ */
+export async function deleteCategory(db: HippoDb, id: string, now = systemNow()): Promise<void> {
+  await db.transaction('rw', db.categories, db.items, db.sharedLists, async () => {
     await db.categories.delete(id)
     await db.items
       .where('categoryIds')
@@ -303,5 +323,14 @@ export async function deleteCategory(db: HippoDb, id: string): Promise<void> {
       .modify((item) => {
         item.categoryIds = item.categoryIds.filter((c) => c !== id)
       })
+    await db.sharedLists.toCollection().modify((list) => {
+      const inc = list.includeCategoryIds?.includes(id) === true
+      const exc = list.excludeCategoryIds?.includes(id) === true
+      if (!inc && !exc) return
+      if (inc) list.includeCategoryIds = list.includeCategoryIds!.filter((c) => c !== id)
+      if (exc) list.excludeCategoryIds = list.excludeCategoryIds!.filter((c) => c !== id)
+      list.updatedAt = Math.max(now, list.updatedAt + 1)
+    })
   })
+  await reconcileLists(db, now)
 }

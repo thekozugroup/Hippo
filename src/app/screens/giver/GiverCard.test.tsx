@@ -129,6 +129,7 @@ function viewWith(status: GiverListView['status'], title?: string): GiverListVie
     topic: 'f'.repeat(64),
     status,
     meta: { v: 1, name: 'Birthday', itemIds: [], showPrices: true, showNotes: true, status: status === 'unpublished' ? 'unpublished' : 'published', updatedAt: T },
+    highlights: [],
     items: [],
     removedItemsWithMyClaims: [{ itemId: '1'.repeat(32), item: null, myClaims: [c], ...(title ? { title } : {}) }],
     myPubkey: ME,

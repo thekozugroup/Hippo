@@ -68,3 +68,43 @@
     grid-row: 1 / -1;
   }
 }
+
+/* Category chips in a list's rule: they wrap, so every category stays in view. */
+.list-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.list-chips__label {
+  margin: 0;
+  font-weight: 500;
+}
+
+/* A wish on a list, with the button that takes it off (or puts it back). */
+.list-wish {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  min-height: var(--h-min);
+}
+.list-wish__title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* "Share on its own": the separate link, out of the way until opened. */
+.list-own {
+  border-top: 1px solid var(--hairline);
+  padding-top: var(--sp-3);
+}
+.list-own__summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--h-min);
+  cursor: pointer;
+  font-weight: 500;
+}
+.list-own__body {
+  padding-top: var(--sp-3);
+}

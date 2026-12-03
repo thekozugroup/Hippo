@@ -14,6 +14,10 @@ export const LIMITS = {
   emoji: 16,
   /** Items per shared list. */
   itemIds: 1000,
+  /** Categories named in a list's rules. */
+  categories: 1000,
+  /** Wishes named in a list's left-out set (any wish of the wishlist). */
+  wishes: 30_000,
   /** Quantity wanted per item. */
   quantity: 9999,
   /**
@@ -21,6 +25,8 @@ export const LIMITS = {
    * amount * quantity and sums of many pledges stay exact in a double.
    */
   amount: 100_000_000_000,
+  /** Lists shown inside the shared wishlist (the main list's meta `highlights`). */
+  highlights: 24,
   /** Encrypted event content, base64 characters. */
   content: 65_536,
   relays: 20,

@@ -139,6 +139,15 @@ export function listStatusLabel(list: Pick<SharedList, 'status' | 'linkPending'>
   return 'Sharing stopped'
 }
 
+/** Where friends can see a list I made: on the wishlist, through its own link, or nowhere yet. */
+export function listPlaceLabel(list: Pick<SharedList, 'status' | 'linkPending' | 'inWishlist'>): string {
+  const ownLink = list.status === 'published' && !list.linkPending
+  if (list.inWishlist && ownLink) return 'On your wishlist · Own link'
+  if (list.inWishlist) return 'On your wishlist'
+  if (ownLink) return 'Own link'
+  return 'Not shown'
+}
+
 /** "Ann's", for "Ann's list". Names are shown as the person typed them. */
 export function possessive(name: string): string {
   return `${name}’s`

@@ -1,13 +1,16 @@
-import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react'
-import { Check, CloudOff, Copy, Link2Off, RefreshCw, Send, Share2, Trash2 } from 'lucide-react'
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
+import { Check, CloudOff, Copy, Link2Off, ListPlus, RefreshCw, Send, Share2, Trash2, X } from 'lucide-react'
 import { useLocation } from 'wouter'
 import {
   BottomSheet,
   Button,
   Checkbox,
+  Chip,
   EmptyState,
+  IconButton,
   LinkButton,
   SectionHeader,
+  SegmentedControl,
   Skeleton,
   Switch,
   TextArea,
@@ -15,23 +18,34 @@ import {
   TwoTone,
 } from '../../../ui/index.ts'
 import {
+  addWishToList,
   buildShareLink,
   createSharedList,
   deleteSharedList,
+  ensureMainList,
+  highlightIdFor,
   isHippoError,
+  isMainList,
   LIMITS,
+  MAIN_LIST_ID,
   publishList,
+  removeWishFromList,
   repairOwnerList,
   rotateList,
   syncList,
   unpublishList,
   updateSharedList,
+  type Category,
+  type Core,
   type Item,
+  type ListScope,
   type SharedList,
   type SharedListPatch,
+  type SyncReport,
 } from '../../../core/index.ts'
+import { setOnFrontPage } from '../../../core/owner/site-key.ts'
 import { useCore } from '../../core/context.ts'
-import { useItems, useSharedList } from '../../core/data.ts'
+import { useCategories, useItems, useMainList, useSharedList } from '../../core/data.ts'
 import { nudgeSyncRetry } from '../../core/core.ts'
 import { useNotify } from '../../core/notify.ts'
 import { requestPersistentStorage } from '../../core/storage.ts'
@@ -43,6 +57,7 @@ import { canShareSheet, shareSheet } from '../../native/index.ts'
 import { formatEventDate, plural, summariseSync, type SyncSummary } from '../../lib/format.ts'
 import { SyncFeedback } from './SyncFeedback.tsx'
 import { FrontPageSwitch } from '../../owner/OwnerSettings.tsx'
+import { useHasSiteKey, useSiteRole } from '../../owner/site-owner.ts'
 import './ListEditorScreen.css'
 
 // The guided screen before a first share is for the Android app only; the website never loads it.
@@ -61,6 +76,19 @@ function validateDetails(d: DetailsState): DetailsErrors {
   if (!d.name.trim()) e.name = 'Give the list a name, like "Birthday 2027".'
   if (d.eventDate && !/^\d{4}-\d{2}-\d{2}$/.test(d.eventDate)) e.eventDate = 'Pick a date, or leave it empty.'
   return e
+}
+
+function MessageField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <TextArea
+      label="Message to friends (optional)"
+      value={value}
+      maxLength={LIMITS.message}
+      rows={3}
+      placeholder="Thank you for thinking of me."
+      onChange={(e) => onChange(e.target.value)}
+    />
+  )
 }
 
 function DetailsFields({ value, onChange, errors }: { value: DetailsState; onChange: (v: DetailsState) => void; errors: DetailsErrors }) {
@@ -84,26 +112,21 @@ function DetailsFields({ value, onChange, errors }: { value: DetailsState; onCha
         hint="Shown to friends. The list stays open after it."
         {...(errors.eventDate ? { error: errors.eventDate } : {})}
       />
-      <TextArea
-        label="Message to friends (optional)"
-        value={value.message}
-        maxLength={LIMITS.message}
-        rows={3}
-        placeholder="Thank you for thinking of me."
-        onChange={(e) => onChange({ ...value, message: e.target.value })}
-      />
+      <MessageField value={value.message} onChange={(message) => onChange({ ...value, message })} />
     </>
   )
 }
 
+function EmptyWishlistNote() {
+  return (
+    <p className="app-note">
+      Your wishlist is empty. <a className="app-text-link" href="#/item/new">Add a wish</a> first, then come back to put it on this list.
+    </p>
+  )
+}
+
 function ItemPicker({ items, selected, onToggle }: { items: Item[]; selected: readonly string[]; onToggle: (id: string, on: boolean) => void }) {
-  if (items.length === 0) {
-    return (
-      <p className="app-note">
-        Your wishlist is empty. <a className="app-text-link" href="#/item/new">Add a wish</a> first, then come back to put it on this list.
-      </p>
-    )
-  }
+  if (items.length === 0) return <EmptyWishlistNote />
   return (
     <ul className="list-picker">
       {items.map((item) => (
@@ -115,14 +138,85 @@ function ItemPicker({ items, selected, onToggle }: { items: Item[]; selected: re
   )
 }
 
+type ScopeChoice = ListScope | 'picked'
+
+const SCOPE_OPTIONS: { value: ScopeChoice; label: string }[] = [
+  { value: 'all', label: 'All wishes' },
+  { value: 'categories', label: 'By category' },
+  { value: 'picked', label: 'Picked' },
+]
+
+/** Category chips that toggle (`aria-pressed`): which categories a list takes, or leaves out. */
+function CategoryChips({ label, categories, selected, onToggle }: { label: string; categories: Category[]; selected: readonly string[]; onToggle: (id: string, on: boolean) => void }) {
+  return (
+    <div className="app-stack app-stack--tight">
+      <p className="list-chips__label" id={`chips-${label.replace(/\W+/g, '-')}`}>
+        {label}
+      </p>
+      <div className="list-chips" role="group" aria-labelledby={`chips-${label.replace(/\W+/g, '-')}`}>
+        {categories.map((c) => {
+          const on = selected.includes(c.id)
+          return (
+            <Chip key={c.id} selected={on} onClick={() => onToggle(c.id, !on)}>
+              {c.emoji ? `${c.emoji} ${c.name}` : c.name}
+            </Chip>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+function CategoryRules({
+  categories,
+  include,
+  exclude,
+  onChange,
+}: {
+  categories: Category[] | undefined
+  include: readonly string[]
+  exclude: readonly string[]
+  onChange: (next: { include: string[]; exclude: string[] }) => void
+}) {
+  if (categories === undefined) return <Skeleton height={44} shape="tile" />
+  if (categories.length === 0) {
+    return (
+      <p className="app-note">
+        You have no categories yet. Add them from <a className="app-text-link" href="#/wishlist">your wishlist</a>.
+      </p>
+    )
+  }
+  const toggle = (list: readonly string[], id: string, on: boolean) => (on ? [...list.filter((x) => x !== id), id] : list.filter((x) => x !== id))
+  return (
+    <>
+      <CategoryChips
+        label="Wishes in"
+        categories={categories}
+        selected={include}
+        onToggle={(id, on) => onChange({ include: toggle(include, id, on), exclude: on ? exclude.filter((x) => x !== id) : [...exclude] })}
+      />
+      <CategoryChips
+        label="Except"
+        categories={categories}
+        selected={exclude}
+        onToggle={(id, on) => onChange({ exclude: toggle(exclude, id, on), include: on ? include.filter((x) => x !== id) : [...include] })}
+      />
+    </>
+  )
+}
+
 function NewListForm() {
   const core = useCore()
   const notify = useNotify()
   const [, navigate] = useLocation()
   const items = (useItems() ?? []).sort((a, b) => b.createdAt - a.createdAt)
+  const categories = useCategories()
   const [details, setDetails] = useState<DetailsState>({ name: '', eventDate: '', message: '' })
   const [errors, setErrors] = useState<DetailsErrors>({})
+  const [scope, setScope] = useState<ScopeChoice>('all')
   const [picked, setPicked] = useState<string[]>([])
+  const [rules, setRules] = useState<{ include: string[]; exclude: string[] }>({ include: [], exclude: [] })
+  const [inWishlist, setInWishlist] = useState(true)
   const [saving, setSaving] = useState(false)
 
   const submit = async (e: FormEvent) => {
@@ -139,7 +233,9 @@ function NewListForm() {
         name: details.name.trim(),
         ...(details.message.trim() ? { message: details.message.trim() } : {}),
         ...(details.eventDate ? { eventDate: details.eventDate } : {}),
-        itemIds: picked,
+        ...(scope === 'picked' ? { itemIds: picked } : { scope }),
+        ...(scope === 'categories' ? { includeCategoryIds: rules.include, excludeCategoryIds: rules.exclude } : {}),
+        inWishlist,
       })
       notify(`Created ${list.name}.`)
       navigate(`/list/${list.id}`, { replace: true })
@@ -156,9 +252,24 @@ function NewListForm() {
       </div>
       <fieldset className="list-fieldset">
         <legend className="app-section-title">What goes on it?</legend>
-        <p className="app-note">{picked.length === 0 ? 'Choose wishes. You can change this later.' : `${plural(picked.length, 'wish', 'wishes')} chosen`}</p>
-        <ItemPicker items={items} selected={picked} onToggle={(id, on) => setPicked((p) => (on ? [...p, id] : p.filter((x) => x !== id)))} />
+        <SegmentedControl label="Which wishes" options={SCOPE_OPTIONS} value={scope} onChange={setScope} />
+        {scope === 'all' ? (
+          <p className="app-note">Every wish, and new ones as you add them. You can take some off later.</p>
+        ) : scope === 'categories' ? (
+          <CategoryRules categories={categories} include={rules.include} exclude={rules.exclude} onChange={setRules} />
+        ) : (
+          <>
+            <p className="app-note">{picked.length === 0 ? 'Choose wishes. You can change this later.' : `${plural(picked.length, 'wish', 'wishes')} chosen`}</p>
+            <ItemPicker items={items} selected={picked} onToggle={(id, on) => setPicked((p) => (on ? [...p, id] : p.filter((x) => x !== id)))} />
+          </>
+        )}
       </fieldset>
+      <Switch
+        label="Show on my wishlist"
+        description="People who open your wishlist can switch to this list."
+        checked={inWishlist}
+        onChange={(e) => setInWishlist(e.target.checked)}
+      />
       <Button type="submit" variant="primary" fullWidth loading={saving}>
         Create list
       </Button>
@@ -166,11 +277,23 @@ function NewListForm() {
   )
 }
 
-function ShareLinkBox({ list, entering }: { list: SharedList; entering: boolean }) {
+function ShareLinkBox({
+  link,
+  title,
+  entering,
+  hint = 'Anyone with this link can see the list and pick gifts. Send it only to people you trust.',
+  testId = 'share-link',
+}: {
+  link: string
+  title: string
+  entering: boolean
+  hint?: string
+  testId?: string
+}) {
   const notify = useNotify()
-  const link = buildShareLink(list, shareBaseUrl())
   const canShare = canShareSheet()
   const [copied, setCopied] = useState(0)
+  const inputId = `${testId}-input`
   useEffect(() => {
     if (!copied) return
     const id = window.setTimeout(() => setCopied(0), 2000)
@@ -183,28 +306,20 @@ function ShareLinkBox({ list, entering }: { list: SharedList; entering: boolean 
       setCopied((n) => n + 1)
       notify('Link copied. Send it to your friends.')
     } catch {
-      document.querySelector<HTMLInputElement>('#share-link')?.select()
+      document.querySelector<HTMLInputElement>(`#${inputId}`)?.select()
       notify('Select the link and copy it.')
     }
   }
 
   const share = async () => {
-    const outcome = await shareSheet({ title: list.name, text: `My wishlist: ${list.name}`, url: link })
+    const outcome = await shareSheet({ title, text: `My wishlist: ${title}`, url: link })
     if (outcome === 'failed') notify('Sharing did not work. Copy the link instead.')
   }
 
   return (
     // Just shared: the link rises into place, so it is clear where it came from.
     <div className={entering ? 'app-stack motion-enter' : 'app-stack'}>
-      <TextField
-        id="share-link"
-        label="Share link"
-        readOnly
-        value={link}
-        onFocus={(e) => e.currentTarget.select()}
-        hint="Anyone with this link can see the list and pick gifts. Send it only to people you trust."
-        data-testid="share-link"
-      />
+      <TextField id={inputId} label="Share link" readOnly value={link} onFocus={(e) => e.currentTarget.select()} hint={hint} data-testid={testId} />
       <SiteReachNote />
       <div className="app-row app-row--fill">
         <Button
@@ -227,44 +342,51 @@ function ShareLinkBox({ list, entering }: { list: SharedList; entering: boolean 
   )
 }
 
-type Confirm = 'unpublish' | 'rotate' | 'delete' | null
+/**
+ * A share button disappears once its list is shared: focus moves to what replaces it. The list may
+ * show "Not shared yet" (with Try again) for a moment before the link, so focus follows until the
+ * link's Copy button is there, unless the person has moved focus elsewhere. Returns `arm`, called
+ * as the share starts.
+ */
+function useFocusAfterShare(area: RefObject<HTMLElement | null>, busy: string | null, published: boolean, pending: boolean): () => void {
+  const armed = useRef(false)
+  useEffect(() => {
+    if (!armed.current || busy !== null || !published) return
+    const id = window.requestAnimationFrame(() => {
+      const active = document.activeElement
+      // The heading holds focus only when the app parked it there (it is not in the Tab order),
+      // as it does when the pressed share button goes away: still free to move.
+      const free =
+        !active || active === document.body || active.tagName === 'H1' || active.hasAttribute('data-share-retry') || active.hasAttribute('data-share-copy')
+      if (!free) {
+        armed.current = false
+        return
+      }
+      area.current?.querySelector<HTMLElement>(pending ? '[data-share-retry]' : '[data-share-copy]')?.focus()
+      if (!pending) armed.current = false
+    })
+    return () => window.cancelAnimationFrame(id)
+  }, [area, busy, published, pending])
+  return () => {
+    armed.current = true
+  }
+}
 
-function ListEditor({ list }: { list: SharedList }) {
+/** Sends this list's change, and every other shared list it changed (the wishlist showing it). */
+async function syncAfterChange(core: Core, id: string): Promise<SyncReport[]> {
+  const due = (await core.db.sharedLists.toArray()).filter((l) => l.status === 'published' && (l.id === id || l.syncPending === true))
+  return Promise.all(due.map((l) => syncList(core, l.id)))
+}
+
+type Confirm = 'unpublish' | 'rotate' | 'delete' | null
+type GuideFor = 'own' | 'wishlist' | null
+
+/** What a list editor needs to run one action at a time and report how sending went. */
+function useEditorActions(list: SharedList) {
   const core = useCore()
   const notify = useNotify()
-  const [, navigate] = useLocation()
-  const allItems = useItems(true)
-  const stored: DetailsState = { name: list.name, eventDate: list.eventDate ?? '', message: list.message ?? '' }
-  const [details, setDetails] = useState<DetailsState>(stored)
-  // The details as this form loaded them: saving writes only what was changed here.
-  const [detailsBase, setDetailsBase] = useState<DetailsState>(stored)
-  // A field not touched here follows changes made elsewhere (another tab).
-  const follow = (Object.keys(stored) as (keyof DetailsState)[]).filter((k) => stored[k] !== detailsBase[k] && details[k] === detailsBase[k])
-  if (follow.length > 0) {
-    const update = Object.fromEntries(follow.map((k) => [k, stored[k]])) as Partial<DetailsState>
-    setDetails({ ...details, ...update })
-    setDetailsBase({ ...detailsBase, ...update })
-  }
-  const [errors, setErrors] = useState<DetailsErrors>({})
   const [busy, setBusy] = useState<string | null>(null)
   const [summary, setSummary] = useState<SyncSummary | null>(null)
-  const [openedAs] = useState(() => (list.status === 'published' && !list.linkPending ? 'shared' : 'not-shared'))
-  const [confirm, setConfirm] = useState<Confirm>(null)
-  const [guide, setGuide] = useState(false)
-
-  // Repair once when the editor opens: republishes anything relays lost (owner events only).
-  const repaired = useRef(false)
-  useEffect(() => {
-    if (repaired.current || list.status === 'draft') return
-    repaired.current = true
-    void repairOwnerList(core, list.id).catch(() => undefined)
-  }, [core, list.id, list.status])
-
-  const active = (allItems ?? []).filter((i) => i.archivedAt === undefined).sort((a, b) => b.createdAt - a.createdAt)
-  const archivedOnList = (allItems ?? []).filter((i) => i.archivedAt !== undefined && list.itemIds.includes(i.id))
-  const liveCount = list.itemIds.filter((id) => active.some((i) => i.id === id)).length
-  const changedKeys = (Object.keys(details) as (keyof DetailsState)[]).filter((k) => details[k] !== detailsBase[k])
-  const dirty = changedKeys.length > 0
 
   const run = async (label: string, fn: () => Promise<void>) => {
     if (busy !== null && busy !== 'update') return
@@ -281,19 +403,394 @@ function ListEditor({ list }: { list: SharedList }) {
   const change = (patch: SharedListPatch, message?: string) =>
     run('update', async () => {
       await updateSharedList(core, list.id, patch)
-      if (list.status === 'published') {
-        const r = await syncList(core, list.id)
-        setSummary(summariseSync([r]))
-        if (!r.ok) nudgeSyncRetry()
-        notify(
-          !r.ok
-            ? `${message ?? 'Saved.'} Friends see the change once you are online.`
-            : message
-              ? `${message} Friends will see the update.`
-              : 'Updated for friends.',
-        )
-      } else if (message) notify(message)
+      const reports = await syncAfterChange(core, list.id)
+      if (reports.length === 0) {
+        if (message) notify(message)
+        return
+      }
+      setSummary(summariseSync(reports))
+      const ok = reports.every((r) => r.ok)
+      if (!ok) nudgeSyncRetry()
+      notify(!ok ? `${message ?? 'Saved.'} Friends see the change once you are online.` : message ? `${message} Friends will see the update.` : 'Updated for friends.')
     })
+
+  /** Puts a wish on the list or takes it off (picks, or added and left out for a list with a rule). */
+  const setWish = (item: Item, on: boolean) =>
+    run('update', async () => {
+      await (on ? addWishToList(core, list.id, item.id) : removeWishFromList(core, list.id, item.id))
+      const reports = await syncAfterChange(core, list.id)
+      if (reports.length > 0) setSummary(summariseSync(reports))
+      if (reports.some((r) => !r.ok)) nudgeSyncRetry()
+      notify(on ? `${item.title} added to the list.` : `${item.title} taken off the list.`)
+    })
+
+  const sharedNotice = (r: SyncReport, before = '') => {
+    setSummary(summariseSync([r]))
+    void requestPersistentStorage()
+    if (!r.ok) nudgeSyncRetry()
+    const text = r.ok ? 'Shared. Copy the link and send it.' : 'Not shared yet. Hippo keeps trying.'
+    notify(before ? `${before} ${text}` : text)
+  }
+
+  const retry = (target: string) =>
+    run('retry', async () => {
+      const r = await syncList(core, target)
+      setSummary(summariseSync([r]))
+      if (r.ok) notify('Shared. Copy the link and send it.')
+      else {
+        nudgeSyncRetry()
+        notify('Still offline. Hippo keeps trying.')
+      }
+    })
+
+  const unpublish = () =>
+    run('unpublish', async () => {
+      const r = await unpublishList(core, list.id)
+      setSummary(summariseSync([r]))
+      if (!r.ok) nudgeSyncRetry()
+      notify(r.ok ? 'Sharing stopped.' : 'Sharing stopped here. Friends see this once you are online.')
+    })
+
+  const rotate = () =>
+    run('rotate', async () => {
+      const r = await rotateList(core, list.id)
+      setSummary(summariseSync([r.published, r.unpublishedOld]))
+      if (!r.published.ok || !r.unpublishedOld.ok) nudgeSyncRetry()
+      notify(r.published.ok && r.unpublishedOld.ok ? 'New link ready. The old link no longer works.' : 'New link made. It works once it has synced.')
+    })
+
+  return { busy, summary, run, change, setWish, sharedNotice, retry, unpublish, rotate }
+}
+
+type Actions = ReturnType<typeof useEditorActions>
+
+/** In the Android app, the first share checks that the site the link opens on answers. */
+async function guideFirst(): Promise<boolean> {
+  return Boolean(SiteGuideSheet) && (await needsSiteSetup())
+}
+
+function SiteGuide({ open, onClose, onGo }: { open: boolean; onClose: () => void; onGo: (before: string) => void }) {
+  if (!open || !SiteGuideSheet) return null
+  return (
+    <Suspense fallback={null}>
+      <SiteGuideSheet
+        open={open}
+        onClose={onClose}
+        onConnected={({ host }) => onGo(`Connected to ${host}.`)}
+        onShareAnyway={() => {
+          dismissSiteGuide()
+          onGo('')
+        }}
+      />
+    </Suspense>
+  )
+}
+
+/** The state of one link: share it, it is waiting for a relay, the link itself, or stopped. */
+function LinkState({
+  list,
+  actions,
+  link,
+  title,
+  entering,
+  hint,
+  testId,
+  shareLabel,
+  draftNote,
+  onShare,
+}: {
+  list: SharedList
+  actions: Actions
+  link: string
+  title: string
+  entering: boolean
+  hint?: string
+  testId?: string
+  shareLabel: string
+  draftNote: string
+  onShare: () => void
+}) {
+  const { busy } = actions
+  if (list.status === 'draft' || list.status === 'unpublished') {
+    return (
+      <>
+        <p className="app-note">{list.status === 'draft' ? draftNote : 'Sharing is stopped. People with the link see it is no longer shared.'}</p>
+        <Button variant="primary" fullWidth icon={<Send />} loading={busy === 'publish'} onClick={onShare}>
+          {list.status === 'draft' ? shareLabel : 'Share again'}
+        </Button>
+      </>
+    )
+  }
+  if (list.linkPending) {
+    return (
+      <>
+        <div className="app-banner app-banner--warn" role="status">
+          <CloudOff aria-hidden="true" />
+          <div className="app-banner__body">
+            <p className="app-banner__title">Not shared yet</p>
+            <p>Hippo could not reach the sync servers. The link shows here once it works.</p>
+          </div>
+        </div>
+        <Button variant="secondary" fullWidth icon={<RefreshCw />} loading={busy === 'retry'} onClick={() => void actions.retry(list.id)} data-share-retry="">
+          Try again now
+        </Button>
+      </>
+    )
+  }
+  return (
+    <>
+      <ShareLinkBox link={link} title={title} entering={entering} {...(hint ? { hint } : {})} {...(testId ? { testId } : {})} />
+      {list.syncPending && busy === null ? (
+        <p className="app-note" role="status">
+          Some changes have not reached friends yet. Hippo keeps trying.
+        </p>
+      ) : null}
+    </>
+  )
+}
+
+function SyncStatus({ list, actions }: { list: SharedList; actions: Actions }) {
+  const { busy, summary } = actions
+  return (
+    <>
+      {busy === 'update' ? (
+        <p className="app-note" role="status">
+          Updating…
+        </p>
+      ) : null}
+      {/* A "not sent yet" result goes away once the background retry has sent everything. */}
+      {summary && !(summary.accepted === 0 && !summary.empty && !list.syncPending && !list.linkPending) ? <SyncFeedback summary={summary} /> : null}
+    </>
+  )
+}
+
+function ConfirmSheets({ confirm, setConfirm, actions, onDelete }: { confirm: Confirm; setConfirm: (c: Confirm) => void; actions: Actions; onDelete?: () => void }) {
+  return (
+    <>
+      <BottomSheet
+        open={confirm === 'unpublish'}
+        onClose={() => setConfirm(null)}
+        title="Stop sharing this link?"
+        description="People with the link will see it is no longer shared. You can share it again with the same link."
+      >
+        <div className="app-stack">
+          <Button
+            variant="danger"
+            fullWidth
+            onClick={() => {
+              setConfirm(null)
+              void actions.unpublish()
+            }}
+          >
+            Stop sharing
+          </Button>
+          <Button variant="secondary" fullWidth onClick={() => setConfirm(null)}>
+            Keep sharing
+          </Button>
+        </div>
+      </BottomSheet>
+      <BottomSheet
+        open={confirm === 'rotate'}
+        onClose={() => setConfirm(null)}
+        title="Make a new link?"
+        description="The current link stops working, and gifts friends picked do not carry over. Send the new link to everyone again."
+      >
+        <div className="app-stack">
+          <Button
+            variant="danger"
+            fullWidth
+            onClick={() => {
+              setConfirm(null)
+              void actions.rotate()
+            }}
+          >
+            Make a new link
+          </Button>
+          <Button variant="secondary" fullWidth onClick={() => setConfirm(null)}>
+            Keep the current link
+          </Button>
+        </div>
+      </BottomSheet>
+      {onDelete ? (
+        <BottomSheet
+          open={confirm === 'delete'}
+          onClose={() => setConfirm(null)}
+          title="Delete this list?"
+          description="Sharing stops and the list leaves this device. Its wishes stay in your wishlist."
+        >
+          <div className="app-stack">
+            <Button variant="danger" fullWidth onClick={onDelete}>
+              Delete list
+            </Button>
+            <Button variant="secondary" fullWidth onClick={() => setConfirm(null)}>
+              Keep it
+            </Button>
+          </div>
+        </BottomSheet>
+      ) : null}
+    </>
+  )
+}
+
+/** Stop sharing and a new link, for a link that was shared. */
+function LinkManagement({ list, actions, setConfirm }: { list: SharedList; actions: Actions; setConfirm: (c: Confirm) => void }) {
+  if (list.status === 'draft') return null
+  return (
+    <>
+      {list.status === 'published' ? (
+        <Button variant="secondary" fullWidth icon={<Link2Off />} onClick={() => setConfirm('unpublish')} loading={actions.busy === 'unpublish'}>
+          Stop sharing
+        </Button>
+      ) : null}
+      <Button variant="secondary" fullWidth icon={<RefreshCw />} onClick={() => setConfirm('rotate')} loading={actions.busy === 'rotate'}>
+        Make a new link
+      </Button>
+    </>
+  )
+}
+
+/** Every active wish with a checkbox: checked is on the list. Changes apply at once. */
+function WishesSheet({ open, onClose, title, items, onList, onToggle }: { open: boolean; onClose: () => void; title: string; items: Item[]; onList: readonly string[]; onToggle: (item: Item, on: boolean) => void }) {
+  return (
+    <BottomSheet open={open} onClose={onClose} title={title}>
+      <div className="app-stack">
+        <ItemPicker
+          items={items}
+          selected={onList}
+          onToggle={(id, on) => {
+            const item = items.find((i) => i.id === id)
+            if (item) onToggle(item, on)
+          }}
+        />
+        <Button variant="primary" fullWidth onClick={onClose}>
+          Done
+        </Button>
+      </div>
+    </BottomSheet>
+  )
+}
+
+/** The wishes a list has now, each with a way to take it off. */
+function OnListRows({ items, onRemove }: { items: Item[]; onRemove: (item: Item) => void }) {
+  return (
+    <ul className="list-picker">
+      {items.map((item) => (
+        <li key={item.id} className="list-wish">
+          <span className="list-wish__title">{item.title}</span>
+          <IconButton variant="ghost" icon={<X />} aria-label={`Take ${item.title} off this list`} onClick={() => onRemove(item)} />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function WishesSection({ list, actions, active, archivedOnList }: { list: SharedList; actions: Actions; active: Item[] | undefined; archivedOnList: Item[] }) {
+  const categories = useCategories()
+  const [sheet, setSheet] = useState(false)
+  const scope: ScopeChoice = list.scope ?? 'picked'
+  const onList = (active ?? []).filter((i) => list.itemIds.includes(i.id))
+  const setScope = (next: ScopeChoice) => {
+    const words: Record<ScopeChoice, string> = { all: 'The list takes every wish.', categories: 'The list takes wishes by category.', picked: 'The list keeps the wishes you pick.' }
+    void actions.change({ scope: next === 'picked' ? null : next }, words[next])
+  }
+  return (
+    <fieldset className="list-fieldset list-editor__wishes">
+      <legend className="app-section-title">{`Wishes on this list (${onList.length})`}</legend>
+      <SegmentedControl label="Which wishes" options={SCOPE_OPTIONS} value={scope} onChange={setScope} />
+      {scope === 'all' ? <p className="app-note">Every wish, and new ones as you add them.</p> : null}
+      {scope === 'categories' ? (
+        <CategoryRules
+          categories={categories}
+          include={list.includeCategoryIds ?? []}
+          exclude={list.excludeCategoryIds ?? []}
+          onChange={({ include, exclude }) => void actions.change({ includeCategoryIds: include, excludeCategoryIds: exclude })}
+        />
+      ) : null}
+      {active === undefined ? (
+        <Skeleton height={48} shape="tile" />
+      ) : active.length === 0 ? (
+        <EmptyWishlistNote />
+      ) : (
+        <>
+          {onList.length === 0 ? <p className="app-note">No wishes on this list yet.</p> : <OnListRows items={onList} onRemove={(item) => void actions.setWish(item, false)} />}
+          <div>
+            <Button variant="secondary" size="md" icon={<ListPlus />} onClick={() => setSheet(true)}>
+              Add wishes
+            </Button>
+          </div>
+          <WishesSheet open={sheet} onClose={() => setSheet(false)} title="Wishes on this list" items={active} onList={list.itemIds} onToggle={(item, on) => void actions.setWish(item, on)} />
+        </>
+      )}
+      {archivedOnList.length > 0 ? (
+        <p className="app-note">{`${plural(archivedOnList.length, 'archived wish is', 'archived wishes are')} left off until you unarchive ${archivedOnList.length === 1 ? 'it' : 'them'}.`}</p>
+      ) : null}
+    </fieldset>
+  )
+}
+
+function useActiveItems(list: SharedList) {
+  const allItems = useItems(true)
+  const active = allItems?.filter((i) => i.archivedAt === undefined).sort((a, b) => b.createdAt - a.createdAt)
+  const archivedOnList = (allItems ?? []).filter((i) => i.archivedAt !== undefined && list.itemIds.includes(i.id))
+  return { active, archivedOnList }
+}
+
+function useRepairOnOpen(list: SharedList) {
+  const core = useCore()
+  // Repair once when the editor opens: republishes anything relays lost (owner events only).
+  const repaired = useRef(false)
+  useEffect(() => {
+    if (repaired.current || list.status === 'draft') return
+    repaired.current = true
+    void repairOwnerList(core, list.id).catch(() => undefined)
+  }, [core, list.id, list.status])
+}
+
+/** The link to one list inside the shared wishlist: the wishlist's link, then the list's id there. */
+function wishlistLinkFor(main: SharedList, listId: string): string {
+  return `${buildShareLink(main, shareBaseUrl())}/${highlightIdFor(main, listId)}`
+}
+
+/** Shares the wishlist if it is not shared yet (without putting it on the front page). */
+async function shareWishlist(core: Core): Promise<SyncReport> {
+  const main = await ensureMainList(core)
+  if (main.status === 'published') return syncList(core, main.id)
+  return publishList(core, main.id)
+}
+
+function ListEditor({ list }: { list: SharedList }) {
+  const core = useCore()
+  const notify = useNotify()
+  const [, navigate] = useLocation()
+  const actions = useEditorActions(list)
+  const { busy, run, change } = actions
+  const main = useMainList()
+  const { active, archivedOnList } = useActiveItems(list)
+  useRepairOnOpen(list)
+
+  const stored: DetailsState = { name: list.name, eventDate: list.eventDate ?? '', message: list.message ?? '' }
+  const [details, setDetails] = useState<DetailsState>(stored)
+  // The details as this form loaded them: saving writes only what was changed here.
+  const [detailsBase, setDetailsBase] = useState<DetailsState>(stored)
+  // A field not touched here follows changes made elsewhere (another tab).
+  const follow = (Object.keys(stored) as (keyof DetailsState)[]).filter((k) => stored[k] !== detailsBase[k] && details[k] === detailsBase[k])
+  if (follow.length > 0) {
+    const update = Object.fromEntries(follow.map((k) => [k, stored[k]])) as Partial<DetailsState>
+    setDetails({ ...details, ...update })
+    setDetailsBase({ ...detailsBase, ...update })
+  }
+  const [errors, setErrors] = useState<DetailsErrors>({})
+  const ownShared = list.status === 'published' && !list.linkPending
+  const mainShared = main?.status === 'published' && !main.linkPending
+  const [openedAs] = useState(() => ({ own: ownShared, wishlist: mainShared }))
+  const [confirm, setConfirm] = useState<Confirm>(null)
+  const [guide, setGuide] = useState<GuideFor>(null)
+  // The separate link is out of the way unless this list already has one.
+  const [ownOpen, setOwnOpen] = useState(() => list.status !== 'draft' || !list.inWishlist)
+
+  const liveCount = (active ?? []).filter((i) => list.itemIds.includes(i.id)).length
+  const changedKeys = (Object.keys(details) as (keyof DetailsState)[]).filter((k) => details[k] !== detailsBase[k])
+  const dirty = changedKeys.length > 0
 
   const saveDetails = async (e: FormEvent) => {
     e.preventDefault()
@@ -306,93 +803,30 @@ function ListEditor({ list }: { list: SharedList }) {
     if (changedKeys.includes('eventDate')) patch.eventDate = details.eventDate || null
     const words: Record<keyof DetailsState, string> = { name: 'name', eventDate: 'date', message: 'message' }
     const elsewhere = changedKeys.filter((k) => stored[k] !== detailsBase[k]).map((k) => words[k])
-    await change(
-      patch,
-      elsewhere.length > 0 ? `Details saved. The ${elsewhere.join(' and ')} had also been changed somewhere else; yours replaced it.` : 'Details saved.',
-    )
+    await change(patch, elsewhere.length > 0 ? `Details saved. The ${elsewhere.join(' and ')} had also been changed somewhere else; yours replaced it.` : 'Details saved.')
     setDetailsBase(details)
   }
 
-  // "Share list" disappears once the list is shared: move focus to what replaces it. The list may
-  // show "Not shared yet" (with Try again) for a moment before the link, so focus follows until the
-  // link's Copy button is there, unless the person has moved focus elsewhere.
-  const focusShare = useRef(false)
-  useEffect(() => {
-    if (!focusShare.current || busy !== null || list.status !== 'published') return
-    const id = window.requestAnimationFrame(() => {
-      const active = document.activeElement
-      // The heading holds focus only when the app parked it there (it is not in the Tab order),
-      // as it does when the pressed "Share list" goes away: still free to move.
-      const free =
-        !active || active === document.body || active.tagName === 'H1' || active.hasAttribute('data-share-retry') || active.hasAttribute('data-share-copy')
-      if (!free) {
-        focusShare.current = false
-        return
-      }
-      const target = document.querySelector<HTMLElement>(list.linkPending ? '[data-share-retry]' : '[data-share-copy]')
-      target?.focus()
-      if (!list.linkPending) focusShare.current = false
-    })
-    return () => window.cancelAnimationFrame(id)
-  }, [busy, list.status, list.linkPending])
+  const wishlistArea = useRef<HTMLElement>(null)
+  const ownArea = useRef<HTMLDivElement>(null)
+  const armWishlist = useFocusAfterShare(wishlistArea, busy, main?.status === 'published', main?.linkPending === true)
+  const armOwn = useFocusAfterShare(ownArea, busy, list.status === 'published', list.linkPending === true)
 
-  const sharePublished = async (before = '') => {
-    focusShare.current = true
-    const r = await publishList(core, list.id)
-    const s = summariseSync([r])
-    setSummary(s)
-    void requestPersistentStorage()
-    if (!r.ok) nudgeSyncRetry()
-    const text = r.ok ? 'Shared. Copy the link and send it.' : 'Not shared yet. Hippo keeps trying.'
-    notify(before ? `${before} ${text}` : text)
+  const shareInWishlist = async (before = '') => {
+    armWishlist()
+    actions.sharedNotice(await shareWishlist(core), before)
   }
-
-  // In the app, the first share checks that the site the link will open on answers; if it does not,
-  // the guided screen comes first (never blocking: "Share anyway").
-  const publish = () =>
+  const shareOwn = async (before = '') => {
+    armOwn()
+    actions.sharedNotice(await publishList(core, list.id), before)
+  }
+  const startShare = (which: 'own' | 'wishlist') =>
     run('publish', async () => {
-      if (SiteGuideSheet && (await needsSiteSetup())) {
-        setGuide(true)
+      if (await guideFirst()) {
+        setGuide(which)
         return
       }
-      await sharePublished()
-    })
-
-  const retryNow = () =>
-    run('retry', async () => {
-      const r = await syncList(core, list.id)
-      setSummary(summariseSync([r]))
-      if (r.ok) notify('Shared. Copy the link and send it.')
-      else {
-        nudgeSyncRetry()
-        notify('Still offline. Hippo keeps trying.')
-      }
-    })
-
-  const unpublish = () =>
-    run('unpublish', async () => {
-      setConfirm(null)
-      const r = await unpublishList(core, list.id)
-      setSummary(summariseSync([r]))
-      if (!r.ok) nudgeSyncRetry()
-      notify(
-        r.ok
-          ? 'Sharing stopped.'
-          : 'Sharing stopped here. Friends see this once you are online.',
-      )
-    })
-
-  const rotate = () =>
-    run('rotate', async () => {
-      setConfirm(null)
-      const r = await rotateList(core, list.id)
-      setSummary(summariseSync([r.published, r.unpublishedOld]))
-      if (!r.published.ok || !r.unpublishedOld.ok) nudgeSyncRetry()
-      notify(
-        r.published.ok && r.unpublishedOld.ok
-          ? 'New link ready. The old link no longer works.'
-          : 'New link made. It works once it has synced.',
-      )
+      await (which === 'own' ? shareOwn() : shareInWishlist())
     })
 
   const remove = () =>
@@ -404,67 +838,90 @@ function ListEditor({ list }: { list: SharedList }) {
       navigate('/lists')
     })
 
-  const toggleItem = (id: string, on: boolean) => {
-    const itemIds = on ? [...list.itemIds.filter((x) => x !== id), id] : list.itemIds.filter((x) => x !== id)
-    const title = active.find((i) => i.id === id)?.title ?? 'Wish'
-    void change({ itemIds }, on ? `${title} added to the list.` : `${title} taken off the list.`)
+  // On the front page, a list on the wishlist goes as the wishlist's link opening this list; the
+  // wishlist is shared first if it is not yet.
+  const prepareFront = async () => {
+    const r = await shareWishlist(core)
+    if (!r.ok) nudgeSyncRetry()
+    return true
   }
 
   return (
     <div className="app-sheet list-editor">
-      <section className="app-stack list-editor__share" aria-labelledby="share-title">
+      <section className="app-stack list-editor__share" aria-labelledby="share-title" ref={wishlistArea}>
         <h2 id="share-title" className="app-section-title">
           Sharing
         </h2>
-        {list.status === 'draft' ? (
+        <Switch
+          label="Show on my wishlist"
+          description="People who open your wishlist can switch to this list."
+          checked={list.inWishlist === true}
+          onChange={(e) => void change({ inWishlist: e.target.checked }, e.target.checked ? 'On your wishlist.' : 'Off your wishlist.')}
+        />
+        {list.inWishlist ? (
           <>
-            <p className="app-note">
-              {liveCount === 0
-                ? 'Not shared yet. Add wishes below, then share.'
-                : `Not shared yet. Friends get a private link to ${plural(liveCount, 'wish', 'wishes')}.`}
-            </p>
-            <Button variant="primary" fullWidth icon={<Send />} loading={busy === 'publish'} onClick={() => void publish()}>
-              Share list
-            </Button>
+            {main === undefined ? (
+              <Skeleton height={48} shape="tile" />
+            ) : main && main.status === 'published' ? (
+              <LinkState
+                list={main}
+                actions={actions}
+                link={wishlistLinkFor(main, list.id)}
+                title={list.name}
+                entering={!openedAs.wishlist}
+                hint="People with this link see this list. They can also open your whole wishlist."
+                testId="wishlist-link"
+                shareLabel="Share this list"
+                draftNote=""
+                onShare={() => void startShare('wishlist')}
+              />
+            ) : (
+              <>
+                <p className="app-note">
+                  {liveCount === 0 ? 'Not shared yet. Add wishes below, then share.' : `Not shared yet. Friends get a private link to ${plural(liveCount, 'wish', 'wishes')}.`}
+                </p>
+                <Button variant="primary" fullWidth icon={<Send />} loading={busy === 'publish'} onClick={() => void startShare('wishlist')}>
+                  Share this list
+                </Button>
+              </>
+            )}
+            {mainShared && liveCount === 0 ? <p className="app-note">Friends see this list once it has a wish.</p> : null}
+            <FrontPageSwitch listId={list.id} shared={ownShared || (mainShared && liveCount > 0)} {...(ownShared || mainShared ? {} : { prepare: prepareFront })} />
           </>
-        ) : list.status === 'published' && list.linkPending ? (
-          <>
-            <div className="app-banner app-banner--warn" role="status">
-              <CloudOff aria-hidden="true" />
-              <div className="app-banner__body">
-                <p className="app-banner__title">Not shared yet</p>
-                <p>Hippo could not reach the sync servers. The link shows here once it works.</p>
-              </div>
-            </div>
-            <Button variant="secondary" fullWidth icon={<RefreshCw />} loading={busy === 'retry'} onClick={() => void retryNow()} data-share-retry="">
-              Try again now
-            </Button>
-          </>
-        ) : list.status === 'published' ? (
-          <>
-            <ShareLinkBox list={list} entering={openedAs === 'not-shared'} />
-            {list.syncPending && busy === null ? (
-              <p className="app-note" role="status">
-                Some changes have not reached friends yet. Hippo keeps trying.
-              </p>
-            ) : null}
-          </>
-        ) : (
-          <>
-            <p className="app-note">Sharing is stopped. People with the link see it is no longer shared.</p>
-            <Button variant="primary" fullWidth icon={<Send />} loading={busy === 'publish'} onClick={() => void publish()}>
-              Share again
-            </Button>
-          </>
-        )}
-        {busy === 'update' ? (
-          <p className="app-note" role="status">
-            Updating…
-          </p>
         ) : null}
-        {/* A "not sent yet" result goes away once the background retry has sent everything. */}
-        {summary && !(summary.accepted === 0 && !summary.empty && !list.syncPending && !list.linkPending) ? <SyncFeedback summary={summary} /> : null}
+        <SyncStatus list={list} actions={actions} />
         <p className="app-note">You do not see who is getting what.</p>
+
+        <details className="list-own" open={ownOpen} onToggle={(e) => setOwnOpen(e.currentTarget.open)}>
+          <summary className="list-own__summary">Share on its own</summary>
+          <div className="app-stack list-own__body" ref={ownArea}>
+            <p className="app-note">A separate link shows only these wishes. Gifts marked there do not show on your wishlist.</p>
+            <LinkState
+              list={list}
+              actions={actions}
+              link={buildShareLink(list, shareBaseUrl())}
+              title={list.name}
+              entering={!openedAs.own}
+              shareLabel="Make its own link"
+              draftNote="No separate link yet."
+              onShare={() => void startShare('own')}
+            />
+            <Switch
+              label="Show prices"
+              description="On this link. Needed for chipping in."
+              checked={list.showPrices}
+              onChange={(e) => void change({ showPrices: e.target.checked }, e.target.checked ? 'Prices are shown.' : 'Prices are hidden.')}
+            />
+            <Switch
+              label="Show notes"
+              description="On this link. Like size or colour."
+              checked={list.showNotes}
+              onChange={(e) => void change({ showNotes: e.target.checked }, e.target.checked ? 'Notes are shown.' : 'Notes are hidden.')}
+            />
+            {list.inWishlist ? null : <FrontPageSwitch listId={list.id} shared={ownShared} />}
+            <LinkManagement list={list} actions={actions} setConfirm={setConfirm} />
+          </div>
+        </details>
       </section>
 
       <form className="list-form app-stack" onSubmit={(e) => void saveDetails(e)} noValidate aria-labelledby="details-title">
@@ -474,6 +931,108 @@ function ListEditor({ list }: { list: SharedList }) {
         <DetailsFields value={details} onChange={setDetails} errors={errors} />
         <Button type="submit" variant="secondary" size="md" disabled={!dirty} loading={busy === 'update' && dirty}>
           Save details
+        </Button>
+      </form>
+
+      <WishesSection list={list} actions={actions} active={active} archivedOnList={archivedOnList} />
+
+      <section className="app-stack" aria-labelledby="manage-title">
+        <SectionHeader title={<span id="manage-title">Manage</span>} />
+        <Button variant="danger" fullWidth icon={<Trash2 />} onClick={() => setConfirm('delete')} loading={busy === 'delete'}>
+          Delete list
+        </Button>
+      </section>
+
+      <SiteGuide
+        open={guide !== null}
+        onClose={() => setGuide(null)}
+        onGo={(before) => {
+          const which = guide
+          setGuide(null)
+          void run('publish', () => (which === 'own' ? shareOwn(before) : shareInWishlist(before)))
+        }}
+      />
+      <ConfirmSheets confirm={confirm} setConfirm={setConfirm} actions={actions} onDelete={() => void remove()} />
+    </div>
+  )
+}
+
+/** `#/list/main`: the wishlist's own link. Every wish is on it, unless left out here or on its page. */
+function MainListEditor({ list }: { list: SharedList }) {
+  const core = useCore()
+  const actions = useEditorActions(list)
+  const { busy, run, change } = actions
+  const role = useSiteRole()
+  const hasSiteKey = useHasSiteKey()
+  const { active, archivedOnList } = useActiveItems(list)
+  useRepairOnOpen(list)
+  const [message, setMessage] = useState(list.message ?? '')
+  const [messageBase, setMessageBase] = useState(list.message ?? '')
+  if ((list.message ?? '') !== messageBase && message === messageBase) {
+    setMessage(list.message ?? '')
+    setMessageBase(list.message ?? '')
+  }
+  const [openedAs] = useState(() => list.status === 'published' && !list.linkPending)
+  const [confirm, setConfirm] = useState<Confirm>(null)
+  const [guide, setGuide] = useState(false)
+  const [sheet, setSheet] = useState(false)
+  const area = useRef<HTMLElement>(null)
+  const arm = useFocusAfterShare(area, busy, list.status === 'published', list.linkPending === true)
+  const onList = (active ?? []).filter((i) => list.itemIds.includes(i.id))
+  const leftOut = (active ?? []).filter((i) => !list.itemIds.includes(i.id))
+
+  const share = async (before = '') => {
+    arm()
+    const first = list.status === 'draft'
+    const r = await publishList(core, list.id)
+    // The wishlist shared from its own page goes on the site's front page the first time.
+    if (first && role === 'owner' && hasSiteKey) await setOnFrontPage(core.db, MAIN_LIST_ID, true).catch(() => undefined)
+    actions.sharedNotice(r, before)
+  }
+  const startShare = () =>
+    run('publish', async () => {
+      if (await guideFirst()) {
+        setGuide(true)
+        return
+      }
+      await share()
+    })
+
+  return (
+    <div className="app-sheet list-editor">
+      <section className="app-stack list-editor__share" aria-labelledby="share-title" ref={area}>
+        <h2 id="share-title" className="app-section-title">
+          Sharing
+        </h2>
+        <LinkState
+          list={list}
+          actions={actions}
+          link={buildShareLink(list, shareBaseUrl())}
+          title="My wishlist"
+          entering={!openedAs}
+          shareLabel="Share your wishlist"
+          draftNote={`Not shared yet. Friends get a private link to ${plural(onList.length, 'wish', 'wishes')}, and new ones as you add them.`}
+          onShare={() => void startShare()}
+        />
+        <SyncStatus list={list} actions={actions} />
+        <p className="app-note">You do not see who is getting what.</p>
+      </section>
+
+      <form
+        className="list-form app-stack"
+        noValidate
+        aria-labelledby="details-title"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void change({ message: message.trim() || null }, 'Message saved.').then(() => setMessageBase(message))
+        }}
+      >
+        <h2 id="details-title" className="app-section-title">
+          Message
+        </h2>
+        <MessageField value={message} onChange={setMessage} />
+        <Button type="submit" variant="secondary" size="md" disabled={message === messageBase} loading={busy === 'update' && message !== messageBase}>
+          Save message
         </Button>
       </form>
 
@@ -497,98 +1056,82 @@ function ListEditor({ list }: { list: SharedList }) {
       </section>
 
       <fieldset className="list-fieldset list-editor__wishes">
-        <legend className="app-section-title">{`Wishes on this list (${liveCount})`}</legend>
-        {allItems === undefined ? <Skeleton height={48} shape="tile" /> : <ItemPicker items={active} selected={list.itemIds} onToggle={toggleItem} />}
-        {archivedOnList.length > 0 ? (
-          <p className="app-note">{`${plural(archivedOnList.length, 'archived wish is', 'archived wishes are')} left off until you unarchive ${archivedOnList.length === 1 ? 'it' : 'them'}.`}</p>
-        ) : null}
+        <legend className="app-section-title">{`Left out (${leftOut.length})`}</legend>
+        <p className="app-note">Every wish is on your wishlist, unless you leave it out.</p>
+        {active === undefined ? (
+          <Skeleton height={48} shape="tile" />
+        ) : active.length === 0 ? (
+          <EmptyWishlistNote />
+        ) : (
+          <>
+            {leftOut.length > 0 ? (
+              <ul className="list-picker">
+                {leftOut.map((item) => (
+                  <li key={item.id} className="list-wish">
+                    <span className="list-wish__title">{item.title}</span>
+                    <Button variant="ghost" size="md" onClick={() => void actions.setWish(item, true)} aria-label={`Put ${item.title} back`}>
+                      Put back
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <div>
+              <Button variant="secondary" size="md" onClick={() => setSheet(true)}>
+                Choose wishes
+              </Button>
+            </div>
+            <WishesSheet open={sheet} onClose={() => setSheet(false)} title="Wishes on your wishlist" items={active} onList={list.itemIds} onToggle={(item, on) => void actions.setWish(item, on)} />
+          </>
+        )}
+        {archivedOnList.length > 0 ? <p className="app-note">Archived wishes are left off until you unarchive them.</p> : null}
       </fieldset>
 
-      <section className="app-stack" aria-labelledby="manage-title">
-        <SectionHeader title={<span id="manage-title">Manage</span>} />
-        {list.status === 'published' ? (
-          <Button variant="secondary" fullWidth icon={<Link2Off />} onClick={() => setConfirm('unpublish')} loading={busy === 'unpublish'}>
-            Stop sharing
-          </Button>
-        ) : null}
-        {list.status !== 'draft' ? (
-          <Button variant="secondary" fullWidth icon={<RefreshCw />} onClick={() => setConfirm('rotate')} loading={busy === 'rotate'}>
-            Make a new link
-          </Button>
-        ) : null}
-        <Button variant="danger" fullWidth icon={<Trash2 />} onClick={() => setConfirm('delete')} loading={busy === 'delete'}>
-          Delete list
-        </Button>
-      </section>
-
-      {guide && SiteGuideSheet ? (
-        <Suspense fallback={null}>
-          <SiteGuideSheet
-            open={guide}
-            onClose={() => setGuide(false)}
-            onConnected={({ host }) => {
-              setGuide(false)
-              void run('publish', () => sharePublished(`Connected to ${host}.`))
-            }}
-            onShareAnyway={() => {
-              dismissSiteGuide()
-              setGuide(false)
-              void run('publish', () => sharePublished())
-            }}
-          />
-        </Suspense>
+      {list.status !== 'draft' ? (
+        <section className="app-stack" aria-labelledby="manage-title">
+          <SectionHeader title={<span id="manage-title">Manage</span>} />
+          <LinkManagement list={list} actions={actions} setConfirm={setConfirm} />
+        </section>
       ) : null}
-      <BottomSheet
-        open={confirm === 'unpublish'}
-        onClose={() => setConfirm(null)}
-        title="Stop sharing this list?"
-        description="People with the link will see it is no longer shared. You can share it again with the same link."
-      >
-        <div className="app-stack">
-          <Button variant="danger" fullWidth onClick={() => void unpublish()}>
-            Stop sharing
-          </Button>
-          <Button variant="secondary" fullWidth onClick={() => setConfirm(null)}>
-            Keep sharing
-          </Button>
-        </div>
-      </BottomSheet>
-      <BottomSheet
-        open={confirm === 'rotate'}
-        onClose={() => setConfirm(null)}
-        title="Make a new link?"
-        description="The current link stops working, and gifts friends picked do not carry over. Send the new link to everyone again."
-      >
-        <div className="app-stack">
-          <Button variant="danger" fullWidth onClick={() => void rotate()}>
-            Make a new link
-          </Button>
-          <Button variant="secondary" fullWidth onClick={() => setConfirm(null)}>
-            Keep the current link
-          </Button>
-        </div>
-      </BottomSheet>
-      <BottomSheet
-        open={confirm === 'delete'}
-        onClose={() => setConfirm(null)}
-        title="Delete this list?"
-        description="Sharing stops and the list leaves this device. Its wishes stay in your wishlist."
-      >
-        <div className="app-stack">
-          <Button variant="danger" fullWidth onClick={() => void remove()}>
-            Delete list
-          </Button>
-          <Button variant="secondary" fullWidth onClick={() => setConfirm(null)}>
-            Keep it
-          </Button>
-        </div>
-      </BottomSheet>
+
+      <SiteGuide
+        open={guide}
+        onClose={() => setGuide(false)}
+        onGo={(before) => {
+          setGuide(false)
+          void run('publish', () => share(before))
+        }}
+      />
+      <ConfirmSheets confirm={confirm} setConfirm={setConfirm} actions={actions} />
     </div>
   )
 }
 
+/** `#/list/main`: made on first open (it is a draft until shared). */
+function MainListScreen() {
+  const core = useCore()
+  const list = useSharedList(MAIN_LIST_ID)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    if (list !== null) return
+    void ensureMainList(core).catch(() => setFailed(true))
+  }, [core, list])
+  return (
+    <AppScreen area="lists" width="wide" title="Your wishlist" compactTitle back="#/lists" backLabel="Back to lists" busy={!list && !failed}>
+      {list ? (
+        <MainListEditor key={list.id} list={list} />
+      ) : failed ? (
+        <EmptyState title="Could not open your wishlist." description="Please try again." />
+      ) : (
+        <Skeleton height={120} shape="tile" />
+      )}
+    </AppScreen>
+  )
+}
+
 export function ListEditorScreen({ id }: { id?: string }) {
-  const list = useSharedList(id)
+  const list = useSharedList(id === 'main' ? undefined : id)
+  if (id === 'main' || id === MAIN_LIST_ID) return <MainListScreen />
   if (id === undefined) {
     return (
       <AppScreen area="lists" title="New list" back="#/lists" backLabel="Back to lists">
@@ -609,7 +1152,7 @@ export function ListEditorScreen({ id }: { id?: string }) {
     >
       {list === undefined ? (
         <Skeleton height={120} shape="tile" />
-      ) : list === null ? (
+      ) : list === null || isMainList(list) ? (
         <EmptyState
           title={<TwoTone muted="Not found." bright="This list is not on this device." />}
           description="It may be deleted, or made on another device."

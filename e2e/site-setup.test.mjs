@@ -4,7 +4,7 @@
 // this harness, does.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { test } from './harness.mjs'
+import { ownLinkButton, test } from './harness.mjs'
 import { addItem, assertNoProblems, newUser, skipSetup } from './flows.test.mjs'
 import { serveNativeBuild } from './native.test.mjs'
 import { DEFAULT_RELAYS } from '../src/core/config.ts'
@@ -60,6 +60,7 @@ async function stubNativeBridge(context, fake) {
 async function newList(page, baseUrl, name) {
   await page.goto(baseUrl + '#/list/new')
   await page.getByRole('textbox', { name: 'List name' }).fill(name)
+  await page.getByRole('radio', { name: 'Picked' }).check()
   await page.getByRole('checkbox', { name: 'Site setup scarf' }).check()
   await page.getByRole('button', { name: 'Create list' }).click()
 }
@@ -78,7 +79,7 @@ test('app build: sharing with an unreachable built-in site shows the guided scre
     // Adding wishes is never blocked.
     await addItem(page, server.url, { title: 'Site setup scarf' })
     await newList(page, server.url, 'Site setup list')
-    await page.getByRole('button', { name: 'Share list' }).click()
+    await (await ownLinkButton(page)).click()
 
     const sheet = page.getByRole('dialog', { name: 'Where will your list open?' })
     await sheet.waitFor()
@@ -141,7 +142,7 @@ test('app build: "Share anyway" shares with the built-in address and keeps the n
     await skipSetup(page)
     await addItem(page, server.url, { title: 'Site setup scarf' })
     await newList(page, server.url, 'Anyway list')
-    const share = page.getByRole('button', { name: 'Share list' })
+    const share = (await ownLinkButton(page))
     await share.click()
     const sheet = page.getByRole('dialog', { name: 'Where will your list open?' })
     await sheet.waitFor()

@@ -24,6 +24,12 @@ export function encryptJson(key: Uint8Array, value: unknown, aad: string): strin
   return base64Encode(concatBytes(nonce, ciphertext))
 }
 
+/** The length in base64 characters of `encryptJson(key, value, aad)` for any key and aad. */
+export function encryptedLength(value: unknown): number {
+  const bytes = NONCE_LENGTH + padPlaintext(utf8Encode(JSON.stringify(value))).length + TAG_LENGTH
+  return 4 * Math.ceil(bytes / 3)
+}
+
 /**
  * Returns the parsed JSON value, or `null` on any failure (bad base64, wrong
  * key, wrong AAD, tampering, invalid UTF-8 or JSON). Never throws.

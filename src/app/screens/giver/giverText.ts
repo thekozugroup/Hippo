@@ -2,7 +2,7 @@
 // view. Vocabulary: "wish" (an entry on a list), "I'll get this" / "getting
 // this" (a full claim), "chip in" (a partial contribution), "bought".
 
-import { isHippoError, type ClaimActionResult, type ClaimRow, type ItemPayload, type ItemState } from '../../../core/index.ts'
+import { isHippoError, type ClaimActionResult, type ClaimRow, type GiverHighlight, type ItemPayload, type ItemState } from '../../../core/index.ts'
 import type { Status } from '../../../ui/index.ts'
 import { moneyText } from '../../lib/format.ts'
 import type { SheetRequest } from './ClaimSheet.tsx'
@@ -11,6 +11,25 @@ import type { SheetRequest } from './ClaimSheet.tsx'
 export const OWNER_HIDDEN_NOTE = 'The list owner does not see who is getting what. Friends with the link do.'
 
 export const OFFLINE_SAVED_NOTE = 'Saved on this device. Hippo keeps trying to send it.'
+
+/** Today's date as YYYY-MM-DD on this device, to tell coming dates from past ones. */
+export function todayIso(d = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/**
+ * The lists inside a shared wishlist, in chip order: coming dates first (soonest first, today
+ * included), then lists without a date, then past dates (most recent first). Stable otherwise.
+ */
+export function orderHighlights(highlights: readonly GiverHighlight[], today: string): GiverHighlight[] {
+  const rank = (h: GiverHighlight) => (h.eventDate === undefined ? 1 : h.eventDate >= today ? 0 : 2)
+  return [...highlights].sort((a, b) => {
+    const r = rank(a) - rank(b)
+    if (r !== 0 || !a.eventDate || !b.eventDate || a.eventDate === b.eventDate) return r
+    const soonerFirst = a.eventDate < b.eventDate ? -1 : 1
+    return rank(a) === 2 ? -soonerFirst : soonerFirst
+  })
+}
 
 /**
  * What to tell a giver after a claim action: the success message only when other devices would

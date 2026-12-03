@@ -251,3 +251,17 @@
     max-width: var(--measure);
   }
 }
+
+/* "See the whole wishlist" on the front page: a text link that is a button (no address of its own). */
+.giver-all-link {
+  min-block-size: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.giver-lists {
+  margin-block-end: var(--space-related);
+}

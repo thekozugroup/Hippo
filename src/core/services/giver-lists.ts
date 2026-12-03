@@ -25,6 +25,7 @@ import type { EoseInfo, NostrEvent, PublishResult, Transport, Unsubscribe } from
 import type { CoreDeps } from './deps.ts'
 import { isOwnListIdentity } from './ownership.ts'
 import { serialize } from './util.ts'
+import { decodeBitmap } from './list-rules.ts'
 
 // ---- Guest list records ----
 
@@ -150,10 +151,33 @@ export interface RemovedItemView {
   myClaims: ClaimPayload[]
 }
 
+/** A list inside a shared wishlist: its own name, date and message over some of the wishlist's wishes. */
+export interface GiverHighlight {
+  id: string
+  name: string
+  eventDate?: string
+  message?: string
+  /** Shared item ids, in the wishlist's order. */
+  itemIds: string[]
+}
+
+/** The lists inside a wishlist's meta, with their bitmaps read into item ids. */
+export function highlightsOf(meta: ListMetaPayload | null): GiverHighlight[] {
+  if (!meta?.highlights) return []
+  return meta.highlights.map((h) => {
+    const out: GiverHighlight = { id: h.id, name: h.name, itemIds: decodeBitmap(h.items, meta.itemIds.length).map((i) => meta.itemIds[i]!) }
+    if (h.eventDate) out.eventDate = h.eventDate
+    if (h.message) out.message = h.message
+    return out
+  })
+}
+
 export interface GiverListView {
   topic: string
   status: GiverListStatus
   meta: ListMetaPayload | null
+  /** Lists inside this one (a shared wishlist); they share its claims. Empty for an ordinary list. */
+  highlights: GiverHighlight[]
   items: GiverItemView[]
   removedItemsWithMyClaims: RemovedItemView[]
   myPubkey: string
@@ -461,6 +485,7 @@ export class GiverListSession {
       topic: this.topic,
       status,
       meta,
+      highlights: meta && meta.status === 'published' ? highlightsOf(meta) : [],
       items,
       removedItemsWithMyClaims: [...removed.values()],
       myPubkey: this.myPubkey,

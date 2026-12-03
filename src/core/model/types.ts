@@ -35,6 +35,14 @@ export interface Category {
 
 export type SharedListStatus = 'draft' | 'published' | 'unpublished'
 
+/**
+ * How a list's wishes are chosen. Absent: picked by hand (`itemIds` are the picks). `all`: every
+ * active wish; `categories`: active wishes in at least one of `includeCategoryIds`. Either way
+ * wishes in an excluded category are dropped, `addedItemIds` are added and `leftOutItemIds`
+ * dropped (PROTOCOL.md section 1).
+ */
+export type ListScope = 'all' | 'categories'
+
 /** A list I own. */
 export interface SharedList {
   id: string
@@ -63,6 +71,18 @@ export interface SharedList {
    * shows the list as not shared yet and does not offer the link.
    */
   linkPending?: boolean
+  /** The main list: the whole wishlist (`MAIN_LIST_ID`). Always `scope: 'all'`; only `leftOutItemIds` apply. */
+  main?: true
+  /** Absent: picked by hand. Otherwise `itemIds` is the resolved membership, kept current by `reconcileLists`. */
+  scope?: ListScope
+  includeCategoryIds?: string[]
+  excludeCategoryIds?: string[]
+  /** Wishes always on the list, on top of the rule. */
+  addedItemIds?: string[]
+  /** Wishes never on the list. */
+  leftOutItemIds?: string[]
+  /** Shown as a list inside the shared wishlist (the main list's meta, `highlights`). */
+  inWishlist?: boolean
 }
 
 /** A list shared with me. */
@@ -97,6 +117,21 @@ export interface ListMetaPayload {
   showNotes: boolean
   status: 'published' | 'unpublished'
   updatedAt: number
+  /** The main list only: other lists shown inside it, sharing its claims (PROTOCOL.md section 4). */
+  highlights?: ListHighlight[]
+}
+
+/**
+ * A list inside the shared wishlist. `id` is 16 bytes hex derived from the main list's secret and
+ * the list's local id; `items` is a lowercase hex bitmap over the meta's `itemIds` (bit `i`, byte
+ * `i >> 3`, mask `1 << (i & 7)`), exactly `2 * ceil(itemIds.length / 8)` characters.
+ */
+export interface ListHighlight {
+  id: string
+  name: string
+  eventDate?: string
+  message?: string
+  items: string
 }
 
 export interface ItemPayload {

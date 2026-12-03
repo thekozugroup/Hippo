@@ -130,10 +130,14 @@ export function payloadFromPastedLink(input: string): string | undefined {
     .find((t) => t.includes('#/l/'))
   if (!token) return undefined
   // Trailing punctuation from a sentence ("...#/l/abc.") is not part of a payload.
-  const cleaned = token.replace(/[),.;:!?\]}>'"]+$/, '')
+  const trimmed = token.replace(/[),.;:!?\]}>'"]+$/, '')
+  // A link to one list inside a shared wishlist ends in that list's id.
+  const highlight = /\/([0-9a-f]{32})$/.exec(trimmed)?.[1]
+  const cleaned = highlight ? trimmed.slice(0, -33) : trimmed
   try {
     parseShareLink(cleaned)
-    return extractSharePayload(cleaned)
+    const payload = extractSharePayload(cleaned)
+    return highlight ? `${payload}/${highlight}` : payload
   } catch {
     return undefined
   }

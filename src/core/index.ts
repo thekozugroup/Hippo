@@ -94,6 +94,10 @@ export {
   topicOfList,
   sharedItemIdFor,
   localItemIdFor,
+  ensureMainList,
+  getMainList,
+  addWishToList,
+  removeWishFromList,
   type SharedListInput,
   type SharedListPatch,
   type SyncReport,
@@ -102,13 +106,29 @@ export {
 } from './services/owner-lists.ts'
 
 export {
+  MAIN_LIST_ID,
+  MAIN_LIST_NAME,
+  isMainList,
+  isRuleList,
+  mainListName,
+  resolveListItemIds,
+  reconcileLists,
+  highlightIdFor,
+  highlightLists,
+  encodeBitmap,
+  decodeBitmap,
+} from './services/list-rules.ts'
+
+export {
   addGuestListFromLink,
   listGuestLists,
   getGuestList,
   hideGuestList,
   openGuestList,
   buildGuestShareLink,
+  highlightsOf,
   GiverListSession,
+  type GiverHighlight,
   type GiverListView,
   type GiverItemView,
   type GiverListStatus,

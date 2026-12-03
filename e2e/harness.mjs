@@ -61,6 +61,18 @@ export function animationsDone(page) {
   )
 }
 
+/**
+ * On a list's page, the button that gives the list a link of its own (under "Share on its own",
+ * opened first if it is closed). Lists are on the wishlist by default; tests of a list's own link
+ * share it this way.
+ */
+export async function ownLinkButton(page) {
+  const area = page.locator('details.list-own')
+  await area.waitFor()
+  if (!(await area.evaluate((d) => d.open))) await area.locator('summary').click()
+  return area.getByRole('button', { name: 'Make its own link' })
+}
+
 export const ROOT = fileURLToPath(new URL('..', import.meta.url))
 export const SUBPATH = '/hippo/'
 

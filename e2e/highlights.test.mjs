@@ -1,0 +1,263 @@
+// Lists inside the shared wishlist, end to end: a list shared from its own page when the wishlist
+// was never shared by hand gives a working link; that link opens the list on its own, under its
+// name, with a way to the whole wishlist, where each list is a chip; a wishlist shared with no lists
+// has no chips; and on an owned site a list switched onto the front page opens on its own for a
+// visitor. Accessibility: axe at three widths in both themes, chips with `aria-pressed` and 44px
+// targets, the three-way choice of wishes a radio group.
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { animationsDone, test, transitionDone } from './harness.mjs'
+import { addItem, assertNoProblems, newUser, skipSetup } from './flows.test.mjs'
+
+const { AxeBuilder } = createRequire(import.meta.url)('@axe-core/playwright')
+
+const h1 = (page, name) => page.getByRole('heading', { level: 1, name })
+
+/** No serious or critical WCAG 2.2 AA violations and no sideways scrolling, at 390, 1024 and 1440, light and dark. */
+async function axe(page, label) {
+  await transitionDone(page)
+  for (const [w, h] of [
+    [390, 844],
+    [1024, 768],
+    [1440, 900],
+  ]) {
+    for (const scheme of ['light', 'dark']) {
+      await page.setViewportSize({ width: w, height: h })
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' })
+      await animationsDone(page)
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+      assert.ok(overflow <= 0, `${label} at ${w} ${scheme}: ${overflow}px of sideways scrolling`)
+      const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
+      const bad = r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+      assert.deepEqual(bad.map((v) => `${label} at ${w} ${scheme}: ${v.id} ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`), [])
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' })
+}
+
+/** Every chip in the group is a toggle with `aria-pressed` and at least 44px tall. */
+async function checkChips(group) {
+  const chips = await group.getByRole('button').all()
+  assert.ok(chips.length > 0)
+  for (const chip of chips) {
+    assert.match((await chip.getAttribute('aria-pressed')) ?? '', /^(true|false)$/)
+    const box = await chip.boundingBox()
+    assert.ok(box && box.height >= 44, `chip is ${box?.height}px tall`)
+  }
+}
+
+const articles = (page) => page.getByRole('article')
+
+async function waitUntil(check, timeoutMs = 20000) {
+  const start = Date.now()
+  while (!check()) {
+    if (Date.now() - start > timeoutMs) throw new Error('timed out waiting')
+    await new Promise((r) => setTimeout(r, 100))
+  }
+}
+
+/** Adds a wish in a category that already exists. */
+async function addInCategory(page, baseUrl, title, category) {
+  await page.goto(baseUrl + '#/item/new')
+  await h1(page, 'Add a wish').waitFor()
+  await page.getByRole('textbox', { name: 'Name' }).fill(title)
+  await page.getByRole('button', { name: category, pressed: false }).click()
+  await page.getByRole('button', { name: 'Add to wishlist' }).click()
+  await page.waitForURL(/#\/wishlist$/)
+}
+
+test('lists: a list shared from its page gives a working link to only its wishes, and the whole wishlist has a chip for it', async ({ browser, relay, baseUrl, state }) => {
+  const owner = await newUser(browser, relay, 'hl-owner', state)
+  const { page } = owner
+  await page.goto(baseUrl)
+  await skipSetup(page)
+  await addItem(page, baseUrl, { title: 'Kite', newCategory: 'Outdoors' })
+  await addInCategory(page, baseUrl, 'Tent', 'Outdoors')
+  await addItem(page, baseUrl, { title: 'Teapot' })
+
+  // A list of wishes by category. The choice of wishes is one radio group.
+  await page.goto(baseUrl + '#/list/new')
+  await page.getByRole('textbox', { name: 'List name' }).fill('Camping')
+  const which = page.getByRole('radiogroup', { name: 'Which wishes' })
+  assert.equal(await which.getByRole('radio').count(), 3)
+  assert.equal(await page.getByRole('radio', { name: 'All wishes' }).isChecked(), true)
+  await page.getByRole('radio', { name: 'By category' }).check()
+  await page.getByRole('group', { name: 'Wishes in' }).getByRole('button', { name: 'Outdoors' }).click()
+  await page.getByRole('group', { name: 'Wishes in' }).getByRole('button', { name: 'Outdoors', pressed: true }).waitFor()
+  assert.equal(await page.getByRole('switch', { name: 'Show on my wishlist' }).isChecked(), true)
+  await page.getByRole('button', { name: 'Create list' }).click()
+  await h1(page, 'Camping').waitFor()
+  for (const t of ['Kite', 'Tent']) await page.getByRole('button', { name: `Take ${t} off this list` }).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Take Teapot off this list' }).count(), 0)
+  await checkChips(page.getByRole('group', { name: 'Wishes in' }))
+  await axe(page, 'list editor')
+
+  // The wishlist was never shared by hand: "Share this list" shares it, and gives this list's link.
+  await page.getByRole('button', { name: 'Share this list' }).click()
+  const box = page.getByTestId('wishlist-link')
+  await box.waitFor({ timeout: 20000 })
+  const link = await box.inputValue()
+  assert.match(link, /#\/l\/[A-Za-z0-9_-]+\/[0-9a-f]{32}$/)
+  await page.getByText('People with this link see this list. They can also open your whole wishlist.').waitFor()
+  assert.equal(await page.getByText(/share your wishlist first/i).count(), 0)
+  // The wishlist is shared now, and not on any front page (this site has no owner).
+  await page.goto(baseUrl + '#/lists')
+  await page.getByRole('link', { name: /Your wishlist/ }).waitFor()
+  assert.equal(await page.getByRole('link', { name: /Your wishlist/ }).getByText('Not shared yet').count(), 0)
+  await page.getByRole('link', { name: /Camping/ }).getByText(/On your wishlist/).waitFor()
+  await axe(page, 'lists')
+
+  // A friend opens the list's link: only its wishes, under its name, and no chips.
+  const giver = await newUser(browser, relay, 'hl-giver', state)
+  const g = giver.page
+  await g.goto(link)
+  await h1(g, 'Camping').waitFor({ timeout: 20000 })
+  await g.waitForURL(/#\/g\/[0-9a-f]+\/[0-9a-f]{32}$/)
+  await g.getByRole('article', { name: 'Kite' }).waitFor()
+  assert.equal(await articles(g).count(), 2)
+  assert.equal(await g.getByRole('group', { name: 'Lists' }).count(), 0)
+  await axe(g, 'one list inside the wishlist')
+
+  // "See the whole wishlist": every wish, and a chip per list.
+  await g.getByRole('link', { name: 'See the whole wishlist' }).click()
+  await g.waitForURL(/#\/g\/[0-9a-f]+$/)
+  await h1(g, 'Wishlist').waitFor()
+  await g.getByRole('article', { name: 'Teapot' }).waitFor()
+  assert.equal(await articles(g).count(), 3)
+  const chips = g.getByRole('group', { name: 'Lists' })
+  await chips.getByRole('button', { name: 'All wishes', pressed: true }).waitFor()
+  await checkChips(chips)
+  // Choosing a chip shows that list's wishes and does not change the address; a reload keeps it.
+  const address = g.url()
+  await chips.getByRole('button', { name: 'Camping' }).click()
+  await chips.getByRole('button', { name: 'Camping', pressed: true }).waitFor()
+  await g.waitForFunction(() => document.querySelectorAll('article').length === 2)
+  assert.equal(g.url(), address)
+  await axe(g, 'the whole wishlist, one list chosen')
+  await g.reload()
+  await chips.getByRole('button', { name: 'Camping', pressed: true }).waitFor({ timeout: 20000 })
+
+  // A new wish in the category joins the list for friends, without touching the list.
+  await addInCategory(page, baseUrl, 'Lantern', 'Outdoors')
+  await g.goto(link)
+  await g.getByRole('article', { name: 'Lantern' }).waitFor({ timeout: 20000 })
+  assert.equal(await articles(g).count(), 3)
+
+  assertNoProblems(owner.problems)
+  assertNoProblems(giver.problems)
+  await Promise.all([owner.context.close(), giver.context.close()])
+})
+
+test('lists: sharing only the wishlist, with no lists, shows no chips', async ({ browser, relay, baseUrl, state }) => {
+  const owner = await newUser(browser, relay, 'hl-only', state)
+  const { page } = owner
+  await page.goto(baseUrl)
+  await skipSetup(page)
+  await addItem(page, baseUrl, { title: 'Book light' })
+  await page.goto(baseUrl + '#/wishlist')
+  await page.getByRole('link', { name: 'Share my wishlist' }).click()
+  await h1(page, 'Your wishlist').waitFor()
+  await page.getByRole('button', { name: 'Share your wishlist' }).click()
+  const link = await page.getByTestId('share-link').inputValue()
+  assert.match(link, /#\/l\/[A-Za-z0-9_-]+$/)
+  await axe(page, 'the wishlist page')
+  const giver = await newUser(browser, relay, 'hl-only-giver', state)
+  await giver.page.goto(link)
+  await giver.page.getByRole('article', { name: 'Book light' }).waitFor({ timeout: 20000 })
+  assert.equal(await giver.page.getByRole('group', { name: 'Lists' }).count(), 0)
+  assert.equal(await giver.page.getByText('See the whole wishlist').count(), 0)
+  assertNoProblems(owner.problems)
+  assertNoProblems(giver.problems)
+  await Promise.all([owner.context.close(), giver.context.close()])
+})
+
+// ---- An owned site (as in owner.test.mjs: the loopback stand-ins for the address and owner id) ----
+
+function onLocalhost(baseUrl) {
+  const u = new URL(baseUrl)
+  u.hostname = 'localhost'
+  return u.href
+}
+
+function at(base, hash, owner) {
+  const q = new URLSearchParams({ site: base })
+  if (owner) q.set('owner', owner)
+  return `${base}?${q}#${hash}`
+}
+
+/** Claims the site from Settings and reloads as a rebuilt site would. Returns the owner id. */
+async function claimSite(page, context, L) {
+  await page.goto(at(L, '/'))
+  await page.getByRole('button', { name: 'Skip setup' }).click()
+  await page.waitForURL(/#\/$/)
+  await page.goto(L + '#/settings')
+  await page.getByRole('link', { name: 'Make this site mine' }).click()
+  await page.getByTestId('claim-site').click()
+  await page.getByTestId('owner-id').waitFor()
+  const ownerId = (await page.getByTestId('owner-id').textContent())?.trim() ?? ''
+  await context.route('**/hippo.json', async (route) => {
+    const res = await route.fetch()
+    await route.fulfill({ response: res, json: { ...(await res.json()), owner: ownerId } })
+  })
+  await context.addInitScript((id) => {
+    try {
+      sessionStorage.setItem('hippo:owner-test', id)
+    } catch {
+      // about:blank and downloads have no storage
+    }
+  }, ownerId)
+  const reloaded = page.waitForEvent('load', { timeout: 30000 })
+  await page.getByRole('button', { name: 'Check now' }).click()
+  await reloaded
+  await h1(page, 'This site is yours').waitFor({ timeout: 20000 })
+  await context.unroute('**/hippo.json')
+  return ownerId
+}
+
+test('lists: on an owned site, a list switched onto the front page opens on its own for a visitor', async ({ browser, relay, baseUrl, state }) => {
+  const L = onLocalhost(baseUrl)
+  const owner = await newUser(browser, relay, 'hl-site-owner', state)
+  const { page } = owner
+  const ownerId = await claimSite(page, owner.context, L)
+  const ownerHex = await import(new URL('../src/core/owner/owner-id.ts', import.meta.url).href).then((m) => m.decodeOwnerId(ownerId))
+  const frontEvents = () => relay.events.filter((e) => e.pubkey === ownerHex).map((e) => e.id).sort().join()
+
+  await addItem(page, L, { title: 'Snow boots' })
+  await addItem(page, L, { title: 'Sled' })
+  await page.goto(L + '#/list/new')
+  await page.getByRole('textbox', { name: 'List name' }).fill('Winter')
+  await page.getByRole('radio', { name: 'Picked' }).check()
+  await page.getByRole('checkbox', { name: 'Sled' }).check()
+  await page.getByRole('button', { name: 'Create list' }).click()
+  await h1(page, 'Winter').waitFor()
+  // The switch sits with the list's link; the wishlist is not shared yet, and turning it on shares it.
+  const front = page.getByRole('switch', { name: "Show on this site's front page" })
+  await page.getByText(/Turning this on shares your wishlist/).waitFor()
+  const before = frontEvents()
+  await front.click()
+  await page.waitForFunction(() => document.querySelector('[data-testid="front-page-switch"]')?.checked === true)
+  await page.getByTestId('wishlist-link').waitFor({ timeout: 20000 })
+  await waitUntil(() => frontEvents() !== before)
+  await axe(page, 'list editor on an owned site')
+
+  // A visitor: the front page opens the list on its own, then the whole wishlist from there.
+  const visitor = await newUser(browser, relay, 'hl-visitor', state)
+  const v = visitor.page
+  await v.goto(at(L, '/', ownerId))
+  await h1(v, 'A gift list for you').waitFor({ timeout: 30000 })
+  await v.getByRole('button', { name: 'See the list' }).click()
+  await h1(v, 'Winter').waitFor({ timeout: 30000 })
+  await v.getByRole('article', { name: 'Sled' }).waitFor()
+  assert.equal(await articles(v).count(), 1)
+  assert.equal(await v.getByRole('group', { name: 'Lists' }).count(), 0)
+  await axe(v, 'front page, one list')
+  await v.getByRole('button', { name: 'See the whole wishlist' }).click()
+  await v.getByRole('article', { name: 'Snow boots' }).waitFor({ timeout: 20000 })
+  assert.equal(await articles(v).count(), 2)
+  await v.getByRole('group', { name: 'Lists' }).getByRole('button', { name: 'Winter', pressed: false }).waitFor()
+
+  assertNoProblems(owner.problems)
+  assertNoProblems(visitor.problems)
+  await Promise.all([owner.context.close(), visitor.context.close()])
+})

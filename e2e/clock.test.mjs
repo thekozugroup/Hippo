@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict'
 import { addItem, assertNoProblems, card, newUser, skipSetup } from './flows.test.mjs'
-import { test } from './harness.mjs'
+import { ownLinkButton, test } from './harness.mjs'
 
 const HOUR = 3600_000
 
@@ -37,9 +37,10 @@ test('clock: givers with clocks an hour fast, an hour slow and a day fast agree 
   await addItem(page, baseUrl, { title: 'Clock lamp' })
   await page.goto(baseUrl + '#/list/new')
   await page.getByRole('textbox', { name: 'List name' }).fill('Clock test')
+  await page.getByRole('radio', { name: 'Picked' }).check()
   for (const t of ['Clock scarf', 'Clock lamp']) await page.getByRole('checkbox', { name: t }).check()
   await page.getByRole('button', { name: 'Create list' }).click()
-  await page.getByRole('button', { name: 'Share list' }).click()
+  await (await ownLinkButton(page)).click()
   const link = await page.getByRole('textbox', { name: 'Share link' }).inputValue()
 
   // An hour fast: its claim counts for everyone.

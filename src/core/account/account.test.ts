@@ -15,7 +15,8 @@ import { HIPPO_KIND } from '../protocol/slots.ts'
 import { expirationOf } from '../protocol/build.ts'
 import { exportData, importData } from '../services/backup.ts'
 import { addGuestListFromLink, openGuestList, type GiverListSession } from '../services/giver-lists.ts'
-import { buildShareLink, createSharedList, deleteSharedList, publishList, rotateList, sharedItemIdFor, syncList, topicOfList, updateSharedList } from '../services/owner-lists.ts'
+import { buildShareLink, createSharedList, deleteSharedList, ensureMainList, publishList, rotateList, sharedItemIdFor, syncList, topicOfList, updateSharedList } from '../services/owner-lists.ts'
+import { MAIN_LIST_ID } from '../services/list-rules.ts'
 import { createTransfer, fetchTransfer, receiveTransfer } from '../services/transfer.ts'
 import { createCategory, createItem, deleteItem, getItem, listItems, mergeItemEdit, updateItem } from '../services/wishlist.ts'
 import { flush, testClock, testDevice, waitFor, type TestClock, type TestDevice } from '../testing/fixtures.ts'
@@ -475,6 +476,46 @@ describe('lists and gifts after signing in', () => {
     await expect(addGuestListFromLink(c, buildShareLink(list, BASE))).rejects.toThrow()
     // And A never received a guest record for its own list.
     expect(await a.db.guestLists.count()).toBe(0)
+  })
+
+  it('rules travel with a list, and B follows a wish added on A without touching the list', async () => {
+    const network = new MemoryNetwork()
+    const { d: a, secret } = await accountDevice(network, 'a')
+    const books = await createCategory(a.db, 'Books')
+    const novel = await createItem(a.db, { title: 'Novel', categoryIds: [books.id] }, a.now())
+    const list = await createSharedList(a, { name: 'Reading', scope: 'categories', includeCategoryIds: [books.id], inWishlist: true })
+    await sync(a)
+    const b = device(network, 'b')
+    await signInToAccount(b, secret)
+    await converge(a, b)
+    expect(await b.db.sharedLists.get(list.id)).toMatchObject({ scope: 'categories', includeCategoryIds: [books.id], inWishlist: true, itemIds: [novel.id] })
+    a.clock.advance(1000)
+    const atlas = await createItem(a.db, { title: 'Atlas', categoryIds: [books.id] }, a.now())
+    await converge(a, b)
+    expect((await b.db.sharedLists.get(list.id))?.itemIds).toEqual([novel.id, atlas.id])
+    // Both devices hold the same list, field for field.
+    expect(await b.db.sharedLists.get(list.id)).toEqual(await a.db.sharedLists.get(list.id))
+  })
+
+  it('the wishlist made on two devices before they synced ends up as one record', async () => {
+    const network = new MemoryNetwork()
+    const { d: a, secret } = await accountDevice(network, 'a')
+    await createItem(a.db, { title: 'Kite' }, a.now())
+    const mainA = await ensureMainList(a)
+    await sync(a)
+    const b = device(network, 'b')
+    b.clock.advance(5000)
+    await ensureMainList(b)
+    await signInToAccount(b, secret)
+    await converge(a, b)
+    const onA = await a.db.sharedLists.get(MAIN_LIST_ID)
+    const onB = await b.db.sharedLists.get(MAIN_LIST_ID)
+    expect(onA?.listSecret).toBe(onB?.listSecret)
+    expect(onA?.main).toBe(true)
+    // Drafts: no second list is kept on either device.
+    expect(await a.db.sharedLists.count()).toBe(1)
+    expect(await b.db.sharedLists.count()).toBe(1)
+    expect([mainA.listSecret, onB?.listSecret]).toContain(onA?.listSecret)
   })
 
   it('deleting a list on A retires it on B as well', async () => {

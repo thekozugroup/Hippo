@@ -14,7 +14,7 @@ import {
   type Theme,
 } from '../../../core/index.ts'
 import { useCore } from '../../core/context.ts'
-import { usePageLookupEnabled, useSettings, useSharedLists } from '../../core/data.ts'
+import { useAllSharedLists, usePageLookupEnabled, useSettings } from '../../core/data.ts'
 import { useNotify } from '../../core/notify.ts'
 import { applyTheme } from '../../core/theme.ts'
 import { newFlow, toStored } from '../../core/onboarding.ts'
@@ -58,7 +58,7 @@ function ProfileSection() {
   const core = useCore()
   const notify = useNotify()
   const settings = useSettings()
-  const lists = useSharedLists()
+  const lists = useAllSharedLists()
   const [, navigate] = useLocation()
   const [text, setText] = useState<string | null>(null)
   const [error, setError] = useState<string | undefined>()

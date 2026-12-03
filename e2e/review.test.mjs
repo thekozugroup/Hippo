@@ -3,7 +3,7 @@
 // forgetting a list, and link rotation. Run after flows.test.mjs, with
 // their own owner, list and givers.
 import assert from 'node:assert/strict'
-import { test } from './harness.mjs'
+import { ownLinkButton, test } from './harness.mjs'
 import { addItem, assertNoProblems, card, newUser, skipSetup } from './flows.test.mjs'
 
 /** Console noise expected while the relay is deliberately down. */
@@ -24,9 +24,10 @@ test('review setup: an owner publishes a list with three wishes', async ({ brows
   await addItem(page, baseUrl, { title: 'Mug', price: '12' })
   await page.goto(baseUrl + '#/list/new')
   await page.getByRole('textbox', { name: 'List name' }).fill('Holiday')
+  await page.getByRole('radio', { name: 'Picked' }).check()
   for (const t of ['Kite', 'Reading lamp', 'Mug']) await page.getByRole('checkbox', { name: t }).check()
   await page.getByRole('button', { name: 'Create list' }).click()
-  await page.getByRole('button', { name: 'Share list' }).click()
+  await (await ownLinkButton(page)).click()
   state.r.link = await page.getByRole('textbox', { name: 'Share link' }).inputValue()
   state.r.listUrl = page.url()
   assert.equal(await page.title(), 'Your list - Hippo')

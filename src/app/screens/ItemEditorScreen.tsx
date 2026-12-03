@@ -18,6 +18,7 @@ import {
   TwoTone,
 } from '../../ui/index.ts'
 import {
+  addWishToList,
   archiveItem,
   createCategory,
   createItem,
@@ -36,7 +37,9 @@ import {
   markSeen,
   stripTrackingParams,
   mergeItemEdit,
+  removeWishFromList,
   unarchiveItem,
+  type SharedList,
   type DraftItem,
   type Importance,
   type Item,
@@ -403,6 +406,50 @@ function useLinkLookup(f: FormState, setF: Dispatch<SetStateAction<FormState>>, 
   return { start, cancel, hint, idleHint, phase, pending: phase === 'pending' && note?.kind === 'pending' }
 }
 
+/** The lists I made, as toggles: which of them this wish is on. Changes apply at once. */
+function ItemLists({ item, lists }: { item: Item; lists: SharedList[] }) {
+  const core = useCore()
+  const notify = useNotify()
+  const [busy, setBusy] = useState(false)
+  const toggle = async (list: SharedList, on: boolean) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await (on ? addWishToList(core, list.id, item.id) : removeWishFromList(core, list.id, item.id))
+      notify(on ? `On ${list.name}.` : `Taken off ${list.name}.`)
+      // The list, and the shared wishlist showing it, update for friends.
+      const due = (await core.db.sharedLists.toArray()).filter((l) => l.status === 'published' && (l.id === list.id || l.syncPending === true))
+      resyncLists(
+        core,
+        due.map((l) => l.id),
+        notify,
+      )
+    } catch {
+      notify('Could not change this. Please try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="app-stack app-stack--tight" aria-labelledby="item-lists">
+      <h2 id="item-lists" className="app-section-title">
+        Lists
+      </h2>
+      <div className="item-lists" role="group" aria-labelledby="item-lists">
+        {lists.map((l) => {
+          const on = l.itemIds.includes(item.id)
+          return (
+            <Chip key={l.id} selected={on} onClick={() => void toggle(l, !on)}>
+              {l.name}
+            </Chip>
+          )
+        })}
+      </div>
+      <p className="app-note">Changes are shared automatically.</p>
+    </section>
+  )
+}
+
 function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null }) {
   const core = useCore()
   const notify = useNotify()
@@ -446,7 +493,6 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
   const [busy, setBusy] = useState<'archive' | 'delete' | null>(null)
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setF((prev) => ({ ...prev, [key]: value }))
-  const onLists = item ? lists.filter((l) => l.itemIds.includes(item.id)) : []
   // The name, picture and price the person typed or changed themselves: a lookup never replaces them.
   const touched = useRef(new Set<'title' | 'imageUrl' | 'price'>())
   const lookup = useLinkLookup(f, setF, !item && Boolean(draft?.url), touched)
@@ -558,7 +604,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
             : 'Changes saved',
         )
       } else {
-        await createItem(core.db, {
+        const created = await createItem(core.db, {
           ...fields,
           ...(f.url.trim() ? { url: f.url.trim() } : {}),
           ...(f.imageUrl.trim() ? { imageUrl: f.imageUrl.trim() } : {}),
@@ -568,6 +614,8 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
         saved.current = true
         clearFormDraft(draftKey)
         clearCaptureDraft()
+        // Shared lists that take every wish (the wishlist itself, too) show it to friends.
+        resyncItem(core, created.id, notify)
         // Ask the browser to keep Hippo's data now that there is something worth keeping (never awaited).
         void requestPersistentStorage()
         notify(`Added ${fields.title}`)
@@ -820,11 +868,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
         <Thumb name={f.title || '?'} src={safeUrl(f.imageUrl.trim())} size="lg" />
       </div>
 
-      {onLists.length > 0 ? (
-        <p className="app-note">
-          On {onLists.length === 1 ? 'your list' : 'your lists'} {onLists.map((l) => l.name).join(', ')}. Changes are shared automatically.
-        </p>
-      ) : null}
+      {item && lists.length > 0 ? <ItemLists item={item} lists={lists} /> : null}
 
       <div className="item-form__actions">
         <Button type="submit" variant="primary" fullWidth loading={saving}>

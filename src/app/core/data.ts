@@ -8,18 +8,23 @@ import {
   getLinkPreviewEnabled,
   getPageLookupEnabled,
   getSettings,
-  getSharedList,
   listCategories,
+  MAIN_LIST_ID,
   listGuestLists,
   listItems,
-  listSharedLists,
   type Category,
   type GuestListSummary,
   type Item,
   type Settings,
   type SharedList,
 } from '../../core/index.ts'
+import type { HippoDb } from '../../core/db/schema.ts'
 import { useCore } from './context.ts'
+
+// Read here rather than through the list services, so the first screen does not load the code
+// that publishes lists.
+const listSharedLists = async (db: HippoDb): Promise<SharedList[]> => (await db.sharedLists.toArray()).sort((a, b) => b.createdAt - a.createdAt)
+const getSharedList = (db: HippoDb, id: string): Promise<SharedList | undefined> => db.sharedLists.get(id)
 
 export function useItems(includeArchived = false): Item[] | undefined {
   const { db } = useCore()
@@ -36,9 +41,22 @@ export function useCategories(): Category[] | undefined {
   return useLiveQuery(() => listCategories(db), [db])
 }
 
+/** The lists I made (newest first), without the wishlist itself. */
 export function useSharedLists(): SharedList[] | undefined {
   const { db } = useCore()
+  return useLiveQuery(async () => (await listSharedLists(db)).filter((l) => l.main !== true), [db])
+}
+
+/** Every list I own, the wishlist's own (once it exists) included. */
+export function useAllSharedLists(): SharedList[] | undefined {
+  const { db } = useCore()
   return useLiveQuery(() => listSharedLists(db), [db])
+}
+
+/** The wishlist's own list, `null` until it is first shared or set up (it is made on demand). */
+export function useMainList(): SharedList | null | undefined {
+  const { db } = useCore()
+  return useLiveQuery(async () => (await getSharedList(db, MAIN_LIST_ID)) ?? null, [db])
 }
 
 export function useSharedList(id: string | undefined): SharedList | null | undefined {

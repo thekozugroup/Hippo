@@ -30,6 +30,7 @@ import type {
   GuestList,
   Item,
   ItemPayload,
+  ListHighlight,
   ListMetaPayload,
   Money,
   RetiredList,
@@ -72,7 +73,45 @@ export function parseListMetaPayload(value: unknown): ListMetaPayload {
   assign(out, 'message', readOptionalString(o.message, 'meta.message', LIMITS.message))
   assign(out, 'eventDate', readOptionalDate(o.eventDate, 'meta.eventDate'))
   assign(out, 'ownerName', readOptionalString(o.ownerName, 'meta.ownerName', LIMITS.ownerName))
+  // Lists inside the wishlist: a malformed field is dropped whole; the meta itself still counts.
+  if (o.highlights !== undefined) {
+    const highlights = tryParse((v) => readHighlights(v, out.itemIds.length), o.highlights)
+    if (highlights && highlights.length > 0) out.highlights = highlights
+  }
   return out
+}
+
+/** Hex characters of a highlight bitmap over `count` items. */
+export function bitmapLength(count: number): number {
+  return 2 * Math.ceil(count / 8)
+}
+
+const BITMAP_RE = /^(?:[0-9a-f]{2})*$/
+
+/** `highlights` of a meta payload: ids unique, names and dates as for a list, bitmaps exactly sized. */
+export function readHighlights(value: unknown, itemCount: number): ListHighlight[] {
+  const arr = readArray(value, 'meta.highlights', LIMITS.highlights)
+  const seen = new Set<string>()
+  const size = bitmapLength(itemCount)
+  return arr.map((v, i) => {
+    const path = `meta.highlights[${i}]`
+    const h = readObject(v, path)
+    const id = readId(h.id, `${path}.id`)
+    if (seen.has(id)) throw new SchemaError(`${path}.id`, 'duplicate id')
+    seen.add(id)
+    const items = h.items
+    if (typeof items !== 'string' || items.length !== size || !BITMAP_RE.test(items)) {
+      throw new SchemaError(`${path}.items`, `expected ${size} lowercase hex characters`)
+    }
+    // Bits past the last item must be clear, so one membership has one spelling.
+    if (itemCount % 8 !== 0 && size > 0 && parseInt(items.slice(-2), 16) >> itemCount % 8 !== 0) {
+      throw new SchemaError(`${path}.items`, 'bits set past the last item')
+    }
+    const out: ListHighlight = { id, name: readString(h.name, `${path}.name`, LIMITS.name, 1), items }
+    assign(out, 'eventDate', readOptionalDate(h.eventDate, `${path}.eventDate`))
+    assign(out, 'message', readOptionalString(h.message, `${path}.message`, LIMITS.message))
+    return out
+  })
 }
 
 export function parseItemPayload(value: unknown): ItemPayload {
@@ -263,8 +302,23 @@ export function parseSharedList(value: unknown, path = 'sharedList'): SharedList
   assign(out, 'publishedAt', o.publishedAt === undefined ? undefined : readTimestamp(o.publishedAt, `${path}.publishedAt`))
   if (o.syncPending !== undefined && readBoolean(o.syncPending, `${path}.syncPending`)) out.syncPending = true
   if (o.linkPending !== undefined && readBoolean(o.linkPending, `${path}.linkPending`)) out.linkPending = true
+  // Rules (all optional: lists stored before they existed are picked by hand).
+  if (o.main !== undefined && readBoolean(o.main, `${path}.main`)) {
+    if (out.id !== MAIN_LIST_ID) throw new SchemaError(`${path}.main`, 'only the main list id can be the main list')
+    out.main = true
+  }
+  if (o.scope !== undefined) out.scope = readEnum(o.scope, `${path}.scope`, ['all', 'categories'] as const)
+  if (out.main && out.scope !== 'all') throw new SchemaError(`${path}.scope`, 'the main list takes every wish')
+  if (o.includeCategoryIds !== undefined) out.includeCategoryIds = readIdList(o.includeCategoryIds, `${path}.includeCategoryIds`, LIMITS.categories)
+  if (o.excludeCategoryIds !== undefined) out.excludeCategoryIds = readIdList(o.excludeCategoryIds, `${path}.excludeCategoryIds`, LIMITS.categories)
+  if (o.addedItemIds !== undefined) out.addedItemIds = readIdList(o.addedItemIds, `${path}.addedItemIds`, LIMITS.itemIds)
+  if (o.leftOutItemIds !== undefined) out.leftOutItemIds = readIdList(o.leftOutItemIds, `${path}.leftOutItemIds`, LIMITS.wishes)
+  if (o.inWishlist !== undefined) out.inWishlist = readBoolean(o.inWishlist, `${path}.inWishlist`)
   return out
 }
+
+/** The main list's fixed id, so two devices of one account that make it converge on one record. */
+export const MAIN_LIST_ID = '00000000000000000000000000000001'
 
 export function parseGuestList(value: unknown, path = 'guestList'): GuestList {
   const o = readObject(value, path)

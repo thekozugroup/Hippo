@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { addItem, assertNoProblems, card, newUser, skipSetup } from './flows.test.mjs'
-import { need, test } from './harness.mjs'
+import { need, ownLinkButton, test } from './harness.mjs'
 
 test('fixes: a first visit paints the setup background before anything renders, with a render-blocking entry', async ({ browser, relay, baseUrl, state }) => {
   const u = await newUser(browser, relay, 'fx-first', state)
@@ -40,9 +40,10 @@ test('fixes: after "Share list" with the keyboard, focus is on Copy link and the
   await addItem(page, baseUrl, { title: 'Focus kettle' })
   await page.goto(baseUrl + '#/list/new')
   await page.getByRole('textbox', { name: 'List name' }).fill('Focus list')
+  await page.getByRole('radio', { name: 'Picked' }).check()
   await page.getByRole('checkbox', { name: 'Focus kettle' }).check()
   await page.getByRole('button', { name: 'Create list' }).click()
-  await page.getByRole('button', { name: 'Share list' }).focus()
+  await (await ownLinkButton(page)).focus()
   await page.keyboard.press('Enter')
   await page.waitForFunction(() => document.activeElement?.tagName === 'BUTTON' && document.activeElement.textContent?.includes('Copy link'))
   const trail = []

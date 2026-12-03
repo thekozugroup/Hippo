@@ -1,5 +1,5 @@
 import { resolveItemState, type ClaimPayload, type ItemPayload, type ResolveClaim } from '../../../core/index.ts'
-import { claimResultMessage, coveredPercent, fundingProgress, OFFLINE_SAVED_NOTE } from './giverText.ts'
+import { claimResultMessage, coveredPercent, fundingProgress, OFFLINE_SAVED_NOTE, orderHighlights, todayIso } from './giverText.ts'
 
 const T = Date.UTC(2026, 10, 1)
 const OTHER = 'b'.repeat(64)
@@ -104,5 +104,18 @@ describe('claimResultMessage', () => {
     )
     expect(claimResultMessage([{ claim, result: ok, outcome: { kind: 'rejected', reason: 'future' } }], 'Thank you!')).toBe("Others cannot see this: fix this device's clock and try again.")
     expect(claimResultMessage([{ claim, result: { ok: false, relays: [] }, outcome: { kind: 'counted' } }], 'Thank you!')).toBe(OFFLINE_SAVED_NOTE)
+  })
+})
+
+describe('orderHighlights', () => {
+  const h = (id: string, eventDate?: string) => ({ id, name: id, itemIds: [], ...(eventDate ? { eventDate } : {}) })
+
+  it('puts coming dates first (soonest first, today included), then undated, then past dates (latest first)', () => {
+    const got = orderHighlights([h('none1'), h('past-old', '2025-01-01'), h('later', '2027-03-01'), h('today', '2026-12-03'), h('none2'), h('past-new', '2026-11-01'), h('soon', '2026-12-24')], '2026-12-03')
+    expect(got.map((x) => x.id)).toEqual(['today', 'soon', 'later', 'none1', 'none2', 'past-new', 'past-old'])
+  })
+
+  it('writes the local date as YYYY-MM-DD', () => {
+    expect(todayIso(new Date(2026, 0, 5))).toBe('2026-01-05')
   })
 })

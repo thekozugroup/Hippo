@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { animationsDone, test, transitionDone } from './harness.mjs'
+import { animationsDone, ownLinkButton, test, transitionDone } from './harness.mjs'
 import { assertNoProblems, newUser } from './flows.test.mjs'
 import { serveNativeBuild } from './native.test.mjs'
 import { encodeTransferPayload } from '../src/core/protocol/transfer.ts'
@@ -198,7 +198,7 @@ test('setup: "I already use Hippo" brings wishes in from a backup file and lands
   assert.equal(JSON.parse(file.buffer.toString('utf8')).sharedLists.length, 0)
   await u.page.goto(baseUrl + '#/lists')
   await u.page.waitForTimeout(300)
-  assert.equal(await u.page.locator('a[href^="#/list/"]:not([href="#/list/new"])').count(), 0)
+  assert.equal(await u.page.locator('a[href^="#/list/"]:not([href="#/list/new"]):not([href="#/list/main"])').count(), 0)
   assertNoProblems(u.problems)
   await u.context.close()
 })
@@ -215,9 +215,10 @@ test('device link: signs another browser in with wishes and a shared list, which
   await page.waitForURL(/#\/wishlist$/)
   await page.goto(baseUrl + '#/list/new')
   await page.getByRole('textbox', { name: 'List name' }).fill('Winter 2026')
+  await page.getByRole('radio', { name: 'Picked' }).check()
   await page.getByRole('checkbox', { name: 'Red wool scarf' }).check()
   await page.getByRole('button', { name: 'Create list' }).click()
-  await page.getByRole('button', { name: 'Share list' }).click()
+  await (await ownLinkButton(page)).click()
   await page.getByText('Saved to the sync server.').waitFor()
   const shareLink = await page.getByRole('textbox', { name: 'Share link' }).inputValue()
   const listUrl = page.url()
@@ -260,6 +261,7 @@ test('device link: signs another browser in with wishes and a shared list, which
   const before = relay.events.filter((e) => e.pubkey === ownerPubkey).map((e) => e.id)
   await dst.page.goto(listUrl)
   await dst.page.getByRole('textbox', { name: 'List name' }).fill('Winter 2026, moved')
+  await dst.page.getByRole('radio', { name: 'Picked' }).check()
   await dst.page.getByRole('button', { name: 'Save details' }).click()
   const deadline = Date.now() + 15000
   while (!relay.events.some((e) => e.pubkey === ownerPubkey && !before.includes(e.id)) && Date.now() < deadline) await dst.page.waitForTimeout(200)

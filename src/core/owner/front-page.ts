@@ -50,6 +50,11 @@ export interface FrontList {
   name: string
   /** The share link's payload (PROTOCOL.md section 3), validated as strictly as a link. */
   link: string
+  /**
+   * One list inside the shared wishlist that `link` opens (16 bytes hex, its id in the wishlist's
+   * `highlights`): the entry opens that list on its own. Older clients ignore it and open the wishlist.
+   */
+  highlight?: string
 }
 
 export interface FrontPayload {
@@ -80,9 +85,11 @@ export function parseFrontPayload(value: unknown): FrontPayload | null {
     } catch {
       return null
     }
-    if (seen.has(l.link)) continue
-    seen.add(l.link)
-    out.lists.push({ name: l.name, link: l.link })
+    if (l.highlight !== undefined && !isHex(l.highlight, 16)) return null
+    const key = l.highlight === undefined ? l.link : `${l.link}/${l.highlight}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.lists.push({ name: l.name, link: l.link, ...(l.highlight !== undefined ? { highlight: l.highlight } : {}) })
   }
   return out
 }

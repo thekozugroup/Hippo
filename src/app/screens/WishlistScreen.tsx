@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Plus, Tags } from 'lucide-react'
+import { lazy, Suspense, useState } from 'react'
+import { Plus, Share2, Tags } from 'lucide-react'
 import {
   Button,
   Chip,
@@ -19,7 +19,9 @@ import { filterAndSortItems, IMPORTANCE_LEVELS, type Importance, type ItemSort }
 import { useCategories, useItems } from '../core/data.ts'
 import { AppScreen } from '../layout/AppScreen.tsx'
 import { IMPORTANCE_LABEL, importanceLevel, safeUrl } from '../lib/format.ts'
-import { CategoriesSheet } from './CategoriesSheet.tsx'
+
+// Managing categories (which updates lists by category) loads on first use.
+const CategoriesSheet = lazy(() => import('./CategoriesSheet.tsx').then((m) => ({ default: m.CategoriesSheet })))
 import './WishlistScreen.css'
 
 const SORTS: ReadonlyArray<{ value: ItemSort; label: string }> = [
@@ -43,7 +45,8 @@ export function WishlistScreen() {
   const [categoryId, setCategoryId] = useState<string | undefined>()
   const [importance, setImportance] = useState<Importance | undefined>()
   const [sort, setSort] = useState<ItemSort>('importance')
-  const [manage, setManage] = useState(false)
+  // null until first opened, so the sheet's code loads then and stays mounted (focus returns to the chip on close).
+  const [manage, setManage] = useState<boolean | null>(null)
 
   const pool = (allItems ?? []).filter((i) => (showArchived ? i.archivedAt !== undefined : i.archivedAt === undefined))
   const activeCount = (allItems ?? []).filter((i) => i.archivedAt === undefined).length
@@ -64,7 +67,12 @@ export function WishlistScreen() {
       title="Wishlist"
       busy={allItems === undefined}
       // While the wishlist is empty, the empty state offers the same action, so the icon is left out.
-      actions={activeCount > 0 ? <IconLink href="#/item/new" variant="frost" aria-label="Add a wish" icon={<Plus />} className="app-hide-wide" /> : undefined}
+      actions={
+        <>
+          <IconLink href="#/list/main" variant="frost" aria-label="Share my wishlist" icon={<Share2 />} />
+          {activeCount > 0 ? <IconLink href="#/item/new" variant="frost" aria-label="Add a wish" icon={<Plus />} className="app-hide-wide" /> : null}
+        </>
+      }
     >
       {(allItems?.length ?? 0) > 0 ? (
       <section className="app-stack app-stack--tight wishlist-toolbar" aria-label="Filter and sort">
@@ -171,7 +179,11 @@ export function WishlistScreen() {
           </List>
         )}
       </section>
-      <CategoriesSheet open={manage} onClose={() => setManage(false)} />
+      {manage !== null ? (
+        <Suspense fallback={null}>
+          <CategoriesSheet open={manage} onClose={() => setManage(false)} />
+        </Suspense>
+      ) : null}
     </AppScreen>
   )
 }

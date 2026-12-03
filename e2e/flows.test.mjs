@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { need, test, transitionDone } from './harness.mjs'
+import { need, ownLinkButton, test, transitionDone } from './harness.mjs'
 
 const { AxeBuilder } = createRequire(import.meta.url)('@axe-core/playwright')
 
@@ -126,10 +126,11 @@ test('create and publish a list, with per-server feedback', async ({ baseUrl, st
   const { page, problems } = need(state, 'owner', 'first run: setup opens')
   await page.goto(baseUrl + '#/list/new')
   await page.getByRole('textbox', { name: 'List name' }).fill('Birthday 2027')
+  await page.getByRole('radio', { name: 'Picked' }).check()
   await page.getByRole('textbox', { name: 'Message to friends (optional)' }).fill('Thank you!')
   for (const t of ['Espresso machine', 'Wool socks', 'Board game night']) await page.getByRole('checkbox', { name: t }).check()
   await page.getByRole('button', { name: 'Create list' }).click()
-  await page.getByRole('button', { name: 'Share list' }).click()
+  await (await ownLinkButton(page)).click()
   await page.getByText('Saved to the sync server.').waitFor()
   const link = await page.getByRole('textbox', { name: 'Share link' }).inputValue()
   assert.match(link, /^http:\/\/127\.0\.0\.1:\d+\/hippo\/#\/l\/[A-Za-z0-9_-]+$/)
