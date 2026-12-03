@@ -3286,6 +3286,13 @@ var LIMITS = {
 	emoji: 16,
 	/** Items per shared list. */
 	itemIds: 1e3,
+	/**
+	* Categories named in each of a list's included and excluded sets. With `ruleIds` this keeps the
+	* largest `rule` account record within the content limit.
+	*/
+	categories: 100,
+	/** Wishes named in each of a list's added and left-out sets (`addedItemIds`, `leftOutItemIds`). */
+	ruleIds: 500,
 	/** Quantity wanted per item. */
 	quantity: 9999,
 	/**
@@ -3293,6 +3300,8 @@ var LIMITS = {
 	* amount * quantity and sums of many pledges stay exact in a double.
 	*/
 	amount: 1e11,
+	/** Lists shown inside the shared wishlist (the main list's meta `highlights`). */
+	highlights: 24,
 	/** Encrypted event content, base64 characters. */
 	content: 65536,
 	relays: 20,
