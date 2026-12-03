@@ -293,3 +293,9 @@
 .gx-side-demo__row > .side-nav--sidebar {
   width: 15rem;
 }
+
+.gx-wear__row {
+  flex-wrap: wrap;
+  gap: var(--sp-7);
+  padding-block: var(--sp-6) var(--sp-3);
+}

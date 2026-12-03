@@ -48,3 +48,79 @@
     transform: scaleY(1);
   }
 }
+
+/* What the hippo wears for an occasion (LogoWear.tsx). It may reach above and beside the glyph's
+   box, so the SVG shows what leaves it; the box itself, and so the layout, stay as they are. */
+.logo--wearing svg {
+  overflow: visible;
+}
+.logo__w--red {
+  fill: var(--rose-500);
+}
+.logo__w--pink {
+  fill: var(--rose-300);
+}
+.logo__w--gold {
+  fill: var(--amber-400);
+}
+.logo__w--green {
+  fill: var(--emerald-400);
+}
+.logo__w--white {
+  fill: var(--white);
+}
+.logo__w--ink {
+  fill: var(--slate-950);
+}
+.logo__w--body {
+  fill: currentColor;
+}
+.logo__w-line {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.logo__w-line--red {
+  stroke: var(--rose-500);
+}
+.logo__w-line--gold {
+  stroke: var(--amber-400);
+}
+.logo__w-line--green {
+  stroke: var(--emerald-400);
+}
+.logo__w-line--white {
+  stroke: var(--white);
+}
+.logo__w-line--ink {
+  stroke: var(--slate-950);
+}
+
+/* It is put on once, when it first shows: a short drop with a small tilt. */
+@media (prefers-reduced-motion: no-preference) {
+  .logo__wear {
+    transform-box: fill-box;
+    transform-origin: 50% 100%;
+    animation: logo-wear-on var(--dur-sheet) var(--ease) 1 both;
+  }
+}
+@keyframes logo-wear-on {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) rotate(-10deg);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) rotate(0deg);
+  }
+}
+
+@media (forced-colors: active) {
+  .logo__wear * {
+    fill: CanvasText;
+    stroke: CanvasText;
+  }
+  .logo__w-line {
+    fill: none;
+  }
+}

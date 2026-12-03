@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { ArrowLeft, Gift, House, ListChecks, Plus, Settings } from 'lucide-react'
-import { BottomNav, IconLink, Logo, Screen, SideNav, TopBar, cx, useLayoutSize } from '../../ui/index.ts'
+import { BottomNav, IconLink, Logo, Screen, SideNav, TopBar, cx, useLayoutSize, wearFor } from '../../ui/index.ts'
 import './AppScreen.css'
 
 export type NavId = 'home' | 'wishlist' | 'lists' | 'settings'
@@ -54,15 +54,19 @@ export interface AppScreenProps {
 }
 
 /** Hero with top bar and h1, the sheet as `main`, and the navigation (bottom on phones, side on wider windows). */
-export function AppScreen({ title, compactTitle, intro, back, backLabel = 'Back', actions, nav, area, width = 'narrow', busy, children }: AppScreenProps) {
+export function AppScreen({ title, compactTitle, intro, back, backLabel = 'Back', actions, nav, area, width = 'narrow', busy, occasion, children }: AppScreenProps) {
   const section = nav ?? area
   // One navigation at a time: the bottom one on phones, the side one on wider windows (the CSS
   // hides the other as well, for the first frame of a resize).
   const compact = useLayoutSize() === 'compact'
+  // An occasion's name dresses the hippo wherever this screen shows it: the side navigation, or the
+  // top bar's mark. A screen that shows neither (a back link on a phone) gets a mark beside its title.
+  const wear = wearFor(occasion)
+  const markShown = Boolean(section && !compact) || !back
   return (
     <Screen
       lean={section ? LEAN[section] : undefined}
-      {...(section && !compact ? { rail: <SideNav items={NAV} activeId={section} label="Main" homeHref="#/" action={ADD_WISH} /> } : {})}
+      {...(section && !compact ? { rail: <SideNav items={NAV} activeId={section} label="Main" homeHref="#/" action={ADD_WISH} wear={wear} /> } : {})}
       hero={
         <TopBar
           start={
@@ -70,7 +74,7 @@ export function AppScreen({ title, compactTitle, intro, back, backLabel = 'Back'
               <IconLink href={back} variant="frost" aria-label={backLabel} icon={<ArrowLeft />} />
             ) : (
               <a href="#/" className="app-logo-link" aria-label="Hippo home">
-                <Logo size={30} />
+                <Logo size={30} wear={wear} />
               </a>
             )
           }
@@ -78,7 +82,8 @@ export function AppScreen({ title, compactTitle, intro, back, backLabel = 'Back'
         />
       }
       headline={
-        <div className="app-hero">
+        <div className={cx('app-hero', wear && !markShown && 'app-hero--marked')}>
+          {wear && !markShown ? <Logo className="app-hero__mark" size={40} markOnly aria-hidden="true" wear={wear} /> : null}
           <h1 className={cx('app-hero__title', compactTitle ? 't-title' : 't-headline')} tabIndex={-1}>
             {title}
           </h1>

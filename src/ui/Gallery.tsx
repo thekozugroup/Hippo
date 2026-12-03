@@ -16,6 +16,7 @@ import { List } from './components/List.tsx'
 import { ListRow } from './components/ListRow.tsx'
 import { Logo } from './components/Logo.tsx'
 import { LogoIntro } from './components/LogoIntro.tsx'
+import { wearFor } from './occasion.ts'
 import { MoneyField } from './components/MoneyField.tsx'
 import { MoneyText } from './components/MoneyText.tsx'
 import { Screen } from './components/Screen.tsx'
@@ -38,6 +39,8 @@ import { Toast } from './components/Toast.tsx'
 import { TopBar } from './components/TopBar.tsx'
 import { TwoTone } from './components/TwoTone.tsx'
 import './Gallery.css'
+
+const WEAR_SAMPLES = ['Christmas', 'New Year', 'Lunar New Year', 'Birthday', 'Halloween', "Valentine's Day", 'Easter', 'Graduation', 'Wedding', 'Diwali', 'Hanukkah', 'Eid']
 
 type Theme = 'light' | 'dark'
 type Show = 'both' | Theme
@@ -574,6 +577,17 @@ function Showcase({ theme }: { theme: Theme }) {
             <div className="gx-on-hero__inner">
               <Logo size={32} />
             </div>
+          </div>
+        </div>
+      </Section>
+
+      <Section title="Occasions" note="A list named for an occasion Hippo knows dresses the hippo (src/ui/occasion.ts). Decorative: it changes neither the glyph's box nor its name.">
+        <div className="gx-on-hero gx-wear">
+          <HeroBackground />
+          <div className="gx-on-hero__inner gx-row gx-row--center gx-wear__row">
+            {WEAR_SAMPLES.map((name) => (
+              <Logo key={name} size={44} markOnly label={name} wear={wearFor(name)} />
+            ))}
           </div>
         </div>
       </Section>

@@ -2,6 +2,7 @@ import { useId } from 'react'
 import type { ComponentPropsWithRef } from 'react'
 import { cx } from '../cx.ts'
 import type { Wear } from '../occasion.ts'
+import { WEAR } from './LogoWear.tsx'
 import './Logo.css'
 
 export interface LogoProps extends Omit<ComponentPropsWithRef<'span'>, 'children'> {
@@ -21,11 +22,16 @@ export interface LogoProps extends Omit<ComponentPropsWithRef<'span'>, 'children
   wear?: Wear | undefined
 }
 
-/** Hippo glyph (inline SVG, `currentColor`) with an optional wordmark. The eyes are separate shapes so they can blink. */
+/**
+ * Hippo glyph (inline SVG, `currentColor`) with an optional wordmark. The eyes are separate shapes
+ * so they can blink. With `wear` the hippo has something on for an occasion; it is part of the same
+ * picture and changes neither the glyph's box nor its name.
+ */
 export function Logo({ size = 28, markOnly = false, label = 'Hippo', blink = false, wear, className, style, ...rest }: LogoProps) {
   const id = useId()
+  const worn = wear ? WEAR[wear] : undefined
   return (
-    <span {...rest} className={cx('logo', blink && 'logo--blink', className)} style={{ fontSize: size * 0.82, ...style }}>
+    <span {...rest} className={cx('logo', blink && 'logo--blink', worn && 'logo--wearing', className)} style={{ fontSize: size * 0.82, ...style }}>
       <svg
         width={size}
         height={size}
@@ -41,6 +47,7 @@ export function Logo({ size = 28, markOnly = false, label = 'Hippo', blink = fal
             <ellipse cx="30.5" cy="31" rx="2.6" ry="3.2" style={{ fill: 'var(--black)' }} />
           </mask>
         </defs>
+        {worn?.under ? <g className="logo__wear">{worn.under}</g> : null}
         <g mask={`url(#${id}-m)`} fill="currentColor">
           <circle cx="5.5" cy="19" r="3.6" />
           <circle cx="42.5" cy="19" r="3.6" />
@@ -48,6 +55,7 @@ export function Logo({ size = 28, markOnly = false, label = 'Hippo', blink = fal
           <circle cx="32.5" cy="14.5" r="6.2" />
           <path d="M5 28c0-8 8-14 19-14s19 6 19 14v4c0 7-8 11-19 11S5 39 5 32z" />
         </g>
+        {worn?.over ? <g className="logo__wear">{worn.over}</g> : null}
       </svg>
       {markOnly ? null : <span className="logo__word">Hippo</span>}
     </span>

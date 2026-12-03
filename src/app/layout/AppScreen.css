@@ -16,6 +16,26 @@
   color: var(--white);
 }
 
+/* A list named for an occasion, on a screen that shows no Hippo mark of its own: the hippo, dressed
+   for it, sits at the end of the title's first line. */
+.app-hero--marked {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-related) var(--sp-4);
+  align-items: start;
+}
+.app-hero--marked > .app-hero__mark {
+  grid-area: 1 / 2;
+  /* Room for what it wears, which reaches past the glyph's box. */
+  margin: var(--sp-1) var(--sp-2) 0 0;
+}
+.app-hero--marked > .app-hero__title {
+  grid-area: 1 / 1;
+}
+.app-hero--marked > .app-hero__intro {
+  grid-column: 1 / -1;
+}
+
 .app-hero__title {
   overflow-wrap: anywhere;
   /* No single word left alone on the last line of a title. */
