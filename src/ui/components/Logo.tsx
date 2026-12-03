@@ -1,8 +1,7 @@
-import { useId } from 'react'
+import { useEffect, useId, useState } from 'react'
 import type { ComponentPropsWithRef } from 'react'
 import { cx } from '../cx.ts'
 import type { Wear } from '../occasion.ts'
-import { WEAR } from './LogoWear.tsx'
 import './Logo.css'
 
 export interface LogoProps extends Omit<ComponentPropsWithRef<'span'>, 'children'> {
@@ -22,6 +21,31 @@ export interface LogoProps extends Omit<ComponentPropsWithRef<'span'>, 'children
   wear?: Wear | undefined
 }
 
+type WearMap = typeof import('./LogoWear.tsx').WEAR
+
+// The drawings are only needed on a list named for an occasion, so they load when first asked for
+// and are kept for every later Logo.
+let wearMap: WearMap | undefined
+
+function useWorn(wear: Wear | undefined) {
+  const [map, setMap] = useState(wearMap)
+  useEffect(() => {
+    if (!wear || map) return
+    let live = true
+    void import('./LogoWear.tsx').then(
+      (m) => {
+        wearMap = m.WEAR
+        if (live) setMap(m.WEAR)
+      },
+      () => undefined, // offline before the drawings were ever fetched: the hippo stays as it is
+    )
+    return () => {
+      live = false
+    }
+  }, [wear, map])
+  return wear && map ? map[wear] : undefined
+}
+
 /**
  * Hippo glyph (inline SVG, `currentColor`) with an optional wordmark. The eyes are separate shapes
  * so they can blink. With `wear` the hippo has something on for an occasion; it is part of the same
@@ -29,7 +53,7 @@ export interface LogoProps extends Omit<ComponentPropsWithRef<'span'>, 'children
  */
 export function Logo({ size = 28, markOnly = false, label = 'Hippo', blink = false, wear, className, style, ...rest }: LogoProps) {
   const id = useId()
-  const worn = wear ? WEAR[wear] : undefined
+  const worn = useWorn(wear)
   return (
     <span {...rest} className={cx('logo', blink && 'logo--blink', worn && 'logo--wearing', className)} style={{ fontSize: size * 0.82, ...style }}>
       <svg
