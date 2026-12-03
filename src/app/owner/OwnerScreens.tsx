@@ -1006,7 +1006,7 @@ export function WelcomeScreen({ onSeeList, onOwner }: { onSeeList: () => void; o
       className="owner-welcome"
       title={name ? `${possessive(name)} gift list` : 'A gift list for you'}
       description={
-        <p>{`Pick a gift or chip in toward one. ${name ?? 'The owner'} will not see who is getting what.`}</p>
+        <p>{`Mark a gift or chip in toward one. ${name ?? 'The owner'} will not see who is getting what.`}</p>
       }
       continueLabel="See the list"
       onContinue={onSeeList}

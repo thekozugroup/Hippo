@@ -156,11 +156,32 @@ export function WebLinkLookupSection() {
   )
 }
 
+/** What a list that is not shown yet waits for. */
+const WAITING = {
+  list: 'Shows once the list is shared.',
+  wishlist: 'Shows once your wishlist is shared.',
+  wish: 'Shows once the list has a wish.',
+} as const
+
 /**
  * On the list page, for the site's owner: whether this list is on the site's front page (off by
- * default). `prepare` runs before turning it on (a list on the wishlist shares the wishlist first).
+ * default). `prepare` runs before turning it on (a list on the wishlist shares the wishlist first)
+ * and says whether that worked; it is turned on either way. `wishlist`: the wishlist's own page.
+ * `waiting`: what a list that is not `shared` waits for, when there is no `prepare`.
  */
-export function FrontPageSwitch({ listId, shared, prepare }: { listId: string; shared: boolean; prepare?: () => Promise<boolean> }) {
+export function FrontPageSwitch({
+  listId,
+  shared,
+  prepare,
+  wishlist = false,
+  waiting,
+}: {
+  listId: string
+  shared: boolean
+  prepare?: () => Promise<boolean>
+  wishlist?: boolean
+  waiting?: keyof typeof WAITING
+}) {
   const core = useCore()
   const notify = useNotify()
   const role = useSiteRole()
@@ -171,15 +192,23 @@ export function FrontPageSwitch({ listId, shared, prepare }: { listId: string; s
   const [pending, setPending] = useState<boolean | null>(null)
   if (role !== 'owner' || on === undefined) return null
   const host = isNativeApp() ? new URL(canonicalSite() || 'https://example.invalid/').host : window.location.host
+  const what = wishlist ? 'your wishlist' : 'this list'
+  const wait = WAITING[waiting ?? (wishlist ? 'wishlist' : 'list')]
   const change = async (next: boolean) => {
     setPending(next)
     try {
-      if (next && prepare && !(await prepare())) {
-        setPending(null)
-        return
-      }
+      // Shown now only if it is shared (or a share just went through).
+      const ready = next && prepare ? await prepare() : shared
       await setOnFrontPage(core.db, listId, next)
-      notify(next ? `Anyone who opens ${host} can now see this list.` : 'Off the front page. The link still works.')
+      notify(
+        !next
+          ? 'Off the front page. The link still works.'
+          : ready
+            ? `Anyone who opens ${host} can now see ${what}.`
+            : prepare
+              ? 'Turned on. It shows once the wishlist is shared.'
+              : `Turned on. It ${wait.charAt(0).toLowerCase()}${wait.slice(1)}`,
+      )
       // The stored value takes over once the change has gone through.
       window.setTimeout(() => setPending(null), 1000)
     } catch {
@@ -190,7 +219,7 @@ export function FrontPageSwitch({ listId, shared, prepare }: { listId: string; s
   return (
     <Switch
       label="Show on this site's front page"
-      description={`Anyone who opens ${host} can see it, without a link.${shared ? '' : prepare ? ' Turning this on shares your wishlist.' : ' Shows once the list is shared.'}`}
+      description={`Anyone who opens ${host} can see ${what}, without a link.${shared ? '' : prepare ? ' Turning this on shares your wishlist.' : ` ${wait}`}`}
       checked={pending ?? on}
       onChange={(e) => void change(e.target.checked)}
       data-testid="front-page-switch"

@@ -3,14 +3,14 @@ import { ListRow, StatusPill, Thumb } from '../../../ui/index.ts'
 import type { GuestListSummary, SharedList } from '../../../core/index.ts'
 import { formatEventDate, listPlaceLabel, listStatusLabel, plural } from '../../lib/format.ts'
 
-/** A list I made. Never shows claim state (FR-17). */
-export function OwnedListRow({ list, liveCount }: { list: SharedList; liveCount: number }) {
+/** A list I made. Never shows claim state (FR-17). `mainShared`: the wishlist is shared. */
+export function OwnedListRow({ list, liveCount, mainShared }: { list: SharedList; liveCount: number; mainShared: boolean }) {
   return (
     <ListRow
       href={`#/list/${list.id}`}
       leading={<Thumb name={list.name} size="sm" />}
       title={list.name}
-      secondary={[plural(liveCount, 'wish', 'wishes'), list.eventDate ? formatEventDate(list.eventDate) : null, listPlaceLabel(list)].filter(Boolean).join(' · ')}
+      secondary={[plural(liveCount, 'wish', 'wishes'), list.eventDate ? formatEventDate(list.eventDate) : null, listPlaceLabel(list, mainShared)].filter(Boolean).join(' · ')}
       trailing={list.status === 'unpublished' ? <StatusPill status="draft" label="Sharing stopped" /> : undefined}
     />
   )

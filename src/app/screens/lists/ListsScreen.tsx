@@ -59,6 +59,7 @@ export function ListsScreen() {
   const live = new Set((items ?? []).map((i) => i.id))
   const hasLists = (lists?.length ?? 0) > 0
   // Before it is first shared the wishlist has no list of its own yet: it holds every wish.
+  const mainShared = main?.status === 'published' && !main.linkPending
   const wishlistCount = main ? main.itemIds.filter((id) => live.has(id)).length : live.size
 
   return (
@@ -70,8 +71,8 @@ export function ListsScreen() {
       actions={hasLists ? <IconLink href="#/list/new" variant="frost" aria-label="Make a list" icon={<Plus />} /> : undefined}
       busy={lists === undefined || guests === undefined || main === undefined}
     >
-      <section aria-labelledby="lists-wishlist" className="app-stack">
-        <SectionHeader title={<span id="lists-wishlist">Your wishlist</span>} />
+      {/* The row says "Your wishlist"; a visible header over it would say it twice. */}
+      <section aria-label="Your wishlist" className="app-stack">
         {main === undefined || items === undefined ? (
           <Skeleton height={64} shape="tile" />
         ) : (
@@ -97,7 +98,7 @@ export function ListsScreen() {
         ) : (
           <List layout="cards">
             {lists.map((l) => (
-              <OwnedListRow key={l.id} list={l} liveCount={l.itemIds.filter((id) => live.has(id)).length} />
+              <OwnedListRow key={l.id} list={l} liveCount={l.itemIds.filter((id) => live.has(id)).length} mainShared={mainShared} />
             ))}
           </List>
         )}
@@ -108,7 +109,7 @@ export function ListsScreen() {
         {guests === undefined ? (
           <Skeleton height={64} shape="tile" />
         ) : guests.length === 0 ? (
-          <p className="app-note">Lists friends send you appear here once you open their link.</p>
+          <p className="app-note">Lists and wishlists friends send you appear here once you open their link.</p>
         ) : (
           <List layout="cards">
             {guests.map((g) => (

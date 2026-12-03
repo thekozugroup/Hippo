@@ -1,6 +1,6 @@
 import { captureEpoch, captureShared, handleStartupCapture, peekCaptureDraft, clearCaptureDraft, subscribeCapture } from '../core/capture.ts'
 import { bookmarkletCode, shortcutScript } from './capture-tools.ts'
-import { formatEventDate, moneyInputValue, parseMoneyInput, safeUrl, summariseSync } from './format.ts'
+import { formatEventDate, listPlaceLabel, moneyInputValue, parseMoneyInput, safeUrl, summariseSync } from './format.ts'
 
 function fakeLocation(href: string): Location {
   const u = new URL(href)
@@ -91,6 +91,23 @@ describe('format helpers', () => {
     ])
     expect(s).toMatchObject({ accepted: 1, total: 2, empty: false })
     expect(summariseSync([{ events: [] }]).empty).toBe(true)
+  })
+})
+
+describe('where a list is seen (listPlaceLabel)', () => {
+  const shared = { status: 'published', linkPending: false } as const
+  const draft = { status: 'draft' } as const
+  it('names the wishlist only when the wishlist is shared', () => {
+    expect(listPlaceLabel({ ...shared, inWishlist: true }, true)).toBe('On your wishlist and its own link')
+    expect(listPlaceLabel({ ...draft, inWishlist: true }, true)).toBe('On your wishlist')
+    expect(listPlaceLabel({ ...draft, inWishlist: true }, false)).toBe('On your wishlist, not shared')
+    expect(listPlaceLabel({ status: 'published', linkPending: true, inWishlist: true }, false)).toBe('On your wishlist, not shared')
+  })
+  it('says when only its own link reaches friends, or nothing does', () => {
+    expect(listPlaceLabel({ ...shared, inWishlist: false }, true)).toBe('Shared on its own')
+    expect(listPlaceLabel({ ...shared, inWishlist: true }, false)).toBe('Shared on its own')
+    expect(listPlaceLabel({ status: 'unpublished', inWishlist: false }, true)).toBe('Not shared')
+    expect(listPlaceLabel({ ...draft, inWishlist: false }, false)).toBe('Not shared')
   })
 })
 

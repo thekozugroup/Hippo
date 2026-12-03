@@ -66,10 +66,11 @@ export function WishlistScreen() {
       width="wide"
       title="Wishlist"
       busy={allItems === undefined}
-      // While the wishlist is empty, the empty state offers the same action, so the icon is left out.
+      // While the wishlist is empty, the empty state offers Add a wish, so that icon is left out; with
+      // nothing to share, so is the share icon.
       actions={
         <>
-          <IconLink href="#/list/main" variant="frost" aria-label="Share my wishlist" icon={<Share2 />} />
+          {activeCount > 0 ? <IconLink href="#/list/main" variant="frost" aria-label="Share your wishlist" icon={<Share2 />} /> : null}
           {activeCount > 0 ? <IconLink href="#/item/new" variant="frost" aria-label="Add a wish" icon={<Plus />} className="app-hide-wide" /> : null}
         </>
       }

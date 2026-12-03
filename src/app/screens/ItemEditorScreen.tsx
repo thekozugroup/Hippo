@@ -416,7 +416,7 @@ function ItemLists({ item, lists }: { item: Item; lists: SharedList[] }) {
     setBusy(true)
     try {
       await (on ? addWishToList(core, list.id, item.id) : removeWishFromList(core, list.id, item.id))
-      notify(on ? `On ${list.name}.` : `Taken off ${list.name}.`)
+      notify(on ? `Added to ${list.name}.` : `Taken off ${list.name}.`)
       // The list, and the shared wishlist showing it, update for friends.
       const due = (await core.db.sharedLists.toArray()).filter((l) => l.status === 'published' && (l.id === list.id || l.syncPending === true))
       resyncLists(
@@ -445,7 +445,6 @@ function ItemLists({ item, lists }: { item: Item; lists: SharedList[] }) {
           )
         })}
       </div>
-      <p className="app-note">Changes are shared automatically.</p>
     </section>
   )
 }

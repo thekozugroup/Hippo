@@ -81,7 +81,7 @@ describe('giver wish card states', () => {
   it('conflict: my later claim is not counted and I can take it back', () => {
     const card = renderCard(item(), [claim(OTHER, { quantity: 1 }, T), claim(ME, { quantity: 1 }, T + 5000)])
     expect(within(card).getByText('Not counted')).toBeInTheDocument()
-    expect(within(card).getByRole('note')).toHaveTextContent('Someone else picked this first')
+    expect(within(card).getByRole('note')).toHaveTextContent('Someone else marked this first')
     expect(within(card).getByRole('button', { name: 'Take back' })).toBeInTheDocument()
     expect(within(card).queryByRole('button', { name: 'Mark bought' })).toBeNull()
     expect(within(card).getByText('You are getting this (not counted)')).toBeInTheDocument()

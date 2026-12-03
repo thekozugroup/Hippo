@@ -43,7 +43,6 @@ import {
   type SharedListPatch,
   type SyncReport,
 } from '../../../core/index.ts'
-import { setOnFrontPage } from '../../../core/owner/site-key.ts'
 import { useCore } from '../../core/context.ts'
 import { useCategories, useItems, useMainList, useSharedList } from '../../core/data.ts'
 import { nudgeSyncRetry } from '../../core/core.ts'
@@ -57,7 +56,6 @@ import { canShareSheet, shareSheet } from '../../native/index.ts'
 import { formatEventDate, plural, summariseSync, type SyncSummary } from '../../lib/format.ts'
 import { SyncFeedback } from './SyncFeedback.tsx'
 import { FrontPageSwitch } from '../../owner/OwnerSettings.tsx'
-import { useHasSiteKey, useSiteRole } from '../../owner/site-owner.ts'
 import './ListEditorScreen.css'
 
 // The guided screen before a first share is for the Android app only; the website never loads it.
@@ -109,7 +107,7 @@ function DetailsFields({ value, onChange, errors }: { value: DetailsState; onCha
         type="date"
         value={value.eventDate}
         onChange={(e) => onChange({ ...value, eventDate: e.target.value })}
-        hint="Shown to friends. The list stays open after it."
+        hint="Shown to friends. Sharing does not stop on this date."
         {...(errors.eventDate ? { error: errors.eventDate } : {})}
       />
       <MessageField value={value.message} onChange={(message) => onChange({ ...value, message })} />
@@ -143,7 +141,7 @@ type ScopeChoice = ListScope | 'picked'
 const SCOPE_OPTIONS: { value: ScopeChoice; label: string }[] = [
   { value: 'all', label: 'All wishes' },
   { value: 'categories', label: 'By category' },
-  { value: 'picked', label: 'Picked' },
+  { value: 'picked', label: 'Chosen' },
 ]
 
 /** Category chips that toggle (`aria-pressed`): which categories a list takes, or leaves out. */
@@ -182,24 +180,25 @@ function CategoryRules({
   if (categories.length === 0) {
     return (
       <p className="app-note">
-        You have no categories yet. Add them from <a className="app-text-link" href="#/wishlist">your wishlist</a>.
+        You have no categories yet. <a className="app-text-link" href="#/wishlist">Add categories</a> on the Wishlist page.
       </p>
     )
   }
   const toggle = (list: readonly string[], id: string, on: boolean) => (on ? [...list.filter((x) => x !== id), id] : list.filter((x) => x !== id))
-  // A category the list takes its wishes from cannot also be left out, so "Except" offers the others.
+  // A category the list takes its wishes from cannot also be left out, so "Leave out" offers the others.
   const others = categories.filter((c) => !include.includes(c.id))
   return (
     <>
       <CategoryChips
-        label="Wishes in"
+        label="Include"
         categories={categories}
         selected={include}
         onToggle={(id, on) => onChange({ include: toggle(include, id, on), exclude: on ? exclude.filter((x) => x !== id) : [...exclude] })}
       />
+      {include.length === 0 ? <p className="app-note">Choose a category to add its wishes.</p> : null}
       {others.length > 0 ? (
         <CategoryChips
-          label="Except"
+          label="Leave out"
           categories={others}
           selected={exclude}
           onToggle={(id, on) => onChange({ exclude: toggle(exclude, id, on), include: [...include] })}
@@ -220,7 +219,6 @@ function NewListForm() {
   const [scope, setScope] = useState<ScopeChoice>('all')
   const [picked, setPicked] = useState<string[]>([])
   const [rules, setRules] = useState<{ include: string[]; exclude: string[] }>({ include: [], exclude: [] })
-  const [inWishlist, setInWishlist] = useState(true)
   const [saving, setSaving] = useState(false)
 
   const submit = async (e: FormEvent) => {
@@ -239,13 +237,14 @@ function NewListForm() {
         ...(details.eventDate ? { eventDate: details.eventDate } : {}),
         ...(scope === 'picked' ? { itemIds: picked } : { scope }),
         ...(scope === 'categories' ? { includeCategoryIds: rules.include, excludeCategoryIds: rules.exclude } : {}),
-        inWishlist,
+        // New lists are on the wishlist; the list's page has the switch.
+        inWishlist: true,
       })
       notify(`Created ${list.name}.`)
       navigate(`/list/${list.id}`, { replace: true })
     } catch (err) {
       setSaving(false)
-      setErrors({ name: isHippoError(err, 'invalid-input') ? 'Something here is too long.' : 'Could not create the list. Please try again.' })
+      setErrors({ name: isHippoError(err, 'invalid-input') ? 'A field is too long. Check the name and message.' : 'Could not create the list. Please try again.' })
     }
   }
 
@@ -268,12 +267,6 @@ function NewListForm() {
           </>
         )}
       </fieldset>
-      <Switch
-        label="Show on my wishlist"
-        description="People who open your wishlist can switch to this list."
-        checked={inWishlist}
-        onChange={(e) => setInWishlist(e.target.checked)}
-      />
       <Button type="submit" variant="primary" fullWidth loading={saving}>
         Create list
       </Button>
@@ -281,17 +274,28 @@ function NewListForm() {
   )
 }
 
+/** Names a button after the link it acts on: "Copy" and "Link to this list" give "Copy link to this list". */
+function buttonName(verb: string, label: string | undefined): string | undefined {
+  return label ? `${verb} ${label.charAt(0).toLowerCase()}${label.slice(1)}` : undefined
+}
+
 function ShareLinkBox({
   link,
   title,
+  shareText = `My wishlist: ${title}`,
   entering,
-  hint = 'Anyone with this link can see the list and pick gifts. Send it only to people you trust.',
+  hint = 'Anyone with this link can see the list and mark gifts. Send it only to people you trust.',
+  label,
   testId = 'share-link',
 }: {
   link: string
   title: string
+  /** The text the system share sheet sends with the link. */
+  shareText?: string
   entering: boolean
   hint?: string
+  /** Names the field and its buttons when a page shows two links ("Link to this list"). */
+  label?: string
   testId?: string
 }) {
   const notify = useNotify()
@@ -316,14 +320,14 @@ function ShareLinkBox({
   }
 
   const share = async () => {
-    const outcome = await shareSheet({ title, text: `My wishlist: ${title}`, url: link })
+    const outcome = await shareSheet({ title, text: shareText, url: link })
     if (outcome === 'failed') notify('Sharing did not work. Copy the link instead.')
   }
 
   return (
     // Just shared: the link rises into place, so it is clear where it came from.
     <div className={entering ? 'app-stack motion-enter' : 'app-stack'}>
-      <TextField id={inputId} label="Share link" readOnly value={link} onFocus={(e) => e.currentTarget.select()} hint={hint} data-testid={testId} />
+      <TextField id={inputId} label={label ?? 'Link'} readOnly value={link} onFocus={(e) => e.currentTarget.select()} hint={hint} data-testid={testId} />
       <SiteReachNote />
       <div className="app-row app-row--fill">
         <Button
@@ -333,11 +337,13 @@ function ShareLinkBox({
           icon={copied ? <Check key={copied} className="motion-enter" /> : <Copy />}
           onClick={() => void copy()}
           data-share-copy=""
+          // The visible text leads the name; "Copied" stands alone while it shows.
+          aria-label={copied ? undefined : buttonName('Copy', label)}
         >
           {copied ? 'Copied' : 'Copy link'}
         </Button>
         {canShare ? (
-          <Button variant="secondary" size="md" fullWidth icon={<Share2 />} onClick={() => void share()}>
+          <Button variant="secondary" size="md" fullWidth icon={<Share2 />} onClick={() => void share()} aria-label={buttonName('Share', label)}>
             Share link
           </Button>
         ) : null}
@@ -425,7 +431,8 @@ function useEditorActions(list: SharedList) {
       const reports = await syncAfterChange(core, list.id)
       if (reports.length > 0) setSummary(summariseSync(reports))
       if (reports.some((r) => !r.ok)) nudgeSyncRetry()
-      notify(on ? `${item.title} added to the list.` : `${item.title} taken off the list.`)
+      if (isMainList(list)) notify(on ? `${item.title} is back on your wishlist.` : `${item.title} left out of your wishlist.`)
+      else notify(on ? `${item.title} added to the list.` : `${item.title} taken off the list.`)
     })
 
   const sharedNotice = (r: SyncReport, before = '') => {
@@ -443,7 +450,7 @@ function useEditorActions(list: SharedList) {
       if (r.ok) notify('Shared. Copy the link and send it.')
       else {
         nudgeSyncRetry()
-        notify('Still offline. Hippo keeps trying.')
+        notify('Still not shared. Hippo keeps trying.')
       }
     })
 
@@ -496,8 +503,10 @@ function LinkState({
   actions,
   link,
   title,
+  shareText,
   entering,
   hint,
+  label,
   testId,
   shareLabel,
   draftNote,
@@ -507,8 +516,10 @@ function LinkState({
   actions: Actions
   link: string
   title: string
+  shareText?: string
   entering: boolean
   hint?: string
+  label?: string
   testId?: string
   shareLabel: string
   draftNote: string
@@ -536,14 +547,22 @@ function LinkState({
           </div>
         </div>
         <Button variant="secondary" fullWidth icon={<RefreshCw />} loading={busy === 'retry'} onClick={() => void actions.retry(list.id)} data-share-retry="">
-          Try again now
+          Try again
         </Button>
       </>
     )
   }
   return (
     <>
-      <ShareLinkBox link={link} title={title} entering={entering} {...(hint ? { hint } : {})} {...(testId ? { testId } : {})} />
+      <ShareLinkBox
+        link={link}
+        title={title}
+        entering={entering}
+        {...(shareText ? { shareText } : {})}
+        {...(hint ? { hint } : {})}
+        {...(label ? { label } : {})}
+        {...(testId ? { testId } : {})}
+      />
       {list.syncPending && busy === null ? (
         <p className="app-note" role="status">
           Some changes have not reached friends yet. Hippo keeps trying.
@@ -568,14 +587,31 @@ function SyncStatus({ list, actions }: { list: SharedList; actions: Actions }) {
   )
 }
 
-function ConfirmSheets({ confirm, setConfirm, actions, onDelete }: { confirm: Confirm; setConfirm: (c: Confirm) => void; actions: Actions; onDelete?: () => void }) {
+function ConfirmSheets({
+  confirm,
+  setConfirm,
+  actions,
+  onDelete,
+  wishlist = false,
+}: {
+  confirm: Confirm
+  setConfirm: (c: Confirm) => void
+  actions: Actions
+  onDelete?: () => void
+  /** The wishlist's own page: stopping or replacing its link affects every list on it. */
+  wishlist?: boolean
+}) {
   return (
     <>
       <BottomSheet
         open={confirm === 'unpublish'}
         onClose={() => setConfirm(null)}
         title="Stop sharing this link?"
-        description="People with the link will see it is no longer shared. You can share it again with the same link."
+        description={
+          wishlist
+            ? 'Stops your wishlist and every list on it. You can share again with the same link.'
+            : 'People with the link will see it is no longer shared. You can share it again with the same link.'
+        }
       >
         <div className="app-stack">
           <Button
@@ -597,7 +633,11 @@ function ConfirmSheets({ confirm, setConfirm, actions, onDelete }: { confirm: Co
         open={confirm === 'rotate'}
         onClose={() => setConfirm(null)}
         title="Make a new link?"
-        description="The current link stops working, and gifts friends picked do not carry over. Send the new link to everyone again."
+        description={
+          wishlist
+            ? 'The wishlist link and every list link stop working, and gifts friends marked do not carry over.'
+            : 'The current link stops working, and gifts friends marked do not carry over. Send the new link to everyone again.'
+        }
       >
         <div className="app-stack">
           <Button
@@ -620,7 +660,7 @@ function ConfirmSheets({ confirm, setConfirm, actions, onDelete }: { confirm: Co
           open={confirm === 'delete'}
           onClose={() => setConfirm(null)}
           title="Delete this list?"
-          description="Sharing stops and the list leaves this device. Its wishes stay in your wishlist."
+          description="Its own link stops working and the list is deleted. Its wishes stay in your wishlist."
         >
           <div className="app-stack">
             <Button variant="danger" fullWidth onClick={onDelete}>
@@ -674,13 +714,35 @@ function WishesSheet({ open, onClose, title, items, onList, onToggle }: { open: 
   )
 }
 
+/**
+ * After a wish row goes (taken off the list, or put back), focus moves to the next row's button,
+ * else the previous row's, else "Choose wishes" in `area`. Returns what to call as a row goes.
+ */
+function useRowFocus(rows: readonly Item[], area: RefObject<HTMLElement | null>): (item: Item) => void {
+  const after = useRef<{ gone: string; next: string | undefined } | null>(null)
+  useEffect(() => {
+    const a = after.current
+    if (!a || rows.some((i) => i.id === a.gone)) return
+    after.current = null
+    const next = a.next ? area.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(a.next)}"] button`) : null
+    ;(next ?? area.current?.querySelector<HTMLElement>('[data-choose-wishes]'))?.focus()
+  }, [rows, area])
+  return (item) => {
+    const i = rows.findIndex((r) => r.id === item.id)
+    after.current = { gone: item.id, next: (rows[i + 1] ?? rows[i - 1])?.id }
+  }
+}
+
 /** The wishes a list has now, each with a way to take it off. */
-function OnListRows({ items, onRemove }: { items: Item[]; onRemove: (item: Item) => void }) {
+function OnListRows({ items, outOfWishlist, onRemove }: { items: Item[]; outOfWishlist: ReadonlySet<string>; onRemove: (item: Item) => void }) {
   return (
     <ul className="list-picker">
       {items.map((item) => (
-        <li key={item.id} className="list-wish">
-          <span className="list-wish__title">{item.title}</span>
+        <li key={item.id} className="list-wish" data-row={item.id}>
+          <span className="list-wish__title">
+            {item.title}
+            {outOfWishlist.has(item.id) ? <span className="list-wish__note">Left out of your wishlist</span> : null}
+          </span>
           <IconButton variant="ghost" icon={<X />} aria-label={`Take ${item.title} off this list`} onClick={() => onRemove(item)} />
         </li>
       ))}
@@ -688,18 +750,47 @@ function OnListRows({ items, onRemove }: { items: Item[]; onRemove: (item: Item)
   )
 }
 
-function WishesSection({ list, actions, active, archivedOnList }: { list: SharedList; actions: Actions; active: Item[] | undefined; archivedOnList: Item[] }) {
+/** "2 archived wishes are left off until you unarchive them." */
+function ArchivedNote({ count }: { count: number }) {
+  if (count === 0) return null
+  return <p className="app-note">{`${plural(count, 'archived wish is', 'archived wishes are')} left off until you unarchive ${count === 1 ? 'it' : 'them'}.`}</p>
+}
+
+function WishesSection({
+  list,
+  actions,
+  active,
+  archivedOnList,
+  outOfWishlist,
+}: {
+  list: SharedList
+  actions: Actions
+  active: Item[] | undefined
+  archivedOnList: Item[]
+  /** Wishes on this list that friends do not see through the wishlist (left out of it). */
+  outOfWishlist: ReadonlySet<string>
+}) {
   const categories = useCategories()
   const [sheet, setSheet] = useState(false)
+  const area = useRef<HTMLFieldSetElement>(null)
   const scope: ScopeChoice = list.scope ?? 'picked'
   const onList = (active ?? []).filter((i) => list.itemIds.includes(i.id))
+  const rowGone = useRowFocus(onList, area)
+  // Wishes left out of a list with a rule, that are still in the wishlist.
+  const leftOut = (active ?? []).filter((i) => (list.leftOutItemIds ?? []).includes(i.id) && !list.itemIds.includes(i.id)).length
   const setScope = (next: ScopeChoice) => {
-    const words: Record<ScopeChoice, string> = { all: 'The list takes every wish.', categories: 'The list takes wishes by category.', picked: 'The list keeps the wishes you pick.' }
+    const words: Record<ScopeChoice, string> = {
+      all: 'Now all wishes. New wishes join the list.',
+      categories: 'Now by category. Choose categories to add wishes.',
+      picked: 'Now chosen by hand. It keeps its current wishes.',
+    }
     void actions.change({ scope: next === 'picked' ? null : next }, words[next])
   }
   return (
-    <fieldset className="list-fieldset list-editor__wishes">
-      <legend className="app-section-title">{`Wishes on this list (${onList.length})`}</legend>
+    <fieldset className="list-fieldset list-editor__wishes" ref={area}>
+      <legend>
+        <h2 className="app-section-title">{`Wishes on this list (${onList.length})`}</h2>
+      </legend>
       <SegmentedControl label="Which wishes" options={SCOPE_OPTIONS} value={scope} onChange={setScope} />
       {scope === 'all' ? <p className="app-note">Every wish, and new ones as you add them.</p> : null}
       {scope === 'categories' ? (
@@ -716,18 +807,28 @@ function WishesSection({ list, actions, active, archivedOnList }: { list: Shared
         <EmptyWishlistNote />
       ) : (
         <>
-          {onList.length === 0 ? <p className="app-note">No wishes on this list yet.</p> : <OnListRows items={onList} onRemove={(item) => void actions.setWish(item, false)} />}
+          {onList.length === 0 ? (
+            <p className="app-note">No wishes on this list yet.</p>
+          ) : (
+            <OnListRows
+              items={onList}
+              outOfWishlist={outOfWishlist}
+              onRemove={(item) => {
+                rowGone(item)
+                void actions.setWish(item, false)
+              }}
+            />
+          )}
+          {leftOut > 0 ? <p className="app-note">{`${plural(leftOut, 'wish', 'wishes')} left out. Choose wishes to put ${leftOut === 1 ? 'it' : 'them'} back.`}</p> : null}
           <div>
-            <Button variant="secondary" size="md" icon={<ListPlus />} onClick={() => setSheet(true)}>
-              Add wishes
+            <Button variant="secondary" size="md" icon={<ListPlus />} onClick={() => setSheet(true)} data-choose-wishes="">
+              Choose wishes
             </Button>
           </div>
           <WishesSheet open={sheet} onClose={() => setSheet(false)} title="Wishes on this list" items={active} onList={list.itemIds} onToggle={(item, on) => void actions.setWish(item, on)} />
         </>
       )}
-      {archivedOnList.length > 0 ? (
-        <p className="app-note">{`${plural(archivedOnList.length, 'archived wish is', 'archived wishes are')} left off until you unarchive ${archivedOnList.length === 1 ? 'it' : 'them'}.`}</p>
-      ) : null}
+      <ArchivedNote count={archivedOnList.length} />
     </fieldset>
   )
 }
@@ -792,7 +893,9 @@ function ListEditor({ list }: { list: SharedList }) {
   // The separate link is out of the way unless this list already has one.
   const [ownOpen, setOwnOpen] = useState(() => list.status !== 'draft' || !list.inWishlist)
 
-  const liveCount = (active ?? []).filter((i) => list.itemIds.includes(i.id)).length
+  // Wishes left out of the wishlist are not seen through it, so they do not count here.
+  const outOfWishlist: ReadonlySet<string> = new Set(list.inWishlist ? (main?.leftOutItemIds ?? []) : [])
+  const liveCount = (active ?? []).filter((i) => list.itemIds.includes(i.id) && !outOfWishlist.has(i.id)).length
   const changedKeys = (Object.keys(details) as (keyof DetailsState)[]).filter((k) => details[k] !== detailsBase[k])
   const dirty = changedKeys.length > 0
 
@@ -836,19 +939,22 @@ function ListEditor({ list }: { list: SharedList }) {
   const remove = () =>
     run('delete', async () => {
       setConfirm(null)
-      const r = await deleteSharedList(core, list.id)
-      if (r && !r.ok) nudgeSyncRetry()
+      await deleteSharedList(core, list.id)
+      // The wishlist that showed the list changed too: send it now, not on the next retry.
+      nudgeSyncRetry()
       notify(`Deleted ${list.name}. Wishes stay in your wishlist.`)
       navigate('/lists')
     })
 
   // On the front page, a list on the wishlist goes as the wishlist's link opening this list; the
   // wishlist is shared first if it is not yet.
+  // Says whether the wishlist is shared now: not after a share that is still waiting for a sync server.
   const prepareFront = async () => {
     const r = await shareWishlist(core)
     if (!r.ok) nudgeSyncRetry()
-    return true
+    return r.ok
   }
+  const opensList = 'The link opens this list. People can also open your whole wishlist from it.'
 
   return (
     <div className="app-sheet list-editor">
@@ -857,8 +963,8 @@ function ListEditor({ list }: { list: SharedList }) {
           Sharing
         </h2>
         <Switch
-          label="Show on my wishlist"
-          description="People who open your wishlist can switch to this list."
+          label="Show on your wishlist"
+          description="Friends who open your wishlist can switch to this list."
           checked={list.inWishlist === true}
           onChange={(e) => void change({ inWishlist: e.target.checked }, e.target.checked ? 'On your wishlist.' : 'Off your wishlist.')}
         />
@@ -873,39 +979,50 @@ function ListEditor({ list }: { list: SharedList }) {
                 link={wishlistLinkFor(main, list.id)}
                 title={list.name}
                 entering={!openedAs.wishlist}
-                hint="People with this link see this list. They can also open your whole wishlist."
+                hint={opensList}
+                label="Link to this list"
                 testId="wishlist-link"
                 shareLabel="Share this list"
                 draftNote=""
                 onShare={() => void startShare('wishlist')}
               />
+            ) : main && main.status === 'unpublished' ? (
+              <>
+                <p className="app-note">You stopped sharing your wishlist, so this list is not shared either.</p>
+                <Button variant="primary" fullWidth icon={<Send />} loading={busy === 'publish'} onClick={() => void startShare('wishlist')}>
+                  Share your wishlist again
+                </Button>
+              </>
             ) : (
               <>
-                <p className="app-note">
-                  {liveCount === 0 ? 'Not shared yet. Add wishes below, then share.' : `Not shared yet. Friends get a private link to ${plural(liveCount, 'wish', 'wishes')}.`}
-                </p>
-                <Button variant="primary" fullWidth icon={<Send />} loading={busy === 'publish'} onClick={() => void startShare('wishlist')}>
+                <p className="app-note">{liveCount === 0 ? 'This list has no wishes yet. Add wishes below, then share.' : `Not shared yet. ${opensList}`}</p>
+                <Button variant="primary" fullWidth icon={<Send />} loading={busy === 'publish'} disabled={liveCount === 0} onClick={() => void startShare('wishlist')}>
                   Share this list
                 </Button>
               </>
             )}
-            {mainShared && liveCount === 0 ? <p className="app-note">Friends see this list once it has a wish.</p> : null}
-            <FrontPageSwitch listId={list.id} shared={ownShared || (mainShared && liveCount > 0)} {...(ownShared || mainShared ? {} : { prepare: prepareFront })} />
+            {mainShared && liveCount === 0 ? <p className="app-note">This list has no wishes, so its link opens your whole wishlist.</p> : null}
+            <FrontPageSwitch
+              listId={list.id}
+              shared={ownShared || (mainShared && liveCount > 0)}
+              {...(ownShared || mainShared ? { waiting: 'wish' as const } : { prepare: prepareFront })}
+            />
           </>
         ) : null}
         <SyncStatus list={list} actions={actions} />
-        <p className="app-note">You do not see who is getting what.</p>
 
         <details className="list-own" open={ownOpen} onToggle={(e) => setOwnOpen(e.currentTarget.open)}>
           <summary className="list-own__summary">Share on its own</summary>
           <div className="app-stack list-own__body" ref={ownArea}>
-            <p className="app-note">A separate link shows only these wishes. Gifts marked there do not show on your wishlist.</p>
+            <p className="app-note">This link shows only these wishes. A gift marked here does not show on your wishlist, so two people could get the same wish.</p>
             <LinkState
               list={list}
               actions={actions}
               link={buildShareLink(list, shareBaseUrl())}
               title={list.name}
               entering={!openedAs.own}
+              hint="Anyone with this link can see the list and mark gifts."
+              label="Link on its own"
               shareLabel="Make its own link"
               draftNote="No separate link yet."
               onShare={() => void startShare('own')}
@@ -938,7 +1055,7 @@ function ListEditor({ list }: { list: SharedList }) {
         </Button>
       </form>
 
-      <WishesSection list={list} actions={actions} active={active} archivedOnList={archivedOnList} />
+      <WishesSection list={list} actions={actions} active={active} archivedOnList={archivedOnList} outOfWishlist={outOfWishlist} />
 
       <section className="app-stack" aria-labelledby="manage-title">
         <SectionHeader title={<span id="manage-title">Manage</span>} />
@@ -966,8 +1083,6 @@ function MainListEditor({ list }: { list: SharedList }) {
   const core = useCore()
   const actions = useEditorActions(list)
   const { busy, run, change } = actions
-  const role = useSiteRole()
-  const hasSiteKey = useHasSiteKey()
   const { active, archivedOnList } = useActiveItems(list)
   useRepairOnOpen(list)
   const [message, setMessage] = useState(list.message ?? '')
@@ -984,14 +1099,13 @@ function MainListEditor({ list }: { list: SharedList }) {
   const arm = useFocusAfterShare(area, busy, list.status === 'published', list.linkPending === true)
   const onList = (active ?? []).filter((i) => list.itemIds.includes(i.id))
   const leftOut = (active ?? []).filter((i) => !list.itemIds.includes(i.id))
+  const wishesArea = useRef<HTMLFieldSetElement>(null)
+  const rowGone = useRowFocus(leftOut, wishesArea)
 
+  // Sharing does not touch the front page: "Show on this site's front page" below does that.
   const share = async (before = '') => {
     arm()
-    const first = list.status === 'draft'
-    const r = await publishList(core, list.id)
-    // The wishlist shared from its own page goes on the site's front page the first time.
-    if (first && role === 'owner' && hasSiteKey) await setOnFrontPage(core.db, MAIN_LIST_ID, true).catch(() => undefined)
-    actions.sharedNotice(r, before)
+    actions.sharedNotice(await publishList(core, list.id), before)
   }
   const startShare = () =>
     run('publish', async () => {
@@ -1013,9 +1127,14 @@ function MainListEditor({ list }: { list: SharedList }) {
           actions={actions}
           link={buildShareLink(list, shareBaseUrl())}
           title="My wishlist"
+          shareText="My wishlist"
           entering={!openedAs}
           shareLabel="Share your wishlist"
-          draftNote={`Not shared yet. Friends get a private link to ${plural(onList.length, 'wish', 'wishes')}, and new ones as you add them.`}
+          draftNote={
+            onList.length === 0
+              ? 'Not shared yet. Friends get a private link and see wishes as you add them.'
+              : `Not shared yet. Friends get a private link to ${plural(onList.length, 'wish', 'wishes')}, and new ones as you add them.`
+          }
           onShare={() => void startShare()}
         />
         <SyncStatus list={list} actions={actions} />
@@ -1056,24 +1175,40 @@ function MainListEditor({ list }: { list: SharedList }) {
           checked={list.showNotes}
           onChange={(e) => void change({ showNotes: e.target.checked }, e.target.checked ? 'Notes are shown.' : 'Notes are hidden.')}
         />
-        <FrontPageSwitch listId={list.id} shared={list.status === 'published' && !list.linkPending} />
+        <FrontPageSwitch listId={list.id} shared={list.status === 'published' && !list.linkPending} wishlist />
       </section>
 
-      <fieldset className="list-fieldset list-editor__wishes">
-        <legend className="app-section-title">{`Left out (${leftOut.length})`}</legend>
+      <fieldset className="list-fieldset list-editor__wishes" ref={wishesArea}>
+        <legend>
+          <h2 className="app-section-title">{`Left out (${leftOut.length})`}</h2>
+        </legend>
         <p className="app-note">Every wish is on your wishlist, unless you leave it out.</p>
         {active === undefined ? (
           <Skeleton height={48} shape="tile" />
         ) : active.length === 0 ? (
-          <EmptyWishlistNote />
+          <p className="app-note">
+            Your wishlist is empty.{' '}
+            <a className="app-text-link" href="#/item/new">
+              Add a wish
+            </a>{' '}
+            and it shows here.
+          </p>
         ) : (
           <>
             {leftOut.length > 0 ? (
               <ul className="list-picker">
                 {leftOut.map((item) => (
-                  <li key={item.id} className="list-wish">
+                  <li key={item.id} className="list-wish" data-row={item.id}>
                     <span className="list-wish__title">{item.title}</span>
-                    <Button variant="ghost" size="md" onClick={() => void actions.setWish(item, true)} aria-label={`Put ${item.title} back`}>
+                    <Button
+                      variant="ghost"
+                      size="md"
+                      onClick={() => {
+                        rowGone(item)
+                        void actions.setWish(item, true)
+                      }}
+                      aria-label={`Put back ${item.title}`}
+                    >
                       Put back
                     </Button>
                   </li>
@@ -1081,14 +1216,14 @@ function MainListEditor({ list }: { list: SharedList }) {
               </ul>
             ) : null}
             <div>
-              <Button variant="secondary" size="md" onClick={() => setSheet(true)}>
+              <Button variant="secondary" size="md" onClick={() => setSheet(true)} data-choose-wishes="">
                 Choose wishes
               </Button>
             </div>
             <WishesSheet open={sheet} onClose={() => setSheet(false)} title="Wishes on your wishlist" items={active} onList={list.itemIds} onToggle={(item, on) => void actions.setWish(item, on)} />
           </>
         )}
-        {archivedOnList.length > 0 ? <p className="app-note">Archived wishes are left off until you unarchive them.</p> : null}
+        <ArchivedNote count={archivedOnList.length} />
       </fieldset>
 
       {list.status !== 'draft' ? (
@@ -1106,7 +1241,7 @@ function MainListEditor({ list }: { list: SharedList }) {
           void run('publish', () => share(before))
         }}
       />
-      <ConfirmSheets confirm={confirm} setConfirm={setConfirm} actions={actions} />
+      <ConfirmSheets confirm={confirm} setConfirm={setConfirm} actions={actions} wishlist />
     </div>
   )
 }

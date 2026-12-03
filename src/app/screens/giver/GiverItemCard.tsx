@@ -119,7 +119,7 @@ export function GiverItemCard({ view, pendingClaimIds, onRequest, onMarkPurchase
       {myConflict ? (
         <p className="giver-item__warn" role="note">
           <TriangleAlert aria-hidden="true" size={18} />
-          <span>Someone else picked this first, so yours does not count. Take it back and pick another.</span>
+          <span>Someone else marked this first, so yours does not count. Take it back and choose another.</span>
         </p>
       ) : null}
 

@@ -92,6 +92,12 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.list-wish__note {
+  display: block;
+  color: var(--text-2);
+  font-size: var(--fs-secondary);
+  line-height: var(--lh-secondary);
+}
 
 /* "Share on its own": the separate link, out of the way until opened. */
 .list-own {

@@ -28,9 +28,9 @@ describe('owner list editor sharing state', () => {
     render(<App core={core} />)
     expect(await screen.findByText('Hippo could not reach the sync servers.', { exact: false })).toBeInTheDocument()
     expect(screen.getAllByText('Not shared yet').length).toBeGreaterThan(0)
-    expect(screen.queryByRole('textbox', { name: 'Share link' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Copy link' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Try again now' })).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Link on its own' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Copy link on its own' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
     await waitFor(() => expect(document.title).toBe('Your list - Hippo'))
   })
 
@@ -41,8 +41,9 @@ describe('owner list editor sharing state', () => {
     await publishList(core, list.id)
     window.location.hash = `#/list/${list.id}`
     render(<App core={core} />)
-    expect(await screen.findByRole('textbox', { name: 'Share link' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Copy link' })).toBeInTheDocument()
+    expect(await screen.findByRole('textbox', { name: 'Link on its own' })).toBeInTheDocument()
+    // The visible text leads the button's name; the name says which link it copies.
+    expect(screen.getByRole('button', { name: 'Copy link on its own' })).toHaveTextContent('Copy link')
     expect(screen.queryByText('Not shared yet', { exact: false })).toBeNull()
   })
 })

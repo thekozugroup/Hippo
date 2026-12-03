@@ -30,7 +30,7 @@ function HowItWorks() {
       <ol className="app-steps">
         <li>Add things you would love.</li>
         <li>Put some on a list and send the link.</li>
-        <li>Friends pick gifts. You do not see who gets what.</li>
+        <li>Friends mark gifts. You do not see who gets what.</li>
       </ol>
     </section>
   )
@@ -49,6 +49,7 @@ export function HomeScreen() {
   const empty = !loading && count === 0
   const recent = [...(items ?? [])].sort((a, b) => b.createdAt - a.createdAt).slice(0, RECENT_SHOWN)
   const liveIds = new Set((items ?? []).map((i) => i.id))
+  const mainShared = main?.status === 'published' && !main.linkPending
   const { guide, installedHere } = useInstallGuide()
   // On Android, Chrome can say whether Hippo is already installed here (pwa/open-in-app.ts).
   const here = useInstalledHere(offersOpenInApp(guide))
@@ -156,7 +157,7 @@ export function HomeScreen() {
           />
           <List>
             {lists.slice(0, LISTS_SHOWN).map((list) => (
-              <OwnedListRow key={list.id} list={list} liveCount={list.itemIds.filter((id) => liveIds.has(id)).length} />
+              <OwnedListRow key={list.id} list={list} liveCount={list.itemIds.filter((id) => liveIds.has(id)).length} mainShared={mainShared} />
             ))}
           </List>
         </section>

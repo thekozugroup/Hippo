@@ -7,6 +7,7 @@ import {
   extractSharePayload,
   getGuestList,
   hideGuestList,
+  mainListName,
   markSeen,
   type ClaimPayload,
   type ClaimRow,
@@ -121,7 +122,7 @@ export function GiverRemovedSection({ view, onRequest }: { view: GiverListView; 
       <p className="app-note">
         {stopped
           ? 'The owner stopped sharing this list or made a new link. Here is what you promised.'
-          : 'The owner took these off after you picked them.'}
+          : 'The owner took these off after you marked them.'}
       </p>
       <div className="giver-items">
         {view.removedItemsWithMyClaims.map((r) => {
@@ -204,7 +205,7 @@ function OpenListInApp({ topic, highlight }: { topic: string; highlight?: string
   return payload ? <OpenInAppLink route={{ kind: 'list', payload, ...(highlight ? { highlight } : {}) }} /> : null
 }
 
-function InviteOthers({ topic, listName, highlight }: { topic: string; listName: string; highlight?: string | undefined }) {
+function InviteOthers({ topic, listName, highlight, wishlist }: { topic: string; listName: string; highlight?: string | undefined; wishlist: boolean }) {
   const core = useCore()
   const notify = useNotify()
   const canShare = canShareSheet()
@@ -237,7 +238,7 @@ function InviteOthers({ topic, listName, highlight }: { topic: string; listName:
   return (
     <section className="app-stack giver-footer" aria-labelledby="giver-invite">
       <SectionHeader title={<span id="giver-invite">Invite others</span>} />
-      <p className="app-note">Anyone with the link can see the list and who is getting what.</p>
+      <p className="app-note">{`Anyone with the link can see the ${wishlist && !highlight ? 'wishlist' : 'list'} and who is getting what.`}</p>
       <SiteReachNote what="the link" />
       <div className="app-row app-row--fill">
         <Button variant="secondary" size="md" fullWidth icon={<Copy />} onClick={() => void copy()}>
@@ -290,6 +291,23 @@ function writeChip(topic: string, id: string | undefined): void {
   }
 }
 
+/** The way from one list to the whole wishlist: an address, or an action on the front page. */
+function SeeWhole({ showAll }: { showAll: { href: string } | { onClick: () => void } }) {
+  return (
+    <p>
+      {'href' in showAll ? (
+        <a className="app-text-link" href={showAll.href}>
+          See the whole wishlist
+        </a>
+      ) : (
+        <button type="button" className="app-text-link giver-all-link" onClick={showAll.onClick}>
+          See the whole wishlist
+        </button>
+      )}
+    </p>
+  )
+}
+
 function GiverList({
   session,
   view,
@@ -319,15 +337,18 @@ function GiverList({
   const cards = request ? cardsView : view
   const meta = view.meta
   // A list inside a shared wishlist, opened from its link: only its wishes, under its name, date
-  // and message. An id the wishlist does not have (an old link) shows the whole wishlist.
+  // and message. An id the wishlist does not carry (taken off it, or with no wish) shows a short
+  // state under the wishlist's name, with the way to the whole wishlist, not every wish.
   const own = view.highlights.find((h) => h.id === dedicated)
+  const gone = dedicated !== undefined && !own && meta !== null && view.status !== 'unpublished'
+  const wishlist = view.highlights.length > 0 || (meta !== null && meta.name === mainListName(meta.ownerName))
   // The whole wishlist: a chip per list inside it, chosen on the screen (kept for the tab).
   const [chip, setChip] = useState(() => readChip(view.topic))
   const choose = (id: string | undefined) => {
     setChip(id)
     writeChip(view.topic, id)
   }
-  const chosen = own ?? view.highlights.find((h) => h.id === chip)
+  const chosen = gone ? undefined : (own ?? view.highlights.find((h) => h.id === chip))
   const inChosen = chosen ? new Set(chosen.itemIds) : undefined
   const visible = (items: GiverListView['items']) => (inChosen ? items.filter((v) => inChosen.has(v.item.id)) : items)
   const available = visible(view.items).filter((v) => v.state.status === 'available' || v.state.status === 'partial').length
@@ -412,13 +433,13 @@ function GiverList({
         ) : undefined
       }
     >
-      {meta && view.status !== 'unpublished' && !own && view.highlights.length > 0 ? (
+      {meta && view.status !== 'unpublished' && !own && !gone && view.highlights.length > 0 ? (
         <HighlightChips highlights={view.highlights} selected={chosen?.id} onSelect={choose} />
       ) : null}
 
       {view.status === 'offline' ? <ConnectionBanner hasList={meta !== null} onRetry={() => session.retryNow()} /> : null}
 
-      {showIntro && meta && view.status !== 'unpublished' ? (
+      {showIntro && meta && view.status !== 'unpublished' && !gone ? (
         <GiverIntro
           ownerName={meta.ownerName}
           onDismiss={() => {
@@ -449,13 +470,22 @@ function GiverList({
         />
       ) : null}
 
-      {meta && view.status !== 'unpublished' ? (
+      {gone ? (
+        <section className="app-stack" aria-label="This list">
+          <p>This list is no longer shown.</p>
+          <SeeWhole showAll={showAll} />
+        </section>
+      ) : null}
+
+      {meta && view.status !== 'unpublished' && !gone ? (
         <section className="app-stack" aria-labelledby="giver-items">
           <div className="app-row app-row--between">
             <h2 id="giver-items" className="app-section-title" tabIndex={-1}>
               {chosen && !own ? chosen.name : 'Wishes'}
             </h2>
-            <span className="app-note">{`${available} still open`}</span>
+            <span className="app-note" aria-live="polite">
+              {chosen && !own ? `${chosen.name}: ${available} still open` : `${available} still open`}
+            </span>
           </div>
           {visible(view.items).length === 0 ? (
             <p className="app-note">Nothing on this list yet. Check back later.</p>
@@ -472,25 +502,13 @@ function GiverList({
               ))}
             </div>
           )}
-          {own ? (
-            <p>
-              {'href' in showAll ? (
-                <a className="app-text-link" href={showAll.href}>
-                  See the whole wishlist
-                </a>
-              ) : (
-                <button type="button" className="app-text-link giver-all-link" onClick={showAll.onClick}>
-                  See the whole wishlist
-                </button>
-              )}
-            </p>
-          ) : null}
+          {own ? <SeeWhole showAll={showAll} /> : null}
         </section>
       ) : null}
 
       <GiverRemovedSection view={view} onRequest={setRequest} />
 
-      {meta && view.status !== 'unpublished' ? <InviteOthers topic={view.topic} listName={own?.name ?? meta.name} highlight={own?.id} /> : null}
+      {meta && view.status !== 'unpublished' && !gone ? <InviteOthers topic={view.topic} listName={own?.name ?? meta.name} highlight={own?.id} wishlist={wishlist} /> : null}
 
       <section className="app-stack app-stack--tight giver-footer" aria-label="About this list">
         <p className="app-note giver-privacy">
@@ -534,11 +552,26 @@ function GiverList({
 
 function GiverReady({ session, highlight, routed }: { session: GiverListSession; highlight: string | undefined; routed: boolean }) {
   const view = useGiverView(session)
-  // On the front page there is no address of its own: "See the whole wishlist" switches in place.
+  // On the front page there is no address of its own: "See the whole wishlist" switches in place,
+  // and focus goes to the page's heading, as it would on a new page.
   const [whole, setWhole] = useState(false)
+  const focusTitle = useRef(false)
+  useEffect(() => {
+    if (!whole || !focusTitle.current) return
+    focusTitle.current = false
+    const id = window.requestAnimationFrame(() => document.querySelector<HTMLElement>('h1')?.focus())
+    return () => window.cancelAnimationFrame(id)
+  }, [whole])
   if (!view) return null
   const dedicated = routed || !whole ? highlight : undefined
-  const showAll = routed ? { href: `#/g/${session.topic}` } : { onClick: () => setWhole(true) }
+  const showAll = routed
+    ? { href: `#/g/${session.topic}` }
+    : {
+        onClick: () => {
+          focusTitle.current = true
+          setWhole(true)
+        },
+      }
   return <GiverList key={dedicated ?? ''} session={session} view={view} dedicated={dedicated} showAll={showAll} />
 }
 

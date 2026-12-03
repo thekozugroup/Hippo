@@ -139,13 +139,17 @@ export function listStatusLabel(list: Pick<SharedList, 'status' | 'linkPending'>
   return 'Sharing stopped'
 }
 
-/** Where friends can see a list I made: on the wishlist, through its own link, or nowhere yet. */
-export function listPlaceLabel(list: Pick<SharedList, 'status' | 'linkPending' | 'inWishlist'>): string {
+/**
+ * Where friends can see a list I made: on the wishlist (`mainShared`: the wishlist is shared and a
+ * sync server has it), through its own link, or nowhere yet.
+ */
+export function listPlaceLabel(list: Pick<SharedList, 'status' | 'linkPending' | 'inWishlist'>, mainShared: boolean): string {
   const ownLink = list.status === 'published' && !list.linkPending
-  if (list.inWishlist && ownLink) return 'On your wishlist · Own link'
-  if (list.inWishlist) return 'On your wishlist'
-  if (ownLink) return 'Own link'
-  return 'Not shown'
+  if (list.inWishlist && mainShared) return ownLink ? 'On your wishlist and its own link' : 'On your wishlist'
+  // On the wishlist that is not shared: only its own link, if it has one, reaches friends.
+  if (ownLink) return 'Shared on its own'
+  if (list.inWishlist) return 'On your wishlist, not shared'
+  return 'Not shared'
 }
 
 /** "Ann's", for "Ann's list". Names are shown as the person typed them. */
