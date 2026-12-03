@@ -370,6 +370,8 @@ test('owner: the front page shows chosen lists; visitors claim and chip in but c
 
   // A second list on the front page: visitors choose.
   await page.goto(L + '#/list/new')
+  // The list's own page (which has a name field too) can still be on screen for a moment.
+  await h1(page, 'New list').waitFor()
   await page.getByRole('textbox', { name: 'List name' }).fill('Birthday ideas')
   await page.getByRole('radio', { name: 'Picked' }).check()
   await page.getByRole('checkbox', { name: 'Tea set' }).check()

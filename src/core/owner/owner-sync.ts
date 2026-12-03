@@ -23,7 +23,7 @@ import { buildFrontEvent, buildFrontTombstone, type FrontPayload } from './front
 import { buildLockerEvent, buildLockerTombstone, fetchLockerEvent, isOwnLocker, lockerPublic } from './locker.ts'
 import { FRONT_CLEANUP_KEY, FRONT_STATE_KEY, LOCKER_CLEANUP_KEY, LOCKER_STATE_KEY } from './owner-state.ts'
 import { getSiteKey, type SiteKey } from './site-key.ts'
-import { highlightIdFor, isMainList, mainListName, MAIN_LIST_ID } from '../services/list-rules.ts'
+import { highlightIdFor, mainListName, mainListOf, mainLiveIds, wishlistLayout } from '../services/list-rules.ts'
 import type { SharedList } from '../model/types.ts'
 import { listPasskeys } from './passkeys.ts'
 
@@ -76,22 +76,29 @@ const linkWorks = (l: SharedList): boolean => l.status === 'published' && !l.lin
 /**
  * What the front page should say now: the owner's name and the chosen lists that are shared. Each
  * chosen id is resolved here (PROTOCOL.md section 13.2): the wishlist is itself; a list shared on its
- * own keeps its own link; a list shown on the shared wishlist becomes the wishlist's link with that
- * list's id in `highlight`. A chosen list that is none of these is left out until it is.
+ * own keeps its own link; a list the shared wishlist carries (`wishlistLayout`, the same answer its
+ * published meta gives) becomes the wishlist's link with that list's id in `highlight`. A chosen list
+ * that is none of these is left out until it is.
  */
 export async function frontPayloadFor(db: HippoDb, site: SiteKey, now: number): Promise<FrontPayload> {
   const settings = await getSettings(db)
-  const lists = await db.sharedLists.bulkGet(site.front)
-  const main = await db.sharedLists.get(MAIN_LIST_ID)
+  const all = await db.sharedLists.toArray()
+  const main = mainListOf(all)
+  const carried = new Set<string>()
+  if (main && linkWorks(main)) {
+    const layout = wishlistLayout(main, mainLiveIds(main, await db.items.toArray()), all, settings.ownerName)
+    for (const l of layout.carried) carried.add(l.id)
+  }
   const out: FrontPayload = { v: 1, lists: [], updatedAt: now }
   if (settings.ownerName) out.ownerName = settings.ownerName
-  for (const l of lists) {
+  for (const id of site.front) {
+    const l = all.find((x) => x.id === id)
     if (!l) continue
-    if (isMainList(l)) {
+    if (l.id === main?.id) {
       if (linkWorks(l)) out.lists.push({ name: mainListName(settings.ownerName), link: linkOf(l) })
     } else if (linkWorks(l)) {
       out.lists.push({ name: l.name, link: linkOf(l) })
-    } else if (l.inWishlist && l.itemIds.length > 0 && main && linkWorks(main)) {
+    } else if (main && carried.has(l.id)) {
       out.lists.push({ name: l.name, link: linkOf(main), highlight: highlightIdFor(main, l.id) })
     }
   }

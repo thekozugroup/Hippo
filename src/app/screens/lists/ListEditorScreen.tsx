@@ -22,12 +22,12 @@ import {
   buildShareLink,
   createSharedList,
   deleteSharedList,
+  draftMainList,
   ensureMainList,
   highlightIdFor,
   isHippoError,
   isMainList,
   LIMITS,
-  MAIN_LIST_ID,
   publishList,
   removeWishFromList,
   repairOwnerList,
@@ -45,7 +45,7 @@ import {
 } from '../../../core/index.ts'
 import { setOnFrontPage } from '../../../core/owner/site-key.ts'
 import { useCore } from '../../core/context.ts'
-import { useCategories, useItems, useMainList, useSharedList } from '../../core/data.ts'
+import { useCategories, useItems, useListPlaceInWishlist, useMainList, useSharedList } from '../../core/data.ts'
 import { nudgeSyncRetry } from '../../core/core.ts'
 import { useNotify } from '../../core/notify.ts'
 import { requestPersistentStorage } from '../../core/storage.ts'
@@ -385,8 +385,11 @@ async function syncAfterChange(core: Core, id: string): Promise<SyncReport[]> {
 type Confirm = 'unpublish' | 'rotate' | 'delete' | null
 type GuideFor = 'own' | 'wishlist' | null
 
-/** What a list editor needs to run one action at a time and report how sending went. */
-function useEditorActions(list: SharedList) {
+/**
+ * What a list editor needs to run one action at a time and report how sending went. `ensure`: the
+ * list is not stored yet (the wishlist before the owner first acts on it); it is made first.
+ */
+function useEditorActions(list: SharedList, ensure?: () => Promise<SharedList>) {
   const core = useCore()
   const notify = useNotify()
   const [busy, setBusy] = useState<string | null>(null)
@@ -406,8 +409,9 @@ function useEditorActions(list: SharedList) {
 
   const change = (patch: SharedListPatch, message?: string) =>
     run('update', async () => {
-      await updateSharedList(core, list.id, patch)
-      const reports = await syncAfterChange(core, list.id)
+      const id = ensure ? (await ensure()).id : list.id
+      await updateSharedList(core, id, patch)
+      const reports = await syncAfterChange(core, id)
       if (reports.length === 0) {
         if (message) notify(message)
         return
@@ -421,8 +425,9 @@ function useEditorActions(list: SharedList) {
   /** Puts a wish on the list or takes it off (picks, or added and left out for a list with a rule). */
   const setWish = (item: Item, on: boolean) =>
     run('update', async () => {
-      await (on ? addWishToList(core, list.id, item.id) : removeWishFromList(core, list.id, item.id))
-      const reports = await syncAfterChange(core, list.id)
+      const id = ensure ? (await ensure()).id : list.id
+      await (on ? addWishToList(core, id, item.id) : removeWishFromList(core, id, item.id))
+      const reports = await syncAfterChange(core, id)
       if (reports.length > 0) setSummary(summariseSync(reports))
       if (reports.some((r) => !r.ok)) nudgeSyncRetry()
       notify(on ? `${item.title} added to the list.` : `${item.title} taken off the list.`)
@@ -769,6 +774,7 @@ function ListEditor({ list }: { list: SharedList }) {
   const actions = useEditorActions(list)
   const { busy, run, change } = actions
   const main = useMainList()
+  const place = useListPlaceInWishlist(list.id)
   const { active, archivedOnList } = useActiveItems(list)
   useRepairOnOpen(list)
 
@@ -837,7 +843,8 @@ function ListEditor({ list }: { list: SharedList }) {
     run('delete', async () => {
       setConfirm(null)
       const r = await deleteSharedList(core, list.id)
-      if (r && !r.ok) nudgeSyncRetry()
+      if (r.cutOff && !r.cutOff.ok) nudgeSyncRetry()
+      if (r.wishlistPending) void syncAfterChange(core, list.id).then((rs) => rs.every((x) => x.ok) || nudgeSyncRetry())
       notify(`Deleted ${list.name}. Wishes stay in your wishlist.`)
       navigate('/lists')
     })
@@ -864,10 +871,10 @@ function ListEditor({ list }: { list: SharedList }) {
         />
         {list.inWishlist ? (
           <>
-            {main === undefined ? (
+            {main === undefined || place === undefined ? (
               <Skeleton height={48} shape="tile" />
             ) : main && main.status === 'published' ? (
-              <LinkState
+              place?.carried !== true ? null : <LinkState
                 list={main}
                 actions={actions}
                 link={wishlistLinkFor(main, list.id)}
@@ -890,7 +897,7 @@ function ListEditor({ list }: { list: SharedList }) {
               </>
             )}
             {mainShared && liveCount === 0 ? <p className="app-note">Friends see this list once it has a wish.</p> : null}
-            <FrontPageSwitch listId={list.id} shared={ownShared || (mainShared && liveCount > 0)} {...(ownShared || mainShared ? {} : { prepare: prepareFront })} />
+            <FrontPageSwitch listId={list.id} shared={ownShared || (mainShared && place?.carried === true)} {...(ownShared || mainShared ? {} : { prepare: prepareFront })} />
           </>
         ) : null}
         <SyncStatus list={list} actions={actions} />
@@ -961,10 +968,14 @@ function ListEditor({ list }: { list: SharedList }) {
   )
 }
 
-/** `#/list/main`: the wishlist's own link. Every wish is on it, unless left out here or on its page. */
-function MainListEditor({ list }: { list: SharedList }) {
+/**
+ * `#/list/main`: the wishlist's own link. Every wish is on it, unless left out here or on its page.
+ * `stored` false: the wishlist is not made yet (`draftMainList`); it is made when the owner acts.
+ */
+function MainListEditor({ list, stored = true }: { list: SharedList; stored?: boolean }) {
   const core = useCore()
-  const actions = useEditorActions(list)
+  const ensure = stored ? undefined : () => ensureMainList(core, list)
+  const actions = useEditorActions(list, ensure)
   const { busy, run, change } = actions
   const role = useSiteRole()
   const hasSiteKey = useHasSiteKey()
@@ -988,9 +999,10 @@ function MainListEditor({ list }: { list: SharedList }) {
   const share = async (before = '') => {
     arm()
     const first = list.status === 'draft'
-    const r = await publishList(core, list.id)
+    const id = ensure ? (await ensure()).id : list.id
+    const r = await publishList(core, id)
     // The wishlist shared from its own page goes on the site's front page the first time.
-    if (first && role === 'owner' && hasSiteKey) await setOnFrontPage(core.db, MAIN_LIST_ID, true).catch(() => undefined)
+    if (first && role === 'owner' && hasSiteKey) await setOnFrontPage(core.db, id, true).catch(() => undefined)
     actions.sharedNotice(r, before)
   }
   const startShare = () =>
@@ -1056,7 +1068,7 @@ function MainListEditor({ list }: { list: SharedList }) {
           checked={list.showNotes}
           onChange={(e) => void change({ showNotes: e.target.checked }, e.target.checked ? 'Notes are shown.' : 'Notes are hidden.')}
         />
-        <FrontPageSwitch listId={list.id} shared={list.status === 'published' && !list.linkPending} />
+        {stored ? <FrontPageSwitch listId={list.id} shared={list.status === 'published' && !list.linkPending} /> : null}
       </section>
 
       <fieldset className="list-fieldset list-editor__wishes">
@@ -1111,19 +1123,21 @@ function MainListEditor({ list }: { list: SharedList }) {
   )
 }
 
-/** `#/list/main`: made on first open (it is a draft until shared). */
+/** `#/list/main`: until the owner first acts here, a wishlist that is not stored yet (`draftMainList`). */
 function MainListScreen() {
   const core = useCore()
-  const list = useSharedList(MAIN_LIST_ID)
+  const main = useMainList()
+  const [draft, setDraft] = useState<SharedList | null>(null)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
-    if (list !== null) return
-    void ensureMainList(core).catch(() => setFailed(true))
-  }, [core, list])
+    if (main !== null || draft) return
+    void draftMainList(core).then(setDraft, () => setFailed(true))
+  }, [core, main, draft])
+  const list = main ?? (main === null ? draft : null)
   return (
     <AppScreen area="lists" width="wide" title="Your wishlist" compactTitle back="#/lists" backLabel="Back to lists" busy={!list && !failed}>
       {list ? (
-        <MainListEditor key={list.id} list={list} />
+        <MainListEditor key={list.id} list={list} stored={list === main} />
       ) : failed ? (
         <EmptyState title="Could not open your wishlist." description="Please try again." />
       ) : (
@@ -1135,7 +1149,7 @@ function MainListScreen() {
 
 export function ListEditorScreen({ id }: { id?: string }) {
   const list = useSharedList(id === 'main' ? undefined : id)
-  if (id === 'main' || id === MAIN_LIST_ID) return <MainListScreen />
+  if (id === 'main' || (list && isMainList(list))) return <MainListScreen />
   if (id === undefined) {
     return (
       <AppScreen area="lists" title="New list" back="#/lists" backLabel="Back to lists">

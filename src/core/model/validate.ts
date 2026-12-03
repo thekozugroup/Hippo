@@ -32,6 +32,7 @@ import type {
   ItemPayload,
   ListHighlight,
   ListMetaPayload,
+  ListRule,
   Money,
   RetiredList,
   RetiredListSecrets,
@@ -303,22 +304,26 @@ export function parseSharedList(value: unknown, path = 'sharedList'): SharedList
   if (o.syncPending !== undefined && readBoolean(o.syncPending, `${path}.syncPending`)) out.syncPending = true
   if (o.linkPending !== undefined && readBoolean(o.linkPending, `${path}.linkPending`)) out.linkPending = true
   // Rules (all optional: lists stored before they existed are picked by hand).
-  if (o.main !== undefined && readBoolean(o.main, `${path}.main`)) {
-    if (out.id !== MAIN_LIST_ID) throw new SchemaError(`${path}.main`, 'only the main list id can be the main list')
-    out.main = true
-  }
+  return Object.assign(out, readListRule(o, path))
+}
+
+/**
+ * A list's rule fields (`LIST_RULE_FIELDS`), each checked on its own. Combinations are not refused
+ * here, because a backup file or a `rule` record merged field by field can bring any of them:
+ * several lists with `main`, or `main` with another scope or with category, added or left-out ids,
+ * are resolved by `reconcileLists` (PROTOCOL.md section 1).
+ */
+export function readListRule(o: Record<string, unknown>, path: string): ListRule {
+  const out: ListRule = {}
+  if (o.main !== undefined && readBoolean(o.main, `${path}.main`)) out.main = true
   if (o.scope !== undefined) out.scope = readEnum(o.scope, `${path}.scope`, ['all', 'categories'] as const)
-  if (out.main && out.scope !== 'all') throw new SchemaError(`${path}.scope`, 'the main list takes every wish')
   if (o.includeCategoryIds !== undefined) out.includeCategoryIds = readIdList(o.includeCategoryIds, `${path}.includeCategoryIds`, LIMITS.categories)
   if (o.excludeCategoryIds !== undefined) out.excludeCategoryIds = readIdList(o.excludeCategoryIds, `${path}.excludeCategoryIds`, LIMITS.categories)
-  if (o.addedItemIds !== undefined) out.addedItemIds = readIdList(o.addedItemIds, `${path}.addedItemIds`, LIMITS.itemIds)
-  if (o.leftOutItemIds !== undefined) out.leftOutItemIds = readIdList(o.leftOutItemIds, `${path}.leftOutItemIds`, LIMITS.wishes)
+  if (o.addedItemIds !== undefined) out.addedItemIds = readIdList(o.addedItemIds, `${path}.addedItemIds`, LIMITS.ruleIds)
+  if (o.leftOutItemIds !== undefined) out.leftOutItemIds = readIdList(o.leftOutItemIds, `${path}.leftOutItemIds`, LIMITS.ruleIds)
   if (o.inWishlist !== undefined) out.inWishlist = readBoolean(o.inWishlist, `${path}.inWishlist`)
   return out
 }
-
-/** The main list's fixed id, so two devices of one account that make it converge on one record. */
-export const MAIN_LIST_ID = '00000000000000000000000000000001'
 
 export function parseGuestList(value: unknown, path = 'guestList'): GuestList {
   const o = readObject(value, path)

@@ -25,7 +25,7 @@ import type { EoseInfo, NostrEvent, PublishResult, Transport, Unsubscribe } from
 import type { CoreDeps } from './deps.ts'
 import { isOwnListIdentity } from './ownership.ts'
 import { serialize } from './util.ts'
-import { decodeBitmap } from './list-rules.ts'
+import { decodeBitmap } from '../model/bitmap.ts'
 
 // ---- Guest list records ----
 

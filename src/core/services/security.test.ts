@@ -121,7 +121,7 @@ describe('rotation is durable (finding 1)', () => {
     const { owner, list, link } = await ownerWithList(net, clock)
     owner.transport.offline = true
     const r = await deleteSharedList(owner, list.id)
-    expect(r?.ok).toBe(false)
+    expect(r.cutOff?.ok).toBe(false)
     expect(await owner.db.sharedLists.count()).toBe(0)
     owner.transport.offline = false
     await repairRetiredLists(owner)

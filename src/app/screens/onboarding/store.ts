@@ -20,7 +20,7 @@ export async function persistFlow(db: HippoDb, f: Flow, now: number): Promise<vo
 }
 
 /** Every table a change to wishes or lists touches: lists by rule are brought up to date with it. */
-const tablesOf = (db: HippoDb) => [db.items, db.categories, db.sharedLists, db.events, db.settings]
+const tablesOf = (db: HippoDb) => [db.items, db.categories, db.sharedLists, db.retiredLists, db.events, db.settings, db.accountRecords]
 
 /**
  * The setup list: updated when setup made one already (in this tab or another), else created as a
