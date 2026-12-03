@@ -215,12 +215,12 @@ test('device link: signs another browser in with wishes and a shared list, which
   await page.waitForURL(/#\/wishlist$/)
   await page.goto(baseUrl + '#/list/new')
   await page.getByRole('textbox', { name: 'List name' }).fill('Winter 2026')
-  await page.getByRole('radio', { name: 'Picked' }).check()
+  await page.getByRole('radio', { name: 'Chosen' }).check()
   await page.getByRole('checkbox', { name: 'Red wool scarf' }).check()
   await page.getByRole('button', { name: 'Create list' }).click()
   await (await ownLinkButton(page)).click()
   await page.getByText('Saved to the sync server.').waitFor()
-  const shareLink = await page.getByRole('textbox', { name: 'Share link' }).inputValue()
+  const shareLink = await page.getByRole('textbox', { name: 'Link on its own' }).inputValue()
   const listUrl = page.url()
   const ownerPubkey = parseShareLink(shareLink).ownerPubkey
 
@@ -261,7 +261,7 @@ test('device link: signs another browser in with wishes and a shared list, which
   const before = relay.events.filter((e) => e.pubkey === ownerPubkey).map((e) => e.id)
   await dst.page.goto(listUrl)
   await dst.page.getByRole('textbox', { name: 'List name' }).fill('Winter 2026, moved')
-  await dst.page.getByRole('radio', { name: 'Picked' }).check()
+  await dst.page.getByRole('radio', { name: 'Chosen' }).check()
   await dst.page.getByRole('button', { name: 'Save details' }).click()
   const deadline = Date.now() + 15000
   while (!relay.events.some((e) => e.pubkey === ownerPubkey && !before.includes(e.id)) && Date.now() < deadline) await dst.page.waitForTimeout(200)

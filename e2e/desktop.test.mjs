@@ -94,7 +94,7 @@ test('desktop owner: setup (slide only on step 1), wishes from the sidebar, a li
   const picker = await page.locator('.list-editor__wishes').boundingBox()
   assert.ok(picker.x > share.x + share.width, 'the picker is beside sharing')
   await (await ownLinkButton(page)).click()
-  state.d.link = await page.getByRole('textbox', { name: 'Share link' }).inputValue()
+  state.d.link = await page.getByRole('textbox', { name: 'Link on its own' }).inputValue()
   assertNoProblems(u.problems)
 })
 

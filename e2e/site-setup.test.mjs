@@ -60,7 +60,7 @@ async function stubNativeBridge(context, fake) {
 async function newList(page, baseUrl, name) {
   await page.goto(baseUrl + '#/list/new')
   await page.getByRole('textbox', { name: 'List name' }).fill(name)
-  await page.getByRole('radio', { name: 'Picked' }).check()
+  await page.getByRole('radio', { name: 'Chosen' }).check()
   await page.getByRole('checkbox', { name: 'Site setup scarf' }).check()
   await page.getByRole('button', { name: 'Create list' }).click()
 }
@@ -85,7 +85,7 @@ test('app build: sharing with an unreachable built-in site shows the guided scre
     await sheet.waitFor()
     await sheet.getByText('Friends open your list in a browser').waitFor()
     // Nothing was shared yet: there is no link.
-    assert.equal(await page.getByRole('textbox', { name: 'Share link' }).count(), 0)
+    assert.equal(await page.getByRole('textbox', { name: 'Link on its own' }).count(), 0)
 
     // Choice two: three steps and a button that opens the setup page in the browser.
     await sheet.getByRole('radio', { name: 'Set one up, free' }).check()
@@ -106,14 +106,14 @@ test('app build: sharing with an unreachable built-in site shows the guided scre
     await field.fill('nobody.e2e.test')
     await sheet.getByRole('button', { name: 'Check and use' }).click()
     await sheet.getByText('Hippo cannot reach that address. Check it and try again.').waitFor()
-    assert.equal(await page.getByRole('textbox', { name: 'Share link' }).count(), 0)
+    assert.equal(await page.getByRole('textbox', { name: 'Link on its own' }).count(), 0)
 
     await field.fill(`  ${FAKE_HOST}  `)
     await sheet.getByRole('button', { name: 'Check and use' }).click()
     await sheet.waitFor({ state: 'hidden' })
     // On to sharing, straight away, with the host named.
     await page.getByText(`Connected to ${FAKE_HOST}.`, { exact: false }).first().waitFor()
-    const link = await page.getByRole('textbox', { name: 'Share link' }).inputValue()
+    const link = await page.getByRole('textbox', { name: 'Link on its own' }).inputValue()
     assert.match(link, new RegExp(`^https://${FAKE_HOST.replaceAll('.', '\\.')}/#/l/[A-Za-z0-9_-]+$`))
     assert.ok(fake.asked.includes('/hippo.json'), 'hippo.json was read from the fake site')
     // The site answers, so no "not reachable yet" note.
@@ -150,12 +150,12 @@ test('app build: "Share anyway" shares with the built-in address and keeps the n
     await sheet.getByRole('button', { name: 'Close' }).click()
     await sheet.waitFor({ state: 'hidden' })
     await share.waitFor()
-    assert.equal(await page.getByRole('textbox', { name: 'Share link' }).count(), 0)
+    assert.equal(await page.getByRole('textbox', { name: 'Link on its own' }).count(), 0)
 
     await share.click()
     await sheet.waitFor()
     await sheet.getByRole('button', { name: 'Share anyway' }).click()
-    const link = await page.getByRole('textbox', { name: 'Share link' }).inputValue()
+    const link = await page.getByRole('textbox', { name: 'Link on its own' }).inputValue()
     assert.match(link, /^https:\/\/example\.org\/hippo\/#\/l\//)
     await page.getByTestId('site-unreachable').waitFor()
     assertNoProblems(user.problems)

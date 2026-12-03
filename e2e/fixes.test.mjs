@@ -40,7 +40,7 @@ test('fixes: after "Share list" with the keyboard, focus is on Copy link and the
   await addItem(page, baseUrl, { title: 'Focus kettle' })
   await page.goto(baseUrl + '#/list/new')
   await page.getByRole('textbox', { name: 'List name' }).fill('Focus list')
-  await page.getByRole('radio', { name: 'Picked' }).check()
+  await page.getByRole('radio', { name: 'Chosen' }).check()
   await page.getByRole('checkbox', { name: 'Focus kettle' }).check()
   await page.getByRole('button', { name: 'Create list' }).click()
   await (await ownLinkButton(page)).focus()
@@ -53,7 +53,7 @@ test('fixes: after "Share list" with the keyboard, focus is on Copy link and the
   }
   assert.ok(trail.every((t) => t.includes('Copy link')), trail.join(' | '))
   await page.getByRole('status').filter({ hasText: 'Shared. Copy the link and send it.' }).first().waitFor()
-  state.fx.link = await page.getByRole('textbox', { name: 'Share link' }).inputValue()
+  state.fx.link = await page.getByRole('textbox', { name: 'Link on its own' }).inputValue()
   assertNoProblems(problems)
 })
 

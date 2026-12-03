@@ -118,7 +118,7 @@ test('setup: a new owner answers each step with the keyboard and lands on Home w
   await page.goto(baseUrl + '#/lists')
   await page.getByRole('link', { name: /Birthday 2027/ }).click()
   await (await ownLinkButton(page)).click()
-  state.o.link = await page.getByRole('textbox', { name: 'Share link' }).inputValue()
+  state.o.link = await page.getByRole('textbox', { name: 'Link on its own' }).inputValue()
 
   // Dark theme scan of the steps, through the replay in Settings.
   await page.emulateMedia({ colorScheme: 'dark' })

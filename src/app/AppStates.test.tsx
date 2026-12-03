@@ -72,7 +72,8 @@ describe('storage problems and render errors', () => {
     render(<App core={createCore({ db, transport: new MemoryTransport() })} />)
     expect(await screen.findByRole('heading', { level: 1, name: 'Hippo cannot save on this device' })).toBeInTheDocument()
     expect(screen.getByText(/private or incognito browsing/)).toBeInTheDocument()
-    expect(document.title).toBe('Cannot save on this device - Hippo')
+    // The title follows the screen in an effect: wait for it, as the first test does.
+    await waitFor(() => expect(document.title).toBe('Cannot save on this device - Hippo'))
   })
 
   it('shows a recovery screen with reload and backup when a screen fails to render', () => {

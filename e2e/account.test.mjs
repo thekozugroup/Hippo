@@ -64,7 +64,7 @@ test('account: set up on one origin, sign in on another with the recovery code, 
   await addItem(a.page, baseUrl, { title: 'Cotton apron' })
   await a.page.goto(baseUrl + '#/list/new')
   await a.page.getByRole('textbox', { name: 'List name' }).fill('Housewarming')
-  await a.page.getByRole('radio', { name: 'Picked' }).check()
+  await a.page.getByRole('radio', { name: 'Chosen' }).check()
   await a.page.getByRole('checkbox', { name: 'Blue teapot' }).check()
   await a.page.getByRole('button', { name: 'Create list' }).click()
   await a.page.waitForURL((url) => /^#\/list\/[0-9a-f]{32}$/.test(url.hash))
@@ -158,12 +158,12 @@ test('account: a giver opening a shared list sees nothing about accounts or reco
   await addItem(owner.page, baseUrl, { title: 'Garden hose' })
   await owner.page.goto(baseUrl + '#/list/new')
   await owner.page.getByRole('textbox', { name: 'List name' }).fill('Spring')
-  await owner.page.getByRole('radio', { name: 'Picked' }).check()
+  await owner.page.getByRole('radio', { name: 'Chosen' }).check()
   await owner.page.getByRole('checkbox', { name: 'Garden hose' }).check()
   await owner.page.getByRole('button', { name: 'Create list' }).click()
   await (await ownLinkButton(owner.page)).click()
   await owner.page.getByText('Saved to the sync server.').waitFor()
-  const link = await owner.page.getByRole('textbox', { name: 'Share link' }).inputValue()
+  const link = await owner.page.getByRole('textbox', { name: 'Link on its own' }).inputValue()
 
   const giver = await newUser(browser, relay, 'acct-giver', state)
   // Even on an address that is not the built one, and with a stand-in site set, a giver gets no notice.

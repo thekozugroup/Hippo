@@ -24,11 +24,11 @@ test('review setup: an owner publishes a list with three wishes', async ({ brows
   await addItem(page, baseUrl, { title: 'Mug', price: '12' })
   await page.goto(baseUrl + '#/list/new')
   await page.getByRole('textbox', { name: 'List name' }).fill('Holiday')
-  await page.getByRole('radio', { name: 'Picked' }).check()
+  await page.getByRole('radio', { name: 'Chosen' }).check()
   for (const t of ['Kite', 'Reading lamp', 'Mug']) await page.getByRole('checkbox', { name: t }).check()
   await page.getByRole('button', { name: 'Create list' }).click()
   await (await ownLinkButton(page)).click()
-  state.r.link = await page.getByRole('textbox', { name: 'Share link' }).inputValue()
+  state.r.link = await page.getByRole('textbox', { name: 'Link on its own' }).inputValue()
   state.r.listUrl = page.url()
   assert.equal(await page.title(), 'Your list - Hippo')
   assertNoProblems(owner.problems)
@@ -98,7 +98,7 @@ test('two givers claim the same wish at once; the later one sees the conflict', 
   } finally {
     relay.resume()
   }
-  const conflictText = 'Someone else picked this first'
+  const conflictText = 'Someone else marked this first'
   const seen = () => Promise.all([b, c].map((u) => card(u.page, 'Mug').getByText(conflictText).count()))
   let counts = [0, 0]
   for (let i = 0; i < 90 && counts[0] + counts[1] === 0; i++) {
@@ -211,7 +211,7 @@ test('a new link cuts off the old one and starts clean', async ({ state }) => {
   await owner.goto(state.r.listUrl)
   await owner.getByRole('button', { name: 'Make a new link' }).click()
   await owner.getByRole('dialog').getByRole('button', { name: 'Make a new link' }).click()
-  const box = owner.getByRole('textbox', { name: 'Share link' })
+  const box = owner.getByRole('textbox', { name: 'Link on its own' })
   await owner.waitForFunction((old) => document.querySelector('[data-testid="share-link"]')?.value !== old, state.r.link)
   const fresh = await box.inputValue()
   assert.notEqual(fresh, state.r.link)

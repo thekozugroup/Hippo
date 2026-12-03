@@ -83,14 +83,19 @@ test('lists: a list shared from its page gives a working link to only its wishes
   assert.equal(await which.getByRole('radio').count(), 3)
   assert.equal(await page.getByRole('radio', { name: 'All wishes' }).isChecked(), true)
   await page.getByRole('radio', { name: 'By category' }).check()
-  await page.getByRole('group', { name: 'Wishes in' }).getByRole('button', { name: 'Outdoors' }).click()
-  await page.getByRole('group', { name: 'Wishes in' }).getByRole('button', { name: 'Outdoors', pressed: true }).waitFor()
-  assert.equal(await page.getByRole('switch', { name: 'Show on my wishlist' }).isChecked(), true)
+  await page.getByText('Choose a category to add its wishes.').waitFor()
+  await page.getByRole('group', { name: 'Include' }).getByRole('button', { name: 'Outdoors' }).click()
+  await page.getByRole('group', { name: 'Include' }).getByRole('button', { name: 'Outdoors', pressed: true }).waitFor()
+  // With no category included, the form says what to do; new lists are on the wishlist, so the form has no switch for it.
+  await page.getByText('Choose a category to add its wishes.').waitFor({ state: 'detached' })
+  assert.equal(await page.getByRole('switch', { name: /on your wishlist/i }).count(), 0)
   await page.getByRole('button', { name: 'Create list' }).click()
   await h1(page, 'Camping').waitFor()
+  assert.equal(await page.getByRole('switch', { name: 'Show on your wishlist' }).isChecked(), true)
+  await page.getByRole('group', { name: 'Leave out' }).waitFor({ state: 'detached' })
   for (const t of ['Kite', 'Tent']) await page.getByRole('button', { name: `Take ${t} off this list` }).waitFor()
   assert.equal(await page.getByRole('button', { name: 'Take Teapot off this list' }).count(), 0)
-  await checkChips(page.getByRole('group', { name: 'Wishes in' }))
+  await checkChips(page.getByRole('group', { name: 'Include' }))
   await axe(page, 'list editor')
 
   // The wishlist was never shared by hand: "Share this list" shares it, and gives this list's link.
@@ -99,13 +104,15 @@ test('lists: a list shared from its page gives a working link to only its wishes
   await box.waitFor({ timeout: 20000 })
   const link = await box.inputValue()
   assert.match(link, /#\/l\/[A-Za-z0-9_-]+\/[0-9a-f]{32}$/)
-  await page.getByText('People with this link see this list. They can also open your whole wishlist.').waitFor()
+  await page.getByText('The link opens this list. People can also open your whole wishlist from it.').waitFor()
+  // Both links on the page have their own names.
+  await page.getByRole('button', { name: 'Copy link to this list' }).waitFor()
   assert.equal(await page.getByText(/share your wishlist first/i).count(), 0)
   // The wishlist is shared now, and not on any front page (this site has no owner).
   await page.goto(baseUrl + '#/lists')
   await page.getByRole('link', { name: /Your wishlist/ }).waitFor()
   assert.equal(await page.getByRole('link', { name: /Your wishlist/ }).getByText('Not shared yet').count(), 0)
-  await page.getByRole('link', { name: /Camping/ }).getByText(/On your wishlist/).waitFor()
+  await page.getByRole('link', { name: /Camping/ }).getByText(/· On your wishlist$/).waitFor()
   await axe(page, 'lists')
 
   // A friend opens the list's link: only its wishes, under its name, and no chips.
@@ -133,6 +140,8 @@ test('lists: a list shared from its page gives a working link to only its wishes
   await chips.getByRole('button', { name: 'Camping' }).click()
   await chips.getByRole('button', { name: 'Camping', pressed: true }).waitFor()
   await g.waitForFunction(() => document.querySelectorAll('article').length === 2)
+  await g.getByText('Camping: 2 still open').waitFor()
+  assert.equal(await g.getByText('Camping: 2 still open').getAttribute('aria-live'), 'polite')
   assert.equal(g.url(), address)
   await axe(g, 'the whole wishlist, one list chosen')
   await g.reload()
@@ -143,6 +152,25 @@ test('lists: a list shared from its page gives a working link to only its wishes
   await g.goto(link)
   await g.getByRole('article', { name: 'Lantern' }).waitFor({ timeout: 20000 })
   assert.equal(await articles(g).count(), 3)
+
+  // Taken off the wishlist: its link no longer shows the whole wishlist, only a short state with
+  // the way to it.
+  await page.goto(baseUrl + '#/lists')
+  await page.getByRole('link', { name: /Camping/ }).click()
+  await h1(page, 'Camping').waitFor()
+  await page.getByRole('switch', { name: 'Show on your wishlist' }).click()
+  // The toast comes once the change has been sent.
+  await page.getByText(/^Off your wishlist\. Friends will see the update\.$/).waitFor({ timeout: 20000 })
+  await g.goto(link)
+  await g.getByText('This list is no longer shown.').waitFor({ timeout: 20000 })
+  await h1(g, 'Wishlist').waitFor()
+  assert.equal(await articles(g).count(), 0)
+  assert.equal(await g.getByRole('group', { name: 'Lists' }).count(), 0)
+  await axe(g, 'a list no longer on the wishlist')
+  await g.getByRole('link', { name: 'See the whole wishlist' }).click()
+  await g.waitForURL(/#\/g\/[0-9a-f]+$/)
+  await g.getByRole('article', { name: 'Teapot' }).waitFor({ timeout: 20000 })
+  assert.equal(await articles(g).count(), 4)
 
   assertNoProblems(owner.problems)
   assertNoProblems(giver.problems)
@@ -156,7 +184,7 @@ test('lists: sharing only the wishlist, with no lists, shows no chips', async ({
   await skipSetup(page)
   await addItem(page, baseUrl, { title: 'Book light' })
   await page.goto(baseUrl + '#/wishlist')
-  await page.getByRole('link', { name: 'Share my wishlist' }).click()
+  await page.getByRole('link', { name: 'Share your wishlist' }).click()
   await h1(page, 'Your wishlist').waitFor()
   await page.getByRole('button', { name: 'Share your wishlist' }).click()
   const link = await page.getByTestId('share-link').inputValue()
@@ -227,7 +255,7 @@ test('lists: on an owned site, a list switched onto the front page opens on its 
   await addItem(page, L, { title: 'Sled' })
   await page.goto(L + '#/list/new')
   await page.getByRole('textbox', { name: 'List name' }).fill('Winter')
-  await page.getByRole('radio', { name: 'Picked' }).check()
+  await page.getByRole('radio', { name: 'Chosen' }).check()
   await page.getByRole('checkbox', { name: 'Sled' }).check()
   await page.getByRole('button', { name: 'Create list' }).click()
   await h1(page, 'Winter').waitFor()
@@ -260,4 +288,48 @@ test('lists: on an owned site, a list switched onto the front page opens on its 
   assertNoProblems(owner.problems)
   assertNoProblems(visitor.problems)
   await Promise.all([owner.context.close(), visitor.context.close()])
+})
+
+test('lists: sharing the wishlist leaves the front page off; stopping it shows on its lists with a way to share again', async ({ browser, relay, baseUrl, state }) => {
+  const L = onLocalhost(baseUrl)
+  const owner = await newUser(browser, relay, 'hl-front-off', state)
+  const { page } = owner
+  await claimSite(page, owner.context, L)
+  await addItem(page, L, { title: 'Rain boots' })
+  await page.goto(L + '#/list/new')
+  await page.getByRole('textbox', { name: 'List name' }).fill('Garden')
+  await page.getByRole('button', { name: 'Create list' }).click()
+  await h1(page, 'Garden').waitFor()
+  const listUrl = page.url()
+
+  // Sharing from the wishlist's page does not put it on the front page; the switch says "your wishlist".
+  await page.goto(L + '#/list/main')
+  await h1(page, 'Your wishlist').waitFor()
+  await page.getByRole('button', { name: 'Share your wishlist' }).click()
+  await page.getByTestId('share-link').waitFor({ timeout: 20000 })
+  const front = page.getByRole('switch', { name: "Show on this site's front page" })
+  await front.waitFor()
+  await page.waitForTimeout(500)
+  assert.equal(await front.isChecked(), false)
+  await page.getByText(/Anyone who opens localhost:\d+ can see your wishlist, without a link\./).waitFor()
+
+  // Stopping says what it affects.
+  await page.getByRole('button', { name: 'Stop sharing' }).click()
+  const sheet = page.getByRole('dialog')
+  await sheet.getByText('Stops your wishlist and every list on it. You can share again with the same link.').waitFor()
+  await sheet.getByRole('button', { name: 'Stop sharing' }).click()
+  await page.getByRole('button', { name: 'Share again' }).waitFor({ timeout: 20000 })
+  assert.equal(await front.isChecked(), false)
+
+  // The list's page says why the list is not shared, and shares the wishlist again.
+  await page.goto(listUrl)
+  await h1(page, 'Garden').waitFor()
+  await page.getByText('You stopped sharing your wishlist, so this list is not shared either.').waitFor()
+  await axe(page, 'a list whose wishlist was stopped')
+  await page.getByRole('button', { name: 'Share your wishlist again' }).click()
+  await page.getByTestId('wishlist-link').waitFor({ timeout: 20000 })
+  assert.equal(await page.getByText('You stopped sharing your wishlist', { exact: false }).count(), 0)
+
+  assertNoProblems(owner.problems)
+  await owner.context.close()
 })

@@ -37,11 +37,11 @@ test('clock: givers with clocks an hour fast, an hour slow and a day fast agree 
   await addItem(page, baseUrl, { title: 'Clock lamp' })
   await page.goto(baseUrl + '#/list/new')
   await page.getByRole('textbox', { name: 'List name' }).fill('Clock test')
-  await page.getByRole('radio', { name: 'Picked' }).check()
+  await page.getByRole('radio', { name: 'Chosen' }).check()
   for (const t of ['Clock scarf', 'Clock lamp']) await page.getByRole('checkbox', { name: t }).check()
   await page.getByRole('button', { name: 'Create list' }).click()
   await (await ownLinkButton(page)).click()
-  const link = await page.getByRole('textbox', { name: 'Share link' }).inputValue()
+  const link = await page.getByRole('textbox', { name: 'Link on its own' }).inputValue()
 
   // An hour fast: its claim counts for everyone.
   const fast = await skewedUser(browser, relay, 'clock-fast', state, HOUR)
