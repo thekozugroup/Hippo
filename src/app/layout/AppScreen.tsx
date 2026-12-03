@@ -42,6 +42,11 @@ export interface AppScreenProps {
   width?: 'narrow' | 'wide'
   /** Busy state for the sheet (announced to assistive tech). */
   busy?: boolean
+  /**
+   * The name of the list or occasion this screen is about ("Christmas 2026"). When it names an
+   * occasion Hippo knows, the hippo wears something for it. Decorative only.
+   */
+  occasion?: string
   children: ReactNode
 }
 
