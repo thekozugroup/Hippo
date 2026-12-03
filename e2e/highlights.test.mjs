@@ -150,8 +150,11 @@ test('lists: a list shared from its page gives a working link to only its wishes
   // A new wish in the category joins the list for friends, without touching the list.
   await addInCategory(page, baseUrl, 'Lantern', 'Outdoors')
   await g.goto(link)
+  // The whole wishlist is still on screen until the route changes: wait for the list's own view.
+  await g.waitForURL(/#\/g\/[0-9a-f]+\/[0-9a-f]{32}$/)
+  await h1(g, 'Camping').waitFor({ timeout: 20000 })
   await g.getByRole('article', { name: 'Lantern' }).waitFor({ timeout: 20000 })
-  assert.equal(await articles(g).count(), 3)
+  await g.waitForFunction(() => document.querySelectorAll('article').length === 3)
 
   // Taken off the wishlist: its link no longer shows the whole wishlist, only a short state with
   // the way to it.

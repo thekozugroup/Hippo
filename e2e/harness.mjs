@@ -51,14 +51,24 @@ export function transitionDone(page) {
  * contrast on the frame it sees, and a half-faded line is not what people read.
  */
 export function animationsDone(page) {
-  return page.evaluate(() =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter((a) => a.timeline === document.timeline && a.effect?.getComputedTiming().iterations !== Infinity)
-        .map((a) => a.finished.catch(() => undefined)),
-    ),
-  )
+  // Under reduced motion every element has a near-zero transition on every property (base.css), so
+  // a change to an inherited value (the text colour, when the colour scheme changes) moves down the
+  // tree one element per frame: each child starts its own transition when its parent's ends. Wait
+  // until two frames in a row have no finite animation, not only for the ones running now.
+  return page.evaluate(async () => {
+    const frame = () => new Promise((r) => requestAnimationFrame(() => r()))
+    // Still playing: one that has finished but keeps its last frame (fill forwards) stays listed.
+    const live = () =>
+      document.getAnimations().filter((a) => a.timeline === document.timeline && a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity)
+    for (let quiet = 0, rounds = 0; quiet < 2 && rounds < 300; rounds++) {
+      const now = live()
+      if (now.length > 0) {
+        quiet = 0
+        await Promise.all(now.map((a) => a.finished.catch(() => undefined)))
+      } else quiet++
+      await frame()
+    }
+  })
 }
 
 /**
