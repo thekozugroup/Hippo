@@ -6,7 +6,7 @@
 
 import { DEFAULT_RELAYS } from '../config.ts'
 import { deriveAccountKeys, isAccountSecret } from '../account/keys.ts'
-import { acceptAccountEvent } from '../account/records.ts'
+import { acceptAccountEvent, accountSlot, SITE_ID } from '../account/records.ts'
 import { AccountError, changeRecoveryCode, ensureAccount, signInToAccount, accountSecret } from '../account/service.ts'
 import { getAccountState } from '../account/state.ts'
 import { HIPPO_KIND } from '../protocol/slots.ts'
@@ -147,7 +147,8 @@ export async function peekAccountSite(deps: CoreDeps, secret: string, timeoutMs 
   if (!isAccountSecret(secret)) return { kind: 'no-site' }
   const keys = deriveAccountKeys(secret)
   const relays = [...new Set([...(await ownerRelays(deps.db)), ...DEFAULT_RELAYS])].slice(0, 20)
-  const got = await collectEvents(deps.transports(relays), { kinds: [HIPPO_KIND], authors: [keys.pubkey], '#t': [keys.topic] }, timeoutMs)
+  // Only the `site` slot: the whole account can be thousands of events, more than a relay returns for one request.
+  const got = await collectEvents(deps.transports(relays), { kinds: [HIPPO_KIND], authors: [keys.pubkey], '#t': [keys.topic], '#d': [accountSlot(keys, 'site', SITE_ID)] }, timeoutMs)
   let best: { createdAt: number; site: SiteKey | null } | null = null
   for (const raw of got.events) {
     const a = acceptAccountEvent(raw, keys, deps.now())

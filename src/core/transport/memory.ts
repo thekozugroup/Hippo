@@ -5,7 +5,7 @@ import { matchFilter } from 'nostr-tools/filter'
 import { verifyEvent } from 'nostr-tools/pure'
 import { sanitizeEvent } from '../protocol/receive.ts'
 import { RelayStore } from './relay-store.ts'
-import type { EoseInfo, Filter, NostrEvent, PublishResult, Transport, Unsubscribe } from './types.ts'
+import type { EoseInfo, Filter, NostrEvent, PublishResult, ReadOptions, Transport, Unsubscribe } from './types.ts'
 
 interface Sub {
   filter: Filter
@@ -65,7 +65,8 @@ export class MemoryTransport implements Transport {
     return { ok, relays: [{ relay: this.name, ok, message: outcome }] }
   }
 
-  subscribe(filter: Filter, onEvent: (e: NostrEvent) => void, onEose?: (info: EoseInfo) => void): Unsubscribe {
+  /** The store returns everything at once (no cap), so a read (`read`) needs no paging and its answer is complete. */
+  subscribe(filter: Filter, onEvent: (e: NostrEvent) => void, onEose?: (info: EoseInfo) => void, read?: ReadOptions): Unsubscribe {
     this.filterLog.push(structuredClone(filter))
     let active = true
     // Deliver asynchronously, like a socket would, so callers never re-enter.
@@ -81,7 +82,7 @@ export class MemoryTransport implements Transport {
       const stored = this.network.store.query(filter).reverse()
       for (const e of stored) onEvent(e)
       const oldest = stored.reduce<number | undefined>((m, e) => (m === undefined || e.created_at < m ? e.created_at : m), undefined)
-      onEose?.({ relaysReached: 1, relaysAnswered: 1, relaysTotal: 1, answers: [{ relay: this.name, ids: new Set(stored.map((e) => e.id)), ...(oldest !== undefined ? { oldest } : {}) }] })
+      onEose?.({ relaysReached: 1, relaysAnswered: 1, relaysTotal: 1, answers: [{ relay: this.name, ids: new Set(stored.map((e) => e.id)), ...(oldest !== undefined ? { oldest } : {}), ...(read ? { complete: true } : {}) }] })
     })
     const detach = this.offline ? () => undefined : this.network.attach(sub)
     const unsubscribe = (): void => {

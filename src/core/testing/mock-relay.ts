@@ -2,10 +2,12 @@
 // Node only. Supports EVENT/REQ/CLOSE with OK/EOSE/CLOSED/NOTICE replies,
 // signature checks, replaceable and addressable replacement, NIP-40
 // expiration and the filter fields kinds, authors, ids, #<tag>, since,
-// until and limit.
+// until and limit. Like real relays it can cap how many events one request
+// returns (NIP-11 `max_limit`), sending the newest.
 //
 // Run standalone (e.g. from Playwright's webServer):
 //   node src/core/testing/mock-relay.ts            # port from MOCK_RELAY_PORT or 7447
+//   MOCK_RELAY_MAX_LIMIT=100 node src/core/testing/mock-relay.ts   # cap answers at 100 events
 // It prints `mock relay listening on ws://127.0.0.1:<port>` once ready.
 
 import { WebSocketServer, type WebSocket } from 'ws'
@@ -31,7 +33,16 @@ export interface MockRelay {
   speak(): void
   /** Delays every answer by `ms` (0: answer at once), keeping their order on each connection. For timing tests. */
   setLatency(ms: number): void
+  /** Caps every answer at `max` events per filter, the newest first (like a relay's NIP-11 `max_limit`); undefined: no cap. */
+  setMaxLimit(max: number | undefined): void
+  /** Simulates a broken relay that ignores `until` in requests, so asking for an older page returns the same newest page. */
+  setIgnoreUntil(on: boolean): void
   close(): Promise<void>
+}
+
+export interface MockRelayOptions {
+  /** As `setMaxLimit`. */
+  maxLimit?: number
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -51,7 +62,11 @@ function toFilter(v: unknown): Filter | null {
   return isRecord(v) ? (v as Filter) : null
 }
 
-export function startMockRelay(port = 0): Promise<MockRelay> {
+function validCap(max: number | undefined): number | undefined {
+  return max !== undefined && Number.isSafeInteger(max) && max > 0 ? max : undefined
+}
+
+export function startMockRelay(port = 0, options: MockRelayOptions = {}): Promise<MockRelay> {
   const store = new RelayStore()
   const filters: Filter[] = []
   const subs = new Map<WebSocket, Map<string, Filter[]>>()
@@ -75,6 +90,15 @@ export function startMockRelay(port = 0): Promise<MockRelay> {
 
   let paused = false
   let silent = false
+  let maxLimit = validCap(options.maxLimit)
+  let ignoreUntil = false
+  /** The filter as this relay runs it: its cap applied, and `until` dropped when it ignores that. */
+  const asRun = (f: Filter): Filter => {
+    const out: Filter = { ...f }
+    if (ignoreUntil) delete out.until
+    if (maxLimit !== undefined) out.limit = Math.min(out.limit ?? maxLimit, maxLimit)
+    return out
+  }
   wss.on('connection', (ws) => {
     if (paused) {
       ws.terminate()
@@ -139,7 +163,7 @@ export function startMockRelay(port = 0): Promise<MockRelay> {
         subs.get(ws)?.set(subId, valid)
         const seen = new Set<string>()
         for (const f of valid) {
-          for (const e of store.query(f)) {
+          for (const e of store.query(asRun(f))) {
             if (seen.has(e.id)) continue
             seen.add(e.id)
             send(ws, ['EVENT', subId, e])
@@ -185,6 +209,12 @@ export function startMockRelay(port = 0): Promise<MockRelay> {
         setLatency: (ms: number) => {
           latency = Number.isFinite(ms) && ms > 0 ? ms : 0
         },
+        setMaxLimit: (max: number | undefined) => {
+          maxLimit = validCap(max)
+        },
+        setIgnoreUntil: (on: boolean) => {
+          ignoreUntil = on
+        },
         close: () =>
           new Promise<void>((done) => {
             for (const client of wss.clients) client.terminate()
@@ -205,7 +235,8 @@ const isMain =
 
 if (isMain) {
   const port = Number(process.env.MOCK_RELAY_PORT ?? 7447)
-  void startMockRelay(port).then((relay) => {
+  const maxLimit = process.env.MOCK_RELAY_MAX_LIMIT === undefined ? undefined : Number(process.env.MOCK_RELAY_MAX_LIMIT)
+  void startMockRelay(port, maxLimit === undefined ? {} : { maxLimit }).then((relay) => {
     console.log(`mock relay listening on ${relay.url}`)
     const stop = (): void => {
       void relay.close().then(() => process.exit(0))

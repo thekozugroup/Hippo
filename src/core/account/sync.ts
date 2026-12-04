@@ -30,8 +30,7 @@ import { primeOwnerCache, retiredRecordFor } from '../services/owner-lists.ts'
 import { reconcileLists } from '../services/list-rules.ts'
 import { isOwnListIdentity } from '../services/ownership.ts'
 import { collectEvents } from '../transport/collect.ts'
-import type { RelayAnswer } from '../transport/types.ts'
-import type { NostrEvent, Transport, Unsubscribe } from '../transport/types.ts'
+import { PAGE_FLOOR, type NostrEvent, type RelayAnswer, type Transport, type Unsubscribe } from '../transport/types.ts'
 import { deriveAccountKeys, type AccountKeys } from './keys.ts'
 import {
   acceptAccountEvent,
@@ -94,10 +93,11 @@ const TOMBSTONE_KEEP_MS = 2 * 365 * DAY_MS
 const DEFAULT_FETCH_TIMEOUT_MS = 8000
 const PUBLISH_BATCH = 4
 /**
- * A relay that sent fewer events than this sent all it holds. From this many on, it may have capped
- * its answer to the newest ones (relays cap at 100 or more), so it is only judged on newer events.
+ * A relay that sent fewer events than this for one request sent all it holds. From this many on it
+ * may have capped its answer to the newest ones (relays cap at 100 or more). A paged read asks such a
+ * relay for older pages; this only matters for an answer that does not say whether it is complete.
  */
-const RELAY_CAP_FLOOR = 100
+const RELAY_CAP_FLOOR = PAGE_FLOOR
 /** How many thin fetches in a row the engine retries on the timer, before it waits for the next start, resume or connection. */
 const THIN_RETRIES = 3
 /**
@@ -125,6 +125,19 @@ export function fetchQuorum(total: number): number {
 }
 
 /**
+ * Whether a server's answer shows everything it holds from `createdAt` on, so a slot of that time it
+ * did not send is one it lacks. A paged read says whether the server sent all it holds. When paging
+ * stopped early (a bound, the time limit, a server that ignores `until`), or the transport did not
+ * page and the server sent `RELAY_CAP_FLOOR` events or more, only what is newer than the oldest event
+ * it sent is known: servers send the newest first.
+ */
+export function answerCovers(a: RelayAnswer, createdAt: number): boolean {
+  if (a.complete === true) return true
+  if (a.complete === undefined && a.ids.size < RELAY_CAP_FLOOR) return true
+  return a.oldest !== undefined && createdAt > a.oldest
+}
+
+/**
  * Slots whose newest event some sync server lacks, although that server answered and holds records
  * of this account. A record counts as sent once any one server accepted it, so servers can hold
  * different parts; a device that reaches only some of them would miss the rest. These slots are
@@ -137,8 +150,7 @@ export function thinSlots(bySlot: ReadonlyMap<string, AcceptedAccountEvent>, ans
   if (judges.length < 2) return thin
   for (const a of bySlot.values()) {
     for (const j of judges) {
-      if (j.ids.has(a.id)) continue
-      if (j.ids.size >= RELAY_CAP_FLOOR && !(j.oldest !== undefined && a.createdAt > j.oldest)) continue
+      if (j.ids.has(a.id) || !answerCovers(j, a.createdAt)) continue
       thin.add(a.d)
       break
     }
@@ -477,6 +489,12 @@ interface MergeInput {
   bySlot: Map<string, AcceptedAccountEvent>
   initial: boolean
   full: boolean
+  /**
+   * In a full fetch: whether every server that answered would have sent a slot whose newest event
+   * has this `created_at` (`answerCovers`). A slot the fetch did not return counts as lost only then.
+   * Absent: the fetch returned everything the servers hold.
+   */
+  covers?: (createdAt: number) => boolean
   /** Slots some sync server lacks (`thinSlots`): sent again, unless this device did so lately. */
   thin?: ReadonlySet<string>
   /** The person asked for the check: send thin slots again whenever they were last sent. */
@@ -584,7 +602,7 @@ async function mergePass(deps: Pick<CoreDeps, 'db' | 'now'>, m: MergeInput): Pro
     let resent = 0
     for (const row of rows.values()) {
       if (row.pending || row.refused) continue
-      const lost = m.full && !m.bySlot.has(row.d)
+      const lost = m.full && !m.bySlot.has(row.d) && (m.covers?.(row.createdAt ?? 0) ?? true)
       const expiring = row.expiresAt !== undefined && row.expiresAt * 1000 - now < REFRESH_BEFORE_EXPIRY * 1000
       const keepTombstone = !row.del || now - row.del[0] < TOMBSTONE_KEEP_MS
       if (!keepTombstone) continue
@@ -657,6 +675,8 @@ export async function runAccountSync(deps: CoreDeps, options: RunOptions = {}): 
   // Half of the sync servers answered: only then does a fetch count as having heard the account.
   let enough = false
   let answers: readonly RelayAnswer[] = []
+  // The fetch dropped events at its bounds: what it did not return says nothing.
+  let truncated = false
   let servers: { answered: number; total: number } | undefined
   const mode = options.fetch ?? 'auto'
   const fullDue = st.lastFullAt === undefined || startedAt - st.lastFullAt > FULL_FETCH_EVERY_MS
@@ -673,6 +693,7 @@ export async function runAccountSync(deps: CoreDeps, options: RunOptions = {}): 
     answered = got.answered
     enough = got.answered && got.relaysAnswered >= fetchQuorum(got.relaysTotal)
     answers = got.answers
+    truncated = got.truncated
     servers = { answered: got.relaysAnswered, total: got.relaysTotal }
   }
   const thinFetch = fetched && answered && !enough
@@ -686,7 +707,9 @@ export async function runAccountSync(deps: CoreDeps, options: RunOptions = {}): 
     return outcome({ state: 'replaced', pending: false, applied: 0, published: 0 })
   }
   const thin = full && enough ? thinSlots(bySlot, answers) : undefined
-  const { applied, primeLists } = await mergePass(deps, { keys, device, bySlot, initial: st.needsMerge === true, full: full && answered, ...(thin ? { thin, thinNow: mode === 'full' } : {}) })
+  // A slot the full fetch did not return is lost only if every server that answered would have sent it.
+  const covers = truncated ? () => false : answers.length > 0 ? (createdAt: number) => answers.every((a) => answerCovers(a, createdAt)) : undefined
+  const { applied, primeLists } = await mergePass(deps, { keys, device, bySlot, initial: st.needsMerge === true, full: full && answered, ...(covers ? { covers } : {}), ...(thin ? { thin, thinNow: mode === 'full' } : {}) })
   // Wishes, categories or rules came from another device: lists with rules follow. What this
   // changes is a local change, stamped and sent by the next pass (two devices agree, so it settles).
   if (applied > 0 && (await reconcileLists(deps.db, deps.now())).length > 0) await mergePass(deps, { keys, device, bySlot: new Map(), initial: false, full: false })

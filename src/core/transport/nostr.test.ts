@@ -13,6 +13,7 @@ import type { CoreDeps } from '../services/deps.ts'
 import { createItem } from '../services/wishlist.ts'
 import { startMockRelay, type MockRelay } from '../testing/mock-relay.ts'
 import { waitFor } from '../testing/fixtures.ts'
+import { collectEvents } from './collect.ts'
 import { NostrTransport, createNostrTransportProvider } from './nostr.ts'
 import type { EoseInfo, NostrEvent } from './types.ts'
 
@@ -37,6 +38,8 @@ afterAll(async () => {
 afterEach(() => {
   for (const t of transports.splice(0)) t.close()
   relay.clear()
+  relay.setMaxLimit(undefined)
+  relay.setIgnoreUntil(false)
 })
 
 function transport(relays: string[]): NostrTransport {
@@ -139,6 +142,94 @@ describe('NostrTransport against the mock relay', () => {
     } finally {
       await second.close()
     }
+  })
+
+  /** The requests for topic-a the relay received since `from` (the count of filters before). */
+  const topicRequests = (r: MockRelay, from: number) => r.filters.slice(from).filter((f) => f['#t']?.[0] === 'topic-a')
+
+  /** `n` events in one topic, a few per second (fewer than a page shares one `created_at`), published to every given transport's relays. */
+  async function publishMany(t: NostrTransport, n: number, start = 10_000): Promise<NostrEvent[]> {
+    const out = Array.from({ length: n }, (_, i) => event(`slot-${i}`, start + Math.floor(i / 3)))
+    for (let i = 0; i < out.length; i += 25) {
+      const results = await Promise.all(out.slice(i, i + 25).map((e) => t.publish(e)))
+      expect(results.every((r) => r.ok)).toBe(true)
+    }
+    return out
+  }
+
+  it('pages past a relay that caps its answers, until it has sent everything', async () => {
+    const second = await startMockRelay(0, { maxLimit: 500 })
+    try {
+      relay.setMaxLimit(100)
+      const t = transport([relay.url, second.url])
+      const all = await publishMany(t, 260)
+      const ids = all.map((e) => e.id).sort()
+      const from = relay.filters.length
+      const got = await collectEvents(t, { kinds: [30078], '#t': ['topic-a'] }, 2000)
+      expect(got.events.map((e) => e.id).sort()).toEqual(ids)
+      expect(got.truncated).toBe(false)
+      const by = new Map(got.answers.map((a) => [a.relay, a]))
+      for (const url of [relay.url, second.url]) {
+        expect(by.get(url)).toMatchObject({ complete: true, oldest: 10_000 })
+        expect([...(by.get(url)?.ids ?? [])].sort()).toEqual(ids)
+      }
+      // The capped relay was asked for older pages, each from the oldest event it had sent.
+      const pages = topicRequests(relay, from)
+      expect(pages.length).toBeGreaterThanOrEqual(3)
+      expect(pages[0]?.until).toBeUndefined()
+      expect(pages.slice(1).every((f) => typeof f.until === 'number')).toBe(true)
+      // `fetch` reads the same way.
+      expect((await t.fetch({ kinds: [30078], '#t': ['topic-a'] })).map((e) => e.id).sort()).toEqual(ids)
+    } finally {
+      await second.close()
+    }
+  })
+
+  it('stops paging a relay that repeats the same page, and says its answer is incomplete', async () => {
+    relay.setMaxLimit(100)
+    relay.setIgnoreUntil(true)
+    const t = transport([relay.url])
+    const all = await publishMany(t, 250)
+    const from = relay.filters.length
+    const started = Date.now()
+    const got = await collectEvents(t, { kinds: [30078], '#t': ['topic-a'] }, 2000)
+    expect(Date.now() - started).toBeLessThan(1500)
+    expect(got.events).toHaveLength(100)
+    const newest = all.slice(-100).map((e) => e.id).sort()
+    expect(got.events.map((e) => e.id).sort()).toEqual(newest)
+    expect(got.answers).toHaveLength(1)
+    expect(got.answers[0]).toMatchObject({ relay: relay.url, complete: false, oldest: all[150]?.created_at })
+    expect(topicRequests(relay, from)).toHaveLength(2)
+  })
+
+  it('stops paging at the caller bound', async () => {
+    relay.setMaxLimit(100)
+    const t = transport([relay.url])
+    await publishMany(t, 260)
+    const from = relay.filters.length
+    const got = await collectEvents(t, { kinds: [30078], '#t': ['topic-a'] }, 2000, 150)
+    expect(got.events).toHaveLength(150)
+    expect(got.truncated).toBe(true)
+    expect(got.answers[0]?.complete).toBe(false)
+    expect(topicRequests(relay, from)).toHaveLength(2)
+  })
+
+  it('does not page a live subscription', async () => {
+    relay.setMaxLimit(100)
+    const t = transport([relay.url])
+    await publishMany(t, 150)
+    const from = relay.filters.length
+    const seen: string[] = []
+    let eose: EoseInfo | undefined
+    const unsub = t.subscribe({ kinds: [30078], '#t': ['topic-a'] }, (e) => seen.push(e.id), (info) => (eose = info))
+    await waitFor(() => eose !== undefined)
+    expect(seen).toHaveLength(100)
+    expect(eose?.answers?.[0]?.complete).toBeUndefined()
+    expect(topicRequests(relay, from)).toHaveLength(1)
+    // Still live after its EOSE.
+    await t.publish(event('slot-live', 20_000))
+    await waitFor(() => seen.length === 101)
+    unsub()
   })
 
   it('tolerates a dead relay in the list', async () => {

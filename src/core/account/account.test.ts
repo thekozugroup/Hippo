@@ -21,7 +21,7 @@ import { createTransfer, fetchTransfer, receiveTransfer } from '../services/tran
 import { createCategory, createItem, deleteItem, getItem, listItems, mergeItemEdit, updateItem } from '../services/wishlist.ts'
 import { flush, testClock, testDevice, waitFor, type TestClock, type TestDevice } from '../testing/fixtures.ts'
 import { MemoryNetwork, MemoryTransport } from '../transport/memory.ts'
-import type { EoseInfo, Filter, NostrEvent, PublishResult, RelayAnswer, Transport, Unsubscribe } from '../transport/types.ts'
+import type { EoseInfo, Filter, NostrEvent, PublishResult, ReadOptions, RelayAnswer, Transport, Unsubscribe } from '../transport/types.ts'
 import type { CoreDeps } from '../services/deps.ts'
 import { isTransferError } from '../protocol/transfer.ts'
 import { deriveAccountKeys, generateAccountSecret } from './keys.ts'
@@ -801,7 +801,7 @@ class Servers implements Transport {
     return { ok: relays.some((r) => r.ok), relays }
   }
 
-  subscribe(filter: Filter, onEvent: (e: NostrEvent) => void, onEose?: (info: EoseInfo) => void): Unsubscribe {
+  subscribe(filter: Filter, onEvent: (e: NostrEvent) => void, onEose?: (info: EoseInfo) => void, read?: ReadOptions): Unsubscribe {
     const up = this.members.filter((m) => !m.down)
     const seen = new Set<string>()
     const answers: RelayAnswer[] = []
@@ -817,6 +817,7 @@ class Servers implements Transport {
           answers.push(...(info.answers ?? []))
           if (answers.length === up.length) onEose?.({ relaysReached: up.length, relaysAnswered: up.length, relaysTotal: this.members.length, answers })
         },
+        read,
       ),
     )
     if (up.length === 0) queueMicrotask(() => onEose?.({ relaysReached: 0, relaysAnswered: 0, relaysTotal: this.members.length, answers: [] }))
@@ -1048,6 +1049,10 @@ describe('sync servers that hold different parts of an account', () => {
     const many = new Set(Array.from({ length: 100 }, (_, i) => `x${i}`))
     expect([...thinSlots(bySlot, [all, { relay: 'capped', ids: many, oldest: 150 }])].sort()).toEqual(['s2', 's3'])
     expect([...thinSlots(bySlot, [all, { relay: 'capped', ids: many, oldest: 300 }])]).toEqual([])
+    // A paged answer that reached the end is judged on everything, however many events it holds.
+    expect([...thinSlots(bySlot, [all, { relay: 'paged', ids: many, oldest: 300, complete: true }])].sort()).toEqual(['s1', 's2', 's3'])
+    // One whose paging stopped early is judged only on what is newer than its oldest event, however few it holds.
+    expect([...thinSlots(bySlot, [all, { relay: 'stopped', ids: new Set(['x']), oldest: 250, complete: false }])]).toEqual(['s3'])
   })
 
   it('the engine retries a thin fetch a few times, then waits', async () => {
