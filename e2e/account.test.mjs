@@ -93,7 +93,15 @@ test('account: set up on one origin, sign in on another with the recovery code, 
     await a.page.waitForTimeout(350)
   }
   await a.page.getByRole('button', { name: 'Check now' }).click()
-  await a.page.getByRole('status').filter({ hasText: /\d of \d sync servers answered\. Nothing new\./ }).first().waitFor({ timeout: 20000 })
+  // (What follows the count depends on whether this pass is the one that sends "recovery code saved".)
+  await a.page
+    .getByRole('status')
+    .filter({ hasText: /1 of 1 sync servers answered\. (Nothing new\.|\d changes? sent\.)/ })
+    .first()
+    .waitFor({ timeout: 20000 })
+    .catch(async (e) => {
+      throw new Error(`Check now said: ${JSON.stringify(await a.page.getByRole('status').allInnerTexts())}`, { cause: e })
+    })
   await a.page.locator('.toast').first().waitFor({ state: 'detached', timeout: 12000 }).catch(() => undefined)
   await shots(a.page, 'settings-account', '#set-account')
 
