@@ -32,9 +32,9 @@ export function resumeAccountRuntime(): void {
   retry?.resume()
 }
 
-/** One pass now (after signing in, or "Try again"). */
-export function syncAccountNow(): Promise<SyncOutcome> | undefined {
-  return engine?.syncNow()
+/** One pass now (after signing in, or "Try again"). `full` asks the sync servers for everything ("Check now"). */
+export function syncAccountNow(fetch: 'auto' | 'full' = 'auto'): Promise<SyncOutcome> | undefined {
+  return engine?.syncNow(fetch)
 }
 
 export function accountEngine(): AccountSync | null {

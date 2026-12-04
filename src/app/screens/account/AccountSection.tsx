@@ -5,7 +5,7 @@
 import { useState, useSyncExternalStore } from 'react'
 import { useLocation } from 'wouter'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { KeyRound, Link2, LogIn, LogOut, RefreshCw, Smartphone } from 'lucide-react'
+import { KeyRound, Link2, LogIn, LogOut, RefreshCw, RotateCw, Smartphone } from 'lucide-react'
 import { BottomSheet, Button, LinkButton, Switch } from '../../../ui/index.ts'
 import { accountSummary, changeRecoveryCode, setAccountSync, signOutOfAccount } from '../../../core/account/service.ts'
 import { useCore } from '../../core/context.ts'
@@ -13,7 +13,7 @@ import { useNotify } from '../../core/notify.ts'
 import { startAccountSync } from '../../core/account.ts'
 import { accountEngine, syncAccountNow, type AccountSyncStatus } from '../../core/account-runtime.ts'
 import { writeSetupHint } from '../../core/setupHint.ts'
-import { statusLine } from './account-text.ts'
+import { checkResultText, statusLine } from './account-text.ts'
 import { useHasSiteKey } from '../../owner/site-owner.ts'
 import './account.css'
 
@@ -35,7 +35,7 @@ export function AccountSection() {
   const isOwner = useHasSiteKey() === true
   const live = useEngineStatus()
   const [sheet, setSheet] = useState<'none' | 'change' | 'signout'>('none')
-  const [busy, setBusy] = useState<'none' | 'change' | 'keep' | 'remove' | 'sync'>('none')
+  const [busy, setBusy] = useState<'none' | 'change' | 'keep' | 'remove' | 'sync' | 'check'>('none')
 
   if (!summary) return <section className="app-stack" aria-busy="true" aria-label="Your devices" />
 
@@ -75,6 +75,20 @@ export function AccountSection() {
       }
     } catch {
       notify('Could not change this setting. Please try again.')
+    } finally {
+      setBusy('none')
+    }
+  }
+
+  // Asks every sync server for everything, and says how many answered: the way to find out why a
+  // device shows less than another.
+  const check = async () => {
+    setBusy('check')
+    try {
+      await startAccountSync(core)
+      notify(checkResultText(await syncAccountNow('full')))
+    } catch {
+      notify('Checking did not work. Please try again.')
     } finally {
       setBusy('none')
     }
@@ -130,6 +144,13 @@ export function AccountSection() {
         </div>
       ) : (
         <>
+          {summary.phase === 'on' ? (
+            <div>
+              <Button variant="ghost" size="md" icon={<RotateCw />} loading={busy === 'check'} onClick={() => void check()}>
+                Check now
+              </Button>
+            </div>
+          ) : null}
           {summary.recoverySavedAt === undefined ? (
             <p className="app-note app-note--warning">Save your recovery code. Without it, no new device can sign in if you lose this one.</p>
           ) : null}

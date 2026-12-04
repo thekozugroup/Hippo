@@ -86,6 +86,10 @@ test('account: set up on one origin, sign in on another with the recovery code, 
   // Settings shows the state in plain words.
   await a.page.goto(baseUrl + '#/settings')
   await a.page.getByTestId('account-status').getByText(/^Up to date\./).waitFor({ timeout: 20000 })
+  // "Check now" asks the sync servers for everything and says how many answered.
+  await a.page.getByRole('button', { name: 'Check now' }).click()
+  await a.page.getByRole('status').filter({ hasText: /\d of \d sync servers answered\. Nothing new\./ }).first().waitFor({ timeout: 20000 })
+  await a.page.locator('.toast').first().waitFor({ state: 'detached', timeout: 12000 }).catch(() => undefined)
   await shots(a.page, 'settings-account', '#set-account')
 
   // Another origin: a separate browser storage. First run, then "I already use Hippo".

@@ -3,7 +3,7 @@
 import { SimplePool } from 'nostr-tools/pool'
 import { normalizeURL } from 'nostr-tools/utils'
 import { LIMITS } from '../model/limits.ts'
-import type { EoseInfo, Filter, NostrEvent, PublishResult, RelayResult, Transport, TransportProvider, Unsubscribe } from './types.ts'
+import type { EoseInfo, Filter, NostrEvent, PublishResult, RelayAnswer, RelayResult, Transport, TransportProvider, Unsubscribe } from './types.ts'
 
 export interface NostrTransportOptions {
   /** Share one pool (and its sockets) between transports for different relay sets. */
@@ -88,13 +88,30 @@ export class NostrTransport implements Transport {
     const settled = new Set<string>()
     const subs: { close: (reason?: string) => void }[] = []
     const seen = new Set<string>()
+    // What each relay sent before it settled; nothing is recorded after that, so a subscription
+    // that stays open for live events does not grow.
+    const sent = new Map<string, { ids: Set<string>; oldest?: number }>()
+    const note = (url: string, e: NostrEvent): void => {
+      if (eosed || settled.has(url)) return
+      let s = sent.get(url)
+      if (!s) sent.set(url, (s = { ids: new Set() }))
+      if (s.ids.size >= LIMITS.eventsPerFetch) return
+      s.ids.add(e.id)
+      if (s.oldest === undefined || e.created_at < s.oldest) s.oldest = e.created_at
+    }
     const fireEose = (): void => {
       if (eosed || closed) return
       eosed = true
       clearTimeout(guard)
-      onEose?.({ ...this.connectionInfo(), relaysAnswered: answered.size })
+      const answers: RelayAnswer[] = [...answered].map((relay) => {
+        const s = sent.get(relay)
+        return { relay, ids: s?.ids ?? new Set<string>(), ...(s?.oldest !== undefined ? { oldest: s.oldest } : {}) }
+      })
+      sent.clear()
+      onEose?.({ ...this.connectionInfo(), relaysAnswered: answered.size, answers })
     }
     const settle = (url: string, didAnswer: boolean): void => {
+      if (settled.has(url)) return
       if (didAnswer) answered.add(url)
       settled.add(url)
       if (settled.size >= this.relays.length) fireEose()
@@ -115,7 +132,9 @@ export class NostrTransport implements Transport {
             // Only a real EOSE counts as an answer: the library's own timeout is pushed past ours.
             eoseTimeout: this.eoseTimeoutMs + 60_000,
             onevent: (e) => {
-              if (closed || seen.has(e.id)) return
+              if (closed) return
+              note(url, e)
+              if (seen.has(e.id)) return
               if (seen.size < LIMITS.eventsPerFetch) seen.add(e.id)
               onEvent(e)
             },

@@ -78,8 +78,10 @@ export class MemoryTransport implements Transport {
     }
     queueMicrotask(() => {
       if (!active || this.offline) return
-      for (const e of this.network.store.query(filter).reverse()) onEvent(e)
-      onEose?.({ relaysReached: 1, relaysAnswered: 1, relaysTotal: 1 })
+      const stored = this.network.store.query(filter).reverse()
+      for (const e of stored) onEvent(e)
+      const oldest = stored.reduce<number | undefined>((m, e) => (m === undefined || e.created_at < m ? e.created_at : m), undefined)
+      onEose?.({ relaysReached: 1, relaysAnswered: 1, relaysTotal: 1, answers: [{ relay: this.name, ids: new Set(stored.map((e) => e.id)), ...(oldest !== undefined ? { oldest } : {}) }] })
     })
     const detach = this.offline ? () => undefined : this.network.attach(sub)
     const unsubscribe = (): void => {

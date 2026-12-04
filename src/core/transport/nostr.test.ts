@@ -68,7 +68,7 @@ describe('NostrTransport against the mock relay', () => {
     let eose: EoseInfo | undefined
     const unsub = t.subscribe({ kinds: [30078], '#t': ['topic-a'] }, (e) => seen.push(e.id), (info) => (eose = info))
     await waitFor(() => eose !== undefined)
-    expect(eose).toEqual({ relaysReached: 1, relaysAnswered: 1, relaysTotal: 1 })
+    expect(eose).toMatchObject({ relaysReached: 1, relaysAnswered: 1, relaysTotal: 1 })
     expect(seen).toEqual([stored.id])
     const live = event('slot-2', 1001)
     await t.publish(live)
@@ -115,6 +115,32 @@ describe('NostrTransport against the mock relay', () => {
     expect(relay.events).toHaveLength(0)
   })
 
+  it('says what each relay sent before its EOSE, and nothing after', async () => {
+    const second = await startMockRelay()
+    try {
+      const both = transport([relay.url, second.url])
+      const onlyFirst = transport([relay.url])
+      const e1 = event('slot-1', 1000)
+      const e2 = event('slot-2', 2000)
+      await both.publish(e1)
+      await onlyFirst.publish(e2)
+      let eose: EoseInfo | undefined
+      const unsub = both.subscribe({ kinds: [30078], '#t': ['topic-a'] }, () => undefined, (info) => (eose = info))
+      await waitFor(() => eose !== undefined)
+      const by = new Map((eose?.answers ?? []).map((a) => [a.relay, a]))
+      expect([...(by.get(relay.url)?.ids ?? [])].sort()).toEqual([e1.id, e2.id].sort())
+      expect(by.get(relay.url)?.oldest).toBe(1000)
+      expect([...(by.get(second.url)?.ids ?? [])]).toEqual([e1.id])
+      // A live event after EOSE is not added to an answer.
+      await both.publish(event('slot-3', 3000))
+      await new Promise((r) => setTimeout(r, 50))
+      expect(by.get(second.url)?.ids.size).toBe(1)
+      unsub()
+    } finally {
+      await second.close()
+    }
+  })
+
   it('tolerates a dead relay in the list', async () => {
     const t = transport([DEAD, relay.url])
     const e = event('slot', 1000)
@@ -129,7 +155,7 @@ describe('NostrTransport against the mock relay', () => {
     let eose: EoseInfo | undefined
     const unsub = t.subscribe({ '#d': ['slot'] }, () => undefined, (info) => (eose = info))
     await waitFor(() => eose !== undefined)
-    expect(eose).toEqual({ relaysReached: 1, relaysAnswered: 1, relaysTotal: 2 })
+    expect(eose).toMatchObject({ relaysReached: 1, relaysAnswered: 1, relaysTotal: 2 })
     unsub()
   })
 
@@ -140,7 +166,7 @@ describe('NostrTransport against the mock relay', () => {
       let eose: EoseInfo | undefined
       const unsub = t.subscribe({ '#d': ['slot'] }, () => undefined, (info) => (eose = info))
       await waitFor(() => eose !== undefined, 5000)
-      expect(eose).toEqual({ relaysReached: 1, relaysAnswered: 0, relaysTotal: 1 })
+      expect(eose).toEqual({ relaysReached: 1, relaysAnswered: 0, relaysTotal: 1, answers: [] })
       unsub()
     } finally {
       relay.speak()

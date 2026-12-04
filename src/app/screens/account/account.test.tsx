@@ -5,7 +5,7 @@ import { accountSummary, ensureAccount, markRecoveryCodeSaved } from '../../../c
 import { formatRecoveryCode, parseRecoveryCode, recoveryWords } from '../../../core/account/recovery-code.ts'
 import { getAccountState } from '../../../core/account/state.ts'
 import { App } from '../../App.tsx'
-import { codeProblemText, recoveryFileText, statusLine } from './account-text.ts'
+import { checkResultText, codeProblemText, recoveryFileText, statusLine } from './account-text.ts'
 import { applySiteOverrideFromUrl, builtSiteAddress, movedSiteFor, SITE_TEST_STORAGE_KEY } from './address.ts'
 
 // The engine is exercised in src/core; here every screen only needs to ask for it.
@@ -31,6 +31,16 @@ describe('account wording', () => {
     }
     const words = recoveryWords('00112233445566778899aabbccddeeff')
     expect(recoveryFileText(words, 'https://hippo.example/')).toContain(' 1. ' + words[0])
+  })
+
+  it('says what a check found, with the number of sync servers that answered', () => {
+    const base = { state: 'ok' as const, pending: false, applied: 0, published: 0 }
+    expect(checkResultText({ ...base, servers: { answered: 6, total: 6 } })).toBe('6 of 6 sync servers answered. Nothing new.')
+    expect(checkResultText({ ...base, applied: 2, published: 1, servers: { answered: 5, total: 6 } })).toBe('5 of 6 sync servers answered. 2 changes came in. 1 record sent again.')
+    expect(checkResultText({ ...base, thin: true, servers: { answered: 1, total: 6 } })).toBe('Only 1 of 6 sync servers answered. Try again in a moment.')
+    expect(checkResultText({ ...base, state: 'offline', pending: true, servers: { answered: 0, total: 6 } })).toBe('No sync server answered. Check your connection and try again.')
+    expect(checkResultText({ ...base, state: 'pending', pending: true, servers: { answered: 6, total: 6 } })).toBe('6 of 6 sync servers answered. Some changes are still waiting to be sent.')
+    expect(checkResultText(undefined)).toBe('Sync is off on this device.')
   })
 
   it('finds a moved site by origin, and takes the test stand-in only on loopback', () => {

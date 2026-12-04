@@ -29,6 +29,16 @@ export interface EoseInfo {
   /** Relays that answered the request (sent EOSE). Zero means nothing was heard, even if sockets are open. */
   relaysAnswered: number
   relaysTotal: number
+  /** What each relay that answered sent before its EOSE, so a caller can tell which relay lacks an event. */
+  answers?: readonly RelayAnswer[]
+}
+
+/** One relay's answer to a request: the ids it sent before its EOSE, as the relay claims them (unverified). */
+export interface RelayAnswer {
+  relay: string
+  ids: ReadonlySet<string>
+  /** The lowest `created_at` among them. A relay that caps its answers sends the newest, so nothing is known below this. */
+  oldest?: number
 }
 
 /** PROTOCOL.md section 7. Implementations never throw for a single relay failure. */

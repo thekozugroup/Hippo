@@ -20,14 +20,16 @@ import type { SharedList } from '../model/types.ts'
 import { createTransfer, fetchTransfer, receiveTransfer } from '../services/transfer.ts'
 import { createCategory, createItem, deleteItem, getItem, listItems, mergeItemEdit, updateItem } from '../services/wishlist.ts'
 import { flush, testClock, testDevice, waitFor, type TestClock, type TestDevice } from '../testing/fixtures.ts'
-import { MemoryNetwork } from '../transport/memory.ts'
+import { MemoryNetwork, MemoryTransport } from '../transport/memory.ts'
+import type { EoseInfo, Filter, NostrEvent, PublishResult, RelayAnswer, Transport, Unsubscribe } from '../transport/types.ts'
+import type { CoreDeps } from '../services/deps.ts'
 import { isTransferError } from '../protocol/transfer.ts'
 import { deriveAccountKeys, generateAccountSecret } from './keys.ts'
 import { formatRecoveryCode, parseRecoveryCode, recoveryWords } from './recovery-code.ts'
 import { accountSlot, acceptAccountEvent, buildRecordEvent, mergeStates, type RecordState } from './records.ts'
 import { accountSecret, accountSummary, changeRecoveryCode, ensureAccount, setAccountSync, signInToAccount, signOutOfAccount } from './service.ts'
 import { getAccountState } from './state.ts'
-import { AccountSync, accountFilter, runAccountSync } from './sync.ts'
+import { AccountSync, accountFilter, fetchQuorum, runAccountSync, thinSlots } from './sync.ts'
 
 const BASE = 'https://hippo.example/app/'
 const FAST = { fetchTimeoutMs: 60 }
@@ -777,6 +779,230 @@ describe('keeping it alive, changing the code, signing out', () => {
     const pub = deriveAccountKeys(secret).pubkey
     expect(countAccountEvents(network, pub)).toBeGreaterThan(0)
     expect(accountFilter(deriveAccountKeys(secret))).toMatchObject({ authors: [pub] })
+  })
+})
+
+/** Several sync servers, each with its own store. One can be unreachable for a device, or refuse what it is sent. */
+class Servers implements Transport {
+  readonly members: { net: MemoryNetwork; t: MemoryTransport; down: boolean; refuse: (e: NostrEvent) => boolean }[]
+
+  constructor(nets: readonly MemoryNetwork[]) {
+    this.members = nets.map((net, i) => ({ net, t: new MemoryTransport({ network: net, name: `server-${i}` }), down: false, refuse: () => false }))
+  }
+
+  async publish(event: NostrEvent): Promise<PublishResult> {
+    const relays = await Promise.all(
+      this.members.map(async (m) => {
+        if (m.down) return { relay: m.t.name, ok: false, message: 'offline' }
+        if (m.refuse(event)) return { relay: m.t.name, ok: false, message: 'rate-limited: slow down' }
+        return (await m.t.publish(event)).relays[0] ?? { relay: m.t.name, ok: false }
+      }),
+    )
+    return { ok: relays.some((r) => r.ok), relays }
+  }
+
+  subscribe(filter: Filter, onEvent: (e: NostrEvent) => void, onEose?: (info: EoseInfo) => void): Unsubscribe {
+    const up = this.members.filter((m) => !m.down)
+    const seen = new Set<string>()
+    const answers: RelayAnswer[] = []
+    const stops = up.map((m) =>
+      m.t.subscribe(
+        filter,
+        (e) => {
+          if (seen.has(e.id)) return
+          seen.add(e.id)
+          onEvent(e)
+        },
+        (info) => {
+          answers.push(...(info.answers ?? []))
+          if (answers.length === up.length) onEose?.({ relaysReached: up.length, relaysAnswered: up.length, relaysTotal: this.members.length, answers })
+        },
+      ),
+    )
+    if (up.length === 0) queueMicrotask(() => onEose?.({ relaysReached: 0, relaysAnswered: 0, relaysTotal: this.members.length, answers: [] }))
+    return () => stops.forEach((s) => s())
+  }
+
+  async fetch(filter: Filter): Promise<NostrEvent[]> {
+    const out = new Map<string, NostrEvent>()
+    for (const m of this.members) if (!m.down) for (const e of await m.t.fetch(filter)) out.set(e.id, e)
+    return [...out.values()]
+  }
+
+  close(): void {
+    for (const m of this.members) m.t.close()
+  }
+}
+
+function serverDevice(nets: readonly MemoryNetwork[], name: string, clock: TestClock = testClock()): CoreDeps & { servers: Servers; clock: TestClock } {
+  const servers = new Servers(nets)
+  return { db: openDb(`hippo-test-${name}-${randomId()}`), transports: () => servers, now: clock.now, servers, clock }
+}
+
+describe('sync servers that hold different parts of an account', () => {
+  const wishTitles = async (d: Pick<CoreDeps, 'db'>) => (await listItems(d.db, { includeArchived: true })).map((i) => i.title).sort()
+
+  it('half of the servers must answer', () => {
+    expect([1, 2, 3, 4, 5, 6, 7].map(fetchQuorum)).toEqual([1, 1, 2, 2, 3, 3, 4])
+  })
+
+  it('a wish only one server took is sent again to the others, and reaches a device that cannot reach that server', async () => {
+    const nets = [new MemoryNetwork(), new MemoryNetwork(), new MemoryNetwork()]
+    const a = serverDevice(nets, 'a')
+    const secret = await ensureAccount(a)
+    await createItem(a.db, { title: 'Scarf' }, a.now())
+    expect((await runAccountSync(a, FAST)).state).toBe('ok')
+    // Two servers refuse the next records (a burst limit), one takes them: they count as sent.
+    for (const m of a.servers.members.slice(1)) m.refuse = () => true
+    await createItem(a.db, { title: 'Lamp' }, a.now())
+    await createItem(a.db, { title: 'Kettle' }, a.now())
+    expect(await runAccountSync(a, FAST)).toMatchObject({ state: 'ok', pending: false, published: 2 })
+    for (const m of a.servers.members) m.refuse = () => false
+
+    // The phone reaches two of the three servers, not the one that holds everything.
+    const b = serverDevice(nets, 'b')
+    b.servers.members[0]!.down = true
+    await signInToAccount(b, secret)
+    expect(await runAccountSync(b, FAST)).toMatchObject({ state: 'ok', servers: { answered: 2, total: 3 } })
+    expect(await wishTitles(b)).toEqual(['Scarf'])
+
+    // An incremental pass on A does not look; the next full one finds the two thin records and sends them again.
+    a.clock.advance(60_000)
+    expect((await runAccountSync(a, FAST)).published).toBe(0)
+    a.clock.advance(25 * 3600 * 1000)
+    b.clock.advance(25 * 3600 * 1000)
+    // B's own full fetch finds nothing more: the servers it reaches do not hold the two wishes.
+    expect((await runAccountSync(b, FAST)).applied).toBe(0)
+    expect(await wishTitles(b)).toEqual(['Scarf'])
+    // (Two wishes, and what B sent while it could not reach the first server.)
+    expect((await runAccountSync(a, FAST)).published).toBeGreaterThanOrEqual(2)
+    const held = nets.map((net) => net.store.query(accountFilter(deriveAccountKeys(secret))).map((e) => e.id).sort())
+    expect(held[1]).toEqual(held[0])
+    expect(held[2]).toEqual(held[0])
+    // B was not told to fetch everything: the records are new events, so its ordinary pass brings them.
+    b.clock.advance(60_000)
+    expect((await runAccountSync(b, FAST)).applied).toBeGreaterThanOrEqual(2)
+    expect(b.servers.members[1]!.t.filterLog.at(-1)?.since).toBeDefined()
+    expect(await wishTitles(b)).toEqual(['Kettle', 'Lamp', 'Scarf'])
+    // Settled: another full pass on A sends nothing.
+    a.clock.advance(25 * 3600 * 1000)
+    expect((await runAccountSync(a, FAST)).published).toBe(0)
+  })
+
+  it('a fetch that fewer than half of the servers answered signs in, but does not count as the full fetch', async () => {
+    const nets = [new MemoryNetwork(), new MemoryNetwork(), new MemoryNetwork(), new MemoryNetwork()]
+    const a = serverDevice(nets, 'a')
+    const secret = await ensureAccount(a)
+    await createItem(a.db, { title: 'Scarf' }, a.now())
+    await runAccountSync(a, FAST)
+    // Later wishes reach every server but the first.
+    a.servers.members[0]!.refuse = () => true
+    await createItem(a.db, { title: 'Lamp' }, a.now())
+    await runAccountSync(a, FAST)
+
+    const b = serverDevice(nets, 'b')
+    for (const m of b.servers.members.slice(1)) m.down = true
+    await signInToAccount(b, secret)
+    const first = await runAccountSync(b, FAST)
+    expect(first).toMatchObject({ state: 'ok', thin: true, servers: { answered: 1, total: 4 } })
+    expect(await wishTitles(b)).toEqual(['Scarf'])
+    const st = await getAccountState(b.db)
+    expect(st?.needsMerge).toBeUndefined()
+    expect(st?.lastFullAt).toBeUndefined()
+    expect(st?.cursor).toBeUndefined()
+
+    // The other servers answer now: the next ordinary pass fetches everything again.
+    for (const m of b.servers.members) m.down = false
+    b.clock.advance(60_000)
+    const second = await runAccountSync(b, FAST)
+    expect(second.thin).toBeUndefined()
+    expect(await wishTitles(b)).toEqual(['Lamp', 'Scarf'])
+    expect((await getAccountState(b.db))?.lastFullAt).toBe(b.now())
+  })
+
+  it('a thin incremental fetch and live events leave the cursor where it was', async () => {
+    const nets = [new MemoryNetwork(), new MemoryNetwork(), new MemoryNetwork()]
+    const a = serverDevice(nets, 'a')
+    const secret = await ensureAccount(a)
+    await createItem(a.db, { title: 'Scarf' }, a.now())
+    await runAccountSync(a, FAST)
+    const b = serverDevice(nets, 'b')
+    await signInToAccount(b, secret)
+    await runAccountSync(b, FAST)
+    const cursor = (await getAccountState(b.db))?.cursor
+    expect(cursor).toBeDefined()
+
+    // A wish goes to the first server only while B is away; B then reaches only the third.
+    a.clock.advance(3600_000)
+    b.clock.advance(3600_000)
+    for (const m of a.servers.members.slice(1)) m.refuse = () => true
+    await createItem(a.db, { title: 'Lamp' }, a.now())
+    await runAccountSync(a, FAST)
+    for (const m of a.servers.members) m.refuse = () => false
+    b.servers.members[0]!.down = b.servers.members[1]!.down = true
+    expect((await runAccountSync(b, FAST)).thin).toBe(true)
+    expect((await getAccountState(b.db))?.cursor).toBe(cursor)
+
+    // A newer wish arrives live. The cursor must not jump past the wish B has not seen.
+    a.clock.advance(3600_000)
+    b.clock.advance(3600_000)
+    const late = await createItem(a.db, { title: 'Kettle' }, a.now())
+    await runAccountSync(a, FAST)
+    const keys = deriveAccountKeys(secret)
+    const live = nets[2]!.store.query({ authors: [keys.pubkey], '#d': [accountSlot(keys, 'wish', late.id)] })
+    expect((await runAccountSync(b, { events: live })).applied).toBe(1)
+    expect((await getAccountState(b.db))?.cursor).toBe(cursor)
+
+    for (const m of b.servers.members) m.down = false
+    await runAccountSync(b, FAST)
+    expect(await wishTitles(b)).toEqual(['Kettle', 'Lamp', 'Scarf'])
+    expect((await getAccountState(b.db))?.cursor).toBeGreaterThan(cursor ?? 0)
+  })
+
+  it('the cursor never passes this device clock', async () => {
+    const network = new MemoryNetwork()
+    const fast = device(network, 'fast', testClock(Date.UTC(2026, 10, 1, 6)))
+    const secret = await ensureAccount(fast)
+    await createItem(fast.db, { title: 'Scarf' }, fast.now())
+    await sync(fast)
+    const b = device(network, 'b', testClock(Date.UTC(2026, 10, 1)))
+    await signInToAccount(b, secret)
+    await sync(b)
+    expect(await titles(b)).toEqual(['Scarf'])
+    expect((await getAccountState(b.db))?.cursor).toBe(Math.floor(b.now() / 1000))
+  })
+
+  it('judges a server only on what it can be known to lack', () => {
+    const ev = (d: string, id: string, createdAt: number) => ({ d, id, createdAt, payload: null })
+    const bySlot = new Map([ev('s1', 'e1', 100), ev('s2', 'e2', 200), ev('s3', 'e3', 300)].map((e) => [e.d, e]))
+    const all = { relay: 'all', ids: new Set(['e1', 'e2', 'e3']), oldest: 100 }
+    // One server alone, or a server that holds nothing of the account, is no reason to send again.
+    expect([...thinSlots(bySlot, [all])]).toEqual([])
+    expect([...thinSlots(bySlot, [all, { relay: 'empty', ids: new Set<string>() }])]).toEqual([])
+    // A server that lacks a record, or holds an older version of it.
+    expect([...thinSlots(bySlot, [all, { relay: 'part', ids: new Set(['e1', 'old-e2']), oldest: 100 }])].sort()).toEqual(['s2', 's3'])
+    // A server that may have capped its answer is judged only on what is newer than its oldest event.
+    const many = new Set(Array.from({ length: 100 }, (_, i) => `x${i}`))
+    expect([...thinSlots(bySlot, [all, { relay: 'capped', ids: many, oldest: 150 }])].sort()).toEqual(['s2', 's3'])
+    expect([...thinSlots(bySlot, [all, { relay: 'capped', ids: many, oldest: 300 }])]).toEqual([])
+  })
+
+  it('the engine retries a thin fetch a few times, then waits', async () => {
+    const nets = [new MemoryNetwork(), new MemoryNetwork(), new MemoryNetwork()]
+    const a = serverDevice(nets, 'a')
+    await ensureAccount(a)
+    await runAccountSync(a, FAST)
+    a.servers.members[1]!.down = a.servers.members[2]!.down = true
+    const engine = new AccountSync(a, { debounceMs: 20, ...FAST })
+    engines.push(engine)
+    engine.start()
+    const pending: boolean[] = []
+    for (let i = 0; i < 5; i++) pending.push((await engine.syncNow('full')).pending)
+    expect(pending).toEqual([true, true, true, false, false])
+    a.servers.members[1]!.down = false
+    expect(await engine.syncNow('full')).toMatchObject({ pending: false, servers: { answered: 2, total: 3 } })
+    a.servers.members[1]!.down = true
+    expect((await engine.syncNow('full')).pending).toBe(true)
   })
 })
 

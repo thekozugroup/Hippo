@@ -2,6 +2,7 @@
 
 import type { AccountSummary } from '../../../core/account/service.ts'
 import type { RecoveryCodeResult } from '../../../core/account/recovery-code.ts'
+import type { SyncOutcome } from '../../../core/account/sync.ts'
 import { plural } from '../../lib/format.ts'
 
 export type StatusTone = 'ok' | 'busy' | 'warn' | 'off'
@@ -27,6 +28,21 @@ export function statusLine(s: AccountSummary, live: { offline: boolean; syncing:
   if (live.syncing && s.lastSyncAt === undefined) return { tone: 'busy', text: 'Checking for changes…' }
   if (s.lastSyncAt !== undefined) return { tone: 'ok', text: `Up to date. Last synced ${timeOf(s.lastSyncAt, now, locale)}.` }
   return { tone: 'busy', text: 'Checking for changes…' }
+}
+
+/** What "Check now" found: how many sync servers answered, and what came in or was sent again. */
+export function checkResultText(out: SyncOutcome | undefined): string {
+  if (!out || out.state === 'off') return 'Sync is off on this device.'
+  if (out.state === 'replaced') return 'Your recovery code changed on another device. Sign in again with the new code.'
+  const s = out.servers
+  if (!s || s.answered === 0) return 'No sync server answered. Check your connection and try again.'
+  if (out.thin) return `Only ${s.answered} of ${s.total} sync servers answered. Try again in a moment.`
+  const parts = [`${s.answered} of ${s.total} sync servers answered.`]
+  if (out.applied > 0) parts.push(`${plural(out.applied, 'change', 'changes')} came in.`)
+  if (out.published > 0) parts.push(`${plural(out.published, 'record', 'records')} sent again.`)
+  if (out.pending) parts.push('Some changes are still waiting to be sent.')
+  else if (out.applied === 0 && out.published === 0) parts.push('Nothing new.')
+  return parts.join(' ')
 }
 
 /** Why a typed recovery code was not accepted, and what to do. */
