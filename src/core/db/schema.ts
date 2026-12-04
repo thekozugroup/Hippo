@@ -48,6 +48,8 @@ export interface AccountRecordRow {
   pending?: boolean
   /** A record from the account this device will not apply (a list it holds as a guest is owned, for example). */
   refused?: string
+  /** When this device last sent the record again because a sync server lacked it (ms); it waits before doing so again. */
+  thinAt?: number
 }
 
 /**

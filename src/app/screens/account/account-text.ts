@@ -25,6 +25,7 @@ export function statusLine(s: AccountSummary, live: { offline: boolean; syncing:
   if (s.waitingForFirstSync) return { tone: 'busy', text: live.offline ? 'Waiting for a connection to bring your wishes here.' : 'Bringing your wishes here…' }
   if (live.offline) return { tone: 'warn', text: s.unsent > 0 ? `Waiting for a connection. ${plural(s.unsent, 'change', 'changes')} will be sent then.` : 'Waiting for a connection.' }
   if (s.unsent > 0) return { tone: 'busy', text: `Sending ${plural(s.unsent, 'change', 'changes')}…` }
+  if (s.partial) return { tone: 'warn', text: 'Few sync servers answered. Some wishes may be missing here.' }
   if (live.syncing && s.lastSyncAt === undefined) return { tone: 'busy', text: 'Checking for changes…' }
   if (s.lastSyncAt !== undefined) return { tone: 'ok', text: `Up to date. Last synced ${timeOf(s.lastSyncAt, now, locale)}.` }
   return { tone: 'busy', text: 'Checking for changes…' }
@@ -39,7 +40,7 @@ export function checkResultText(out: SyncOutcome | undefined): string {
   if (out.thin) return `Only ${s.answered} of ${s.total} sync servers answered. Try again in a moment.`
   const parts = [`${s.answered} of ${s.total} sync servers answered.`]
   if (out.applied > 0) parts.push(`${plural(out.applied, 'change', 'changes')} came in.`)
-  if (out.published > 0) parts.push(`${plural(out.published, 'record', 'records')} sent again.`)
+  if (out.published > 0) parts.push(`${plural(out.published, 'change', 'changes')} sent.`)
   if (out.pending) parts.push('Some changes are still waiting to be sent.')
   else if (out.applied === 0 && out.published === 0) parts.push('Nothing new.')
   return parts.join(' ')

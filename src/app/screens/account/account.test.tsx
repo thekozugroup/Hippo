@@ -22,6 +22,7 @@ describe('account wording', () => {
     expect(statusLine({ ...base, lastSyncAt: now - 60_000 }, { offline: false, syncing: false }, now, 'en-GB').text).toMatch(/^Up to date\. Last synced \d/)
     expect(statusLine({ ...base, unsent: 2 }, { offline: true, syncing: false }, now).text).toBe('Waiting for a connection. 2 changes will be sent then.')
     expect(statusLine({ ...base, unsent: 1 }, { offline: false, syncing: false }, now).text).toBe('Sending 1 change…')
+    expect(statusLine({ ...base, lastSyncAt: now - 60_000, partial: true }, { offline: false, syncing: false }, now)).toEqual({ tone: 'warn', text: 'Few sync servers answered. Some wishes may be missing here.' })
     expect(statusLine({ ...base, phase: 'off' }, { offline: false, syncing: false }, now).tone).toBe('off')
     expect(statusLine({ ...base, phase: 'replaced' }, { offline: false, syncing: false }, now).text).toContain('Sign in again with the new code')
     expect(statusLine({ ...base, waitingForFirstSync: true }, { offline: true, syncing: false }, now).text).toBe('Waiting for a connection to bring your wishes here.')
@@ -36,7 +37,7 @@ describe('account wording', () => {
   it('says what a check found, with the number of sync servers that answered', () => {
     const base = { state: 'ok' as const, pending: false, applied: 0, published: 0 }
     expect(checkResultText({ ...base, servers: { answered: 6, total: 6 } })).toBe('6 of 6 sync servers answered. Nothing new.')
-    expect(checkResultText({ ...base, applied: 2, published: 1, servers: { answered: 5, total: 6 } })).toBe('5 of 6 sync servers answered. 2 changes came in. 1 record sent again.')
+    expect(checkResultText({ ...base, applied: 2, published: 1, servers: { answered: 5, total: 6 } })).toBe('5 of 6 sync servers answered. 2 changes came in. 1 change sent.')
     expect(checkResultText({ ...base, thin: true, servers: { answered: 1, total: 6 } })).toBe('Only 1 of 6 sync servers answered. Try again in a moment.')
     expect(checkResultText({ ...base, state: 'offline', pending: true, servers: { answered: 0, total: 6 } })).toBe('No sync server answered. Check your connection and try again.')
     expect(checkResultText({ ...base, state: 'pending', pending: true, servers: { answered: 6, total: 6 } })).toBe('6 of 6 sync servers answered. Some changes are still waiting to be sent.')

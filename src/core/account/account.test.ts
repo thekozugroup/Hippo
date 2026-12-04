@@ -909,7 +909,10 @@ describe('sync servers that hold different parts of an account', () => {
     const st = await getAccountState(b.db)
     expect(st?.needsMerge).toBeUndefined()
     expect(st?.lastFullAt).toBeUndefined()
-    expect(st?.cursor).toBeUndefined()
+    expect(st).toMatchObject({ fullTries: 1, partial: true })
+    // "Up to date" is not said, and Settings says that some wishes may be missing.
+    expect(st?.lastSyncAt).toBeUndefined()
+    expect((await accountSummary(b.db)).partial).toBe(true)
 
     // The other servers answer now: the next ordinary pass fetches everything again.
     for (const m of b.servers.members) m.down = false
@@ -917,7 +920,67 @@ describe('sync servers that hold different parts of an account', () => {
     const second = await runAccountSync(b, FAST)
     expect(second.thin).toBeUndefined()
     expect(await wishTitles(b)).toEqual(['Lamp', 'Scarf'])
-    expect((await getAccountState(b.db))?.lastFullAt).toBe(b.now())
+    const after = await getAccountState(b.db)
+    expect(after?.lastFullAt).toBe(b.now())
+    expect(after?.lastSyncAt).toBeDefined()
+    expect(after?.partial).toBeUndefined()
+    expect(after?.fullTries).toBeUndefined()
+  })
+
+  it('a device that keeps reaching few servers stops fetching everything on every pass', async () => {
+    const nets = [new MemoryNetwork(), new MemoryNetwork(), new MemoryNetwork()]
+    const a = serverDevice(nets, 'a')
+    const secret = await ensureAccount(a)
+    await createItem(a.db, { title: 'Scarf' }, a.now())
+    await runAccountSync(a, FAST)
+    const b = serverDevice(nets, 'b')
+    b.servers.members[1]!.down = b.servers.members[2]!.down = true
+    await signInToAccount(b, secret)
+    const log = b.servers.members[0]!.t.filterLog
+    const lastWasFull = async () => {
+      b.clock.advance(10_000)
+      await runAccountSync(b, FAST)
+      return log.at(-1)?.since === undefined
+    }
+    // Three tries at once, then incremental passes until 15 minutes have passed, then an hour.
+    expect([await lastWasFull(), await lastWasFull(), await lastWasFull(), await lastWasFull(), await lastWasFull()]).toEqual([true, true, true, false, false])
+    b.clock.advance(15 * 60_000)
+    expect([await lastWasFull(), await lastWasFull()]).toEqual([true, false])
+    b.clock.advance(15 * 60_000)
+    expect(await lastWasFull()).toBe(false)
+    b.clock.advance(60 * 60_000)
+    expect(await lastWasFull()).toBe(true)
+    // Asking for it ("Check now") always fetches everything.
+    await runAccountSync(b, { ...FAST, fetch: 'full' })
+    expect(log.at(-1)?.since).toBeUndefined()
+    // New wishes still arrive in between, through the one server it reaches.
+    await createItem(a.db, { title: 'Lamp' }, a.now())
+    a.clock.advance(3 * 3600_000)
+    await runAccountSync(a, FAST)
+    expect(await lastWasFull()).toBe(false)
+    expect(await wishTitles(b)).toEqual(['Lamp', 'Scarf'])
+  })
+
+  it('a server that keeps refusing a record does not make the device send it every day', async () => {
+    const nets = [new MemoryNetwork(), new MemoryNetwork(), new MemoryNetwork()]
+    const a = serverDevice(nets, 'a')
+    await ensureAccount(a)
+    await createItem(a.db, { title: 'Scarf' }, a.now())
+    await runAccountSync(a, FAST)
+    a.servers.members[2]!.refuse = () => true
+    await createItem(a.db, { title: 'Lamp' }, a.now())
+    await runAccountSync(a, FAST)
+    const day = async (fetch: 'auto' | 'full' = 'auto') => {
+      a.clock.advance(25 * 3600 * 1000)
+      return (await runAccountSync(a, { ...FAST, fetch })).published
+    }
+    // Sent again once, then not for a week, although the third server still lacks it.
+    expect([await day(), await day(), await day(), await day()]).toEqual([1, 0, 0, 0])
+    a.clock.advance(4 * 24 * 3600 * 1000)
+    expect(await day()).toBe(1)
+    expect(await day()).toBe(0)
+    // The person asking for a check sends it again whatever the wait.
+    expect(await day('full')).toBe(1)
   })
 
   it('a thin incremental fetch and live events leave the cursor where it was', async () => {

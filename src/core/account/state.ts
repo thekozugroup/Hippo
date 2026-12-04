@@ -24,8 +24,13 @@ export interface AccountState {
   cursor?: number
   /** Last time every change was on the sync servers and the fetch was answered (ms). */
   lastSyncAt?: number
-  /** Last full fetch (ms); one runs at sign-in and then once a day. */
+  /** Last full fetch that at least half of the sync servers answered (ms); one runs at sign-in and then once a day. */
   lastFullAt?: number
+  /** Full fetches in a row that too few sync servers answered, and when the last one ran (ms): the next one waits longer each time. */
+  fullTries?: number
+  lastFullTryAt?: number
+  /** The latest fetch was answered by fewer than half of the sync servers: this device may not hold everything. */
+  partial?: boolean
   /** The recovery code was changed on another device (ms): this device stopped and asks to sign in again. */
   replacedAt?: number
   /** After a recovery code change on this device: the old secret, kept only until its records are emptied on the sync servers. */
@@ -38,7 +43,8 @@ export function sanitizeAccountState(value: unknown): AccountState | undefined {
   if (!isObject(value) || !isAccountSecret(value.secret) || !isTime(value.createdAt)) return undefined
   const out: AccountState = { secret: value.secret, createdAt: value.createdAt, sync: value.sync !== false }
   if (value.needsMerge === true) out.needsMerge = true
-  for (const k of ['cursor', 'lastSyncAt', 'lastFullAt', 'replacedAt'] as const) {
+  if (value.partial === true) out.partial = true
+  for (const k of ['cursor', 'lastSyncAt', 'lastFullAt', 'replacedAt', 'fullTries', 'lastFullTryAt'] as const) {
     const v = value[k]
     if (isTime(v)) out[k] = v
   }

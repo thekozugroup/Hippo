@@ -185,6 +185,8 @@ export interface AccountSummary {
   recoverySavedAt?: number
   /** Signed in, waiting to read what the account holds before sending anything. */
   waitingForFirstSync: boolean
+  /** The latest check was answered by fewer than half of the sync servers. */
+  partial?: boolean
 }
 
 /** What Settings and Home show. Reads only this device's database. */
@@ -198,6 +200,7 @@ export async function accountSummary(db: HippoDb): Promise<AccountSummary> {
     unsent,
     waitingForFirstSync: st.needsMerge === true,
     ...(st.lastSyncAt !== undefined ? { lastSyncAt: st.lastSyncAt } : {}),
+    ...(st.partial ? { partial: true } : {}),
     ...(recoverySavedAt !== undefined ? { recoverySavedAt } : {}),
   }
 }

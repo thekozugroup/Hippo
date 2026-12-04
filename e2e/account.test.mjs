@@ -87,6 +87,11 @@ test('account: set up on one origin, sign in on another with the recovery code, 
   await a.page.goto(baseUrl + '#/settings')
   await a.page.getByTestId('account-status').getByText(/^Up to date\./).waitFor({ timeout: 20000 })
   // "Check now" asks the sync servers for everything and says how many answered.
+  // (Messages from earlier steps are closed first: a new one waits behind them.)
+  for (let i = 0; i < 5 && (await a.page.locator('.toast__close').count()) > 0; i++) {
+    await a.page.locator('.toast__close').first().click()
+    await a.page.waitForTimeout(350)
+  }
   await a.page.getByRole('button', { name: 'Check now' }).click()
   await a.page.getByRole('status').filter({ hasText: /\d of \d sync servers answered\. Nothing new\./ }).first().waitFor({ timeout: 20000 })
   await a.page.locator('.toast').first().waitFor({ state: 'detached', timeout: 12000 }).catch(() => undefined)

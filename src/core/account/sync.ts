@@ -100,6 +100,24 @@ const PUBLISH_BATCH = 4
 const RELAY_CAP_FLOOR = 100
 /** How many thin fetches in a row the engine retries on the timer, before it waits for the next start, resume or connection. */
 const THIN_RETRIES = 3
+/**
+ * A full fetch too few servers answered is repeated on the next pass this many times (the
+ * connection may just be waking up), then after these waits, the last one from then on. Between
+ * them passes are incremental, so a device on a network that blocks most servers does not fetch
+ * the whole account on every pass.
+ */
+const FULL_RETRY_NOW = THIN_RETRIES
+const FULL_RETRY_WAITS_MS = [15 * 60_000, 60 * 60_000, 6 * 60 * 60_000, DAY_MS]
+/** A record a server lacks is sent again at most this often, and at most this many in one pass: a server that keeps refusing it must not make every device send it daily. */
+const THIN_RESEND_EVERY_MS = 7 * DAY_MS
+const THIN_RESEND_MAX = 200
+
+function fullRetryDue(st: AccountState, now: number): boolean {
+  const tries = st.fullTries ?? 0
+  if (tries < FULL_RETRY_NOW || st.lastFullTryAt === undefined) return true
+  const wait = FULL_RETRY_WAITS_MS[Math.min(tries - FULL_RETRY_NOW, FULL_RETRY_WAITS_MS.length - 1)] ?? DAY_MS
+  return now - st.lastFullTryAt >= wait || now < st.lastFullTryAt
+}
 
 /** How many of `total` sync servers must answer a fetch for it to count as having heard the account: half of them. */
 export function fetchQuorum(total: number): number {
@@ -426,7 +444,7 @@ export interface SyncOutcome {
   published: number
   /** The fetch of this pass: how many sync servers answered, of how many asked. Absent when the pass did not fetch. */
   servers?: { answered: number; total: number }
-  /** The fetch was answered by fewer than half of the sync servers: what came was merged, and the next pass fetches everything again. */
+  /** The fetch was answered by fewer than half of the sync servers: what came was merged, but it does not count as having heard the account. */
   thin?: boolean
 }
 
@@ -459,8 +477,10 @@ interface MergeInput {
   bySlot: Map<string, AcceptedAccountEvent>
   initial: boolean
   full: boolean
-  /** Slots some sync server lacks (`thinSlots`): sent again. */
+  /** Slots some sync server lacks (`thinSlots`): sent again, unless this device did so lately. */
   thin?: ReadonlySet<string>
+  /** The person asked for the check: send thin slots again whenever they were last sent. */
+  thinNow?: boolean
 }
 
 /** Step 2 of a pass, in one transaction. Returns how many records changed locally and the lists to prime. */
@@ -553,7 +573,7 @@ async function mergePass(deps: Pick<CoreDeps, 'db' | 'now'>, m: MergeInput): Pro
       const pending = olderEvent && !m.full ? Boolean(row?.pending) : !sameState(merged, remote)
       const createdAt = Math.max(row?.createdAt ?? 0, a.createdAt)
       const expiresAt = olderEvent ? row?.expiresAt : a.expiresAt
-      rows.set(a.d, rowFrom({ d: a.d, type: p.type, id: p.id }, merged, { createdAt, ...(expiresAt !== undefined ? { expiresAt } : {}), pending, ...(refused ? { refused } : {}) }))
+      rows.set(a.d, rowFrom({ d: a.d, type: p.type, id: p.id }, merged, { createdAt, ...(expiresAt !== undefined ? { expiresAt } : {}), pending, ...(refused ? { refused } : {}), ...(row?.thinAt !== undefined ? { thinAt: row.thinAt } : {}) }))
       changed.add(a.d)
     }
 
@@ -561,14 +581,22 @@ async function mergePass(deps: Pick<CoreDeps, 'db' | 'now'>, m: MergeInput): Pro
     await scan()
 
     // Relays lost a record, or it expires soon: send this device's version again.
+    let resent = 0
     for (const row of rows.values()) {
       if (row.pending || row.refused) continue
       const lost = m.full && !m.bySlot.has(row.d)
-      const thin = m.thin?.has(row.d) === true
       const expiring = row.expiresAt !== undefined && row.expiresAt * 1000 - now < REFRESH_BEFORE_EXPIRY * 1000
       const keepTombstone = !row.del || now - row.del[0] < TOMBSTONE_KEEP_MS
-      if ((lost || thin || expiring || row.expiresAt === undefined) && keepTombstone) {
+      if (!keepTombstone) continue
+      if (lost || expiring || row.expiresAt === undefined) {
         rows.set(row.d, { ...row, pending: true })
+        changed.add(row.d)
+        continue
+      }
+      const waited = m.thinNow === true || row.thinAt === undefined || now - row.thinAt >= THIN_RESEND_EVERY_MS || now < row.thinAt
+      if (m.thin?.has(row.d) === true && waited && resent < THIN_RESEND_MAX) {
+        resent++
+        rows.set(row.d, { ...row, pending: true, thinAt: now })
         changed.add(row.d)
       }
     }
@@ -631,7 +659,8 @@ export async function runAccountSync(deps: CoreDeps, options: RunOptions = {}): 
   let answers: readonly RelayAnswer[] = []
   let servers: { answered: number; total: number } | undefined
   const mode = options.fetch ?? 'auto'
-  const full = !options.events && (mode === 'full' || st.needsMerge === true || (mode === 'auto' && (st.lastFullAt === undefined || startedAt - st.lastFullAt > FULL_FETCH_EVERY_MS)))
+  const fullDue = st.lastFullAt === undefined || startedAt - st.lastFullAt > FULL_FETCH_EVERY_MS
+  const full = !options.events && (mode === 'full' || st.needsMerge === true || (mode === 'auto' && fullDue && fullRetryDue(st, startedAt)))
   const fetched = !options.events && (mode !== 'none' || st.needsMerge === true)
   if (options.events) {
     raw = options.events
@@ -657,7 +686,7 @@ export async function runAccountSync(deps: CoreDeps, options: RunOptions = {}): 
     return outcome({ state: 'replaced', pending: false, applied: 0, published: 0 })
   }
   const thin = full && enough ? thinSlots(bySlot, answers) : undefined
-  const { applied, primeLists } = await mergePass(deps, { keys, device, bySlot, initial: st.needsMerge === true, full: full && answered, ...(thin ? { thin } : {}) })
+  const { applied, primeLists } = await mergePass(deps, { keys, device, bySlot, initial: st.needsMerge === true, full: full && answered, ...(thin ? { thin, thinNow: mode === 'full' } : {}) })
   // Wishes, categories or rules came from another device: lists with rules follow. What this
   // changes is a local change, stamped and sent by the next pass (two devices agree, so it settles).
   if (applied > 0 && (await reconcileLists(deps.db, deps.now())).length > 0) await mergePass(deps, { keys, device, bySlot: new Map(), initial: false, full: false })
@@ -666,17 +695,27 @@ export async function runAccountSync(deps: CoreDeps, options: RunOptions = {}): 
   const patch: Partial<AccountState> = {}
   const drop: (keyof AccountState)[] = []
   // The cursor follows fetches that enough servers answered, never live events and never a thin
-  // fetch: what a silent server holds would otherwise fall behind the cursor and wait for the next
-  // full fetch. It never passes this device's clock either, so a device with a fast clock cannot
-  // push it ahead of what other devices send next.
+  // incremental fetch: what a silent server holds would otherwise fall behind the cursor and wait
+  // for the next full fetch. (A thin full fetch moves it, because a full fetch stays due.) It never
+  // passes this device's clock, so a device with a fast clock cannot push it ahead of what other
+  // devices send next.
   const reachedCursor = Math.min(newest, Math.floor(startedAt / 1000))
-  if (fetched && enough && reachedCursor > (st.cursor ?? 0)) patch.cursor = reachedCursor
+  if (fetched && (enough || (full && answered)) && reachedCursor > (st.cursor ?? 0)) patch.cursor = reachedCursor
   // A full fetch that few servers answered still signs the device in, but does not count as the
-  // day's full fetch: the next pass fetches everything again.
-  if (full && enough) patch.lastFullAt = startedAt
+  // day's full fetch: it is tried again, at once a few times and then with longer waits.
+  if (full && enough) {
+    patch.lastFullAt = startedAt
+    drop.push('fullTries', 'lastFullTryAt')
+  } else if (full && fetched) {
+    patch.fullTries = (st.fullTries ?? 0) + 1
+    patch.lastFullTryAt = startedAt
+  }
   if (full && answered && st.needsMerge) drop.push('needsMerge')
+  if (thinFetch) patch.partial = true
+  else if (fetched && enough && st.partial) drop.push('partial')
   const reached = answered || pub.published > 0
-  if (reached && !pub.pending) patch.lastSyncAt = deps.now()
+  // "Up to date" is only said after a fetch that enough servers answered, or a pass that only sent.
+  if (reached && !pub.pending && !thinFetch) patch.lastSyncAt = deps.now()
   await updateAccountState(deps.db, st.secret, patch, drop)
 
   // Lists this device now owns: learn what their owner key already published (no claims).
