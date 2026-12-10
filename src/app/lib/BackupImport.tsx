@@ -3,17 +3,25 @@
 // In the Android app the picker is the system's document picker (the WebView's file chooser).
 
 import { useState, type ReactNode } from 'react'
+import { Download } from 'lucide-react'
 import { BottomSheet, Button } from '../../ui/index.ts'
 import { importData, isHippoError, listSharedLists, parseExportFile, setOnboarding, getSettings, type ExportFile, type ImportResult } from '../../core/index.ts'
+import type { Core } from '../../core/index.ts'
 import { useCore } from '../core/context.ts'
 import { useNotify } from '../core/notify.ts'
 import { writeSetupHint } from '../core/setupHint.ts'
 import { isNativeApp } from '../native/platform.ts'
+import { downloadBackup } from './backup-file.ts'
 import { cameIn, plural } from './format.ts'
 import { resyncLists } from './sync.ts'
 
 /** Files larger than this are not Hippo backups. */
 const MAX_BACKUP_FILE_BYTES = 20 * 1024 * 1024
+
+/** Nothing was saved: the import stopped before it changed anything. */
+export const IMPORT_FAILED = 'The import failed. Nothing was changed.'
+/** The file's data was saved, but a step after it did not finish. */
+export const IMPORT_INCOMPLETE = 'Imported. Some follow-up steps did not finish: reload Hippo.'
 
 export interface BackupImportProps {
   /** Renders the control that opens the file picker. */
@@ -24,6 +32,19 @@ export interface BackupImportProps {
   onImported?: (r: ImportResult) => void
 }
 
+/** What follows a saved import: setup is not shown again, and the lists shared from the file are sent again. */
+async function afterImport(core: Core, file: ExportFile, notify: (m: string) => void): Promise<void> {
+  const { db } = core
+  // A restore is not a first run: Home opens with the restored data, not setup.
+  const onboarding = (await getSettings(db)).onboarding
+  if (!onboarding || onboarding.status === 'active') await setOnboarding(db, { status: 'completed', step: 0, answers: {}, updatedAt: core.now() })
+  writeSetupHint(true, db.name)
+  if (file.settings.ownerName) {
+    const shared = (await listSharedLists(db)).filter((l) => l.status === 'published').map((l) => l.id)
+    resyncLists(core, shared, notify)
+  }
+}
+
 export function BackupImport({ children, mergeOnly = false, onImported }: BackupImportProps) {
   const core = useCore()
   const { db } = core
@@ -31,8 +52,18 @@ export function BackupImport({ children, mergeOnly = false, onImported }: Backup
   // The hidden input, kept in state (not a ref) because the picker control is rendered by the caller.
   const [fileInput, setFileInput] = useState<HTMLInputElement | null>(null)
   const [pending, setPending] = useState<{ name: string; file: ExportFile } | null>(null)
+  // "Replace all" asks once more, and offers a backup of what is here first.
+  const [confirmReplace, setConfirmReplace] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState<string | undefined>()
   const [error, setError] = useState<string | undefined>()
   const [busy, setBusy] = useState(false)
+
+  const close = () => {
+    setPending(null)
+    setConfirmReplace(false)
+    setSaved(undefined)
+  }
 
   const onFile = async (input: HTMLInputElement) => {
     const file = input.files?.[0]
@@ -44,6 +75,8 @@ export function BackupImport({ children, mergeOnly = false, onImported }: Backup
     }
     try {
       const parsed = parseExportFile(JSON.parse(await file.text()))
+      setConfirmReplace(false)
+      setSaved(undefined)
       setPending({ name: file.name, file: parsed })
     } catch (e) {
       setError(
@@ -58,36 +91,70 @@ export function BackupImport({ children, mergeOnly = false, onImported }: Backup
     }
   }
 
+  const saveFirst = async () => {
+    if (saving || busy) return
+    setSaving(true)
+    setSaved(undefined)
+    try {
+      const outcome = await downloadBackup(db, core.now())
+      if (outcome === 'saved') setSaved('Backup saved. Keep the file somewhere private.')
+      else if (outcome === 'shared') setSaved('Backup file ready. Keep it somewhere private.')
+    } catch {
+      setSaved('The backup could not be saved. Please try again.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const doImport = async (mode: 'merge' | 'replace') => {
     if (!pending || busy) return
+    const { file } = pending
     setBusy(true)
+    setError(undefined)
     try {
-      const r = await importData(db, pending.file, { mode, now: core.now() })
-      setPending(null)
-      // A restore is not a first run: Home opens with the restored data, not setup.
-      const onboarding = (await getSettings(db)).onboarding
-      if (!onboarding || onboarding.status === 'active') await setOnboarding(db, { status: 'completed', step: 0, answers: {}, updatedAt: core.now() })
-      writeSetupHint(true, db.name)
-      if (pending.file.settings.ownerName) {
-        const shared = (await listSharedLists(db)).filter((l) => l.status === 'published').map((l) => l.id)
-        resyncLists(core, shared, notify)
+      let r: ImportResult
+      try {
+        r = await importData(db, file, { mode, now: core.now() })
+      } catch (e) {
+        if (isHippoError(e, 'import-incomplete')) {
+          close()
+          setError(IMPORT_INCOMPLETE)
+          return
+        }
+        setError(
+          isHippoError(e, 'invalid-import')
+            ? `Not imported: it has one of your own lists as a list shared with you, or the reverse. Nothing was changed.`
+            : IMPORT_FAILED,
+        )
+        return
       }
+      // The data is saved now: a failure from here on never says that nothing changed.
+      try {
+        await afterImport(core, file, notify)
+      } catch {
+        close()
+        setError(IMPORT_INCOMPLETE)
+        return
+      }
+      close()
       notify(
         r.siteKey === 'kept'
           ? `Imported ${cameIn(r.items, r.sharedLists + r.guestLists)}. This device kept its owner id.`
           : `Imported ${cameIn(r.items, r.sharedLists + r.guestLists)}.`,
       )
       onImported?.(r)
-    } catch (e) {
-      setError(
-        isHippoError(e, 'invalid-import')
-          ? `Not imported: it has one of your own lists as a list shared with you, or the reverse. Nothing was changed.`
-          : 'The import failed. Nothing was changed.',
-      )
     } finally {
       setBusy(false)
     }
   }
+
+  // One place for the error: in the sheet while it is open, under the picker otherwise.
+  const errorLine = error ? (
+    <p className="field__error" role="alert">
+      {error}
+    </p>
+  ) : null
+  const sheetError = pending !== null ? errorLine : null
 
   const pick = () => fileInput?.click()
   return (
@@ -103,32 +170,50 @@ export function BackupImport({ children, mergeOnly = false, onImported }: Backup
         data-testid="import-file"
         onChange={(e) => void onFile(e.currentTarget)}
       />
-      {error ? (
-        <p className="field__error" role="alert">
-          {error}
-        </p>
-      ) : null}
+      {pending === null ? errorLine : null}
       <BottomSheet
         open={pending !== null}
-        onClose={() => setPending(null)}
-        title="Import this backup?"
+        onClose={close}
+        title={confirmReplace ? 'Replace everything on this device?' : 'Import this backup?'}
         description={
           pending
-            ? `${pending.name}: ${plural(pending.file.items.length, 'wish', 'wishes')}, ${plural(pending.file.categories.length, 'category', 'categories')}, ${plural(pending.file.sharedLists.length + pending.file.guestLists.length, 'list', 'lists')}.`
+            ? confirmReplace
+              ? `Every wish, list and category on this device is deleted, then ${pending.name} is brought in. This cannot be undone.`
+              : `${pending.name}: ${plural(pending.file.items.length, 'wish', 'wishes')}, ${plural(pending.file.categories.length, 'category', 'categories')}, ${plural(pending.file.sharedLists.length + pending.file.guestLists.length, 'list', 'lists')}.`
             : undefined
         }
       >
-        <div className="app-stack">
-          {mergeOnly ? null : <p className="app-note">Merge keeps your wishes and updates any also in the file. Replace all deletes everything on this device first.</p>}
-          <Button variant="primary" fullWidth loading={busy} onClick={() => void doImport('merge')}>
-            {mergeOnly ? 'Bring them in' : 'Merge'}
-          </Button>
-          {mergeOnly ? null : (
-            <Button variant="danger" fullWidth disabled={busy} onClick={() => void doImport('replace')}>
+        {confirmReplace ? (
+          <div className="app-stack">
+            <p className="app-note">Save a backup of this device first, so you can go back.</p>
+            <Button variant="secondary" fullWidth icon={<Download />} loading={saving} disabled={busy} onClick={() => void saveFirst()}>
+              Save a backup first
+            </Button>
+            <p className="app-note" role="status">
+              {saved ?? ''}
+            </p>
+            {sheetError}
+            <Button variant="danger" fullWidth loading={busy} disabled={saving} onClick={() => void doImport('replace')}>
               Replace all
             </Button>
-          )}
-        </div>
+            <Button variant="ghost" fullWidth disabled={busy} onClick={() => setConfirmReplace(false)}>
+              Back
+            </Button>
+          </div>
+        ) : (
+          <div className="app-stack">
+            {mergeOnly ? null : <p className="app-note">Merge keeps your wishes and updates any also in the file. Replace all deletes everything on this device first.</p>}
+            {sheetError}
+            <Button variant="primary" fullWidth loading={busy} onClick={() => void doImport('merge')}>
+              {mergeOnly ? 'Bring them in' : 'Merge'}
+            </Button>
+            {mergeOnly ? null : (
+              <Button variant="danger" fullWidth disabled={busy} onClick={() => setConfirmReplace(true)}>
+                Replace all
+              </Button>
+            )}
+          </div>
+        )}
       </BottomSheet>
     </>
   )

@@ -4,6 +4,8 @@ export type HippoErrorCode =
   | 'not-found'
   | 'invalid-input'
   | 'invalid-import'
+  /** An import was saved, but a step after it (updating lists) failed: data did change. */
+  | 'import-incomplete'
   | 'unsupported-version'
   | 'not-published'
   | 'list-unpublished'
