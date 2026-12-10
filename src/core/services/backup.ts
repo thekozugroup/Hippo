@@ -219,6 +219,9 @@ export interface ImportResult {
  * in the file are remembered as deleted (topic and owner key only), so the
  * device still never opens them as a guest (FR-25).
  *
+ * Once the data is saved, a failure while updating lists with rules is
+ * `import-incomplete`: the import itself is not undone.
+ *
  * Either way, the import is refused (`invalid-import`) when a guest list
  * would be one of the lists this device owns or retired, or a shared list
  * one this device holds as a guest. Cached relay events are not part of
@@ -316,9 +319,15 @@ export async function importData(
       }
     },
   )
+  // The import is saved. From here on a failure must not say that nothing changed: it is
+  // `import-incomplete` (the lists catch up on the next change or start).
   // Lists with rules (and the wishlist) follow the wishes that came in.
   // Loaded here, so the first screen (which can open a backup) does not carry the list rules' code.
-  await (await import('./list-rules.ts')).reconcileLists(db, now)
+  try {
+    await (await import('./list-rules.ts')).reconcileLists(db, now)
+  } catch (e) {
+    throw new HippoError('import-incomplete', `imported, but the lists were not updated: ${e instanceof Error ? e.message : String(e)}`)
+  }
   return {
     items: file.items.length,
     categories: file.categories.length,

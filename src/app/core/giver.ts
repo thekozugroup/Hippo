@@ -86,21 +86,26 @@ export function useGiverSession(topic: string): GiverOpenState {
   useEffect(() => {
     let cancelled = false
     let session: GiverListSession | null = null
-    openGuestList(core, topic)
-      .then(async (s) => {
+    openGuestList(core, topic).then(
+      (s) => {
         if (cancelled) {
           s.stop()
           return
         }
         session = s
         setState({ key: topic, value: { kind: 'ready', session: s } })
-        await s.start()
-      })
-      .catch(async (e: unknown) => {
+        // The list is on screen now. A failure while starting (reading the saved copy, reaching the
+        // sync servers) keeps it there: the session shows the connection banner and keeps trying.
+        s.start().catch((e: unknown) => {
+          if (!cancelled) console.warn('Hippo: the list did not finish loading', e)
+        })
+      },
+      async (e: unknown) => {
         if (cancelled) return
         const value = await problemFor(core, { kind: 'topic', topic }, e)
         if (!cancelled) setState({ key: topic, value })
-      })
+      },
+    )
     return () => {
       cancelled = true
       session?.stop()

@@ -76,3 +76,35 @@
   flex-wrap: wrap;
   gap: var(--sp-2);
 }
+
+/* "More details": the optional fields behind one quiet row, like Settings' Deployment checks. */
+.item-more__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-related);
+  min-height: var(--h-md);
+  padding-block: var(--sp-2);
+  border-block: 1px solid var(--hairline);
+  color: var(--text-2);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+}
+.item-more__summary::-webkit-details-marker {
+  display: none;
+}
+.item-more__chevron {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  transition: transform var(--dur) var(--ease);
+}
+.item-more[open] .item-more__chevron {
+  transform: rotate(180deg);
+}
+.item-more__body {
+  padding-block-start: var(--space-group);
+}

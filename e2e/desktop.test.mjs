@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { animationsDone, need, ownLinkButton, test, transitionDone } from './harness.mjs'
-import { assertNoProblems } from './flows.test.mjs'
+import { assertNoProblems, openMoreDetails } from './flows.test.mjs'
 import { deviceUser } from './install.test.mjs'
 
 const { AxeBuilder } = createRequire(import.meta.url)('@axe-core/playwright')
@@ -26,7 +26,10 @@ async function addWish(page, { title, price, contrib }) {
   await h1(page, 'Add a wish').waitFor()
   await page.getByRole('textbox', { name: 'Name' }).fill(title)
   if (price) await page.getByRole('textbox', { name: 'Price' }).fill(price)
-  if (contrib) await page.getByRole('switch', { name: 'Let friends chip in' }).check()
+  if (contrib) {
+    await openMoreDetails(page)
+    await page.getByRole('switch', { name: 'Let friends chip in' }).check()
+  }
   await page.getByRole('button', { name: 'Add to wishlist' }).click()
   await page.waitForURL(/#\/wishlist$/)
 }
@@ -140,6 +143,7 @@ test('desktop: resizing across size classes keeps a half-filled form and an open
   // Typed at once on arrival, key by key: nothing is lost to the heading taking focus.
   await page.getByRole('textbox', { name: 'Name' }).pressSequentially('Half-typed wish')
   assert.equal(await page.getByRole('textbox', { name: 'Name' }).inputValue(), 'Half-typed wish')
+  await openMoreDetails(page)
   await page.getByRole('textbox', { name: 'Notes' }).fill('Size M, blue')
   for (const width of [390, 768, 1024, 2560, 720, 1440]) {
     await page.setViewportSize({ width, height: 900 })

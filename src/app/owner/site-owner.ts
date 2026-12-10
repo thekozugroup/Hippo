@@ -199,6 +199,18 @@ export function useHasSiteKey(): boolean | undefined {
   return useLiveQuery(async () => storedSitePubkey((await db.settings.get('site'))?.value) !== null, [db])
 }
 
+/**
+ * The role screens follow. A device that holds a site key the site does not report (yet) is the
+ * owner part-way through a change (a new owner id not deployed yet): it keeps the owner's screens,
+ * and Home says what is left to do.
+ */
+export function useEffectiveRole(): SiteRole | undefined {
+  const role = useSiteRole()
+  const hasKey = useHasSiteKey()
+  if (role === 'visitor') return hasKey === undefined ? undefined : hasKey ? 'owner' : 'visitor'
+  return role
+}
+
 /** In the app: read the site's hippo.json for the owner once after start, and again whenever the site is chosen or checked. */
 export function useOwnerRefresh(fetchFile: ((url: string) => Promise<{ status: number; body: string }>) | undefined): void {
   useEffect(() => {

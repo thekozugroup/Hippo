@@ -8,6 +8,7 @@ import vercelRaw from '../../../vercel.json?raw'
 import packageRaw from '../../../package.json?raw'
 import lockRaw from '../../../package-lock.json?raw'
 import readme from '../../../README.md?raw'
+import { PAGE_TIMEOUT_MS } from '../../core/services/page-metadata.ts'
 import { DEPLOY_URL, UPSTREAM_REPO_URL } from './hosting.ts'
 
 interface HeaderRule {
@@ -21,6 +22,7 @@ interface VercelConfig {
   outputDirectory?: string
   rewrites?: unknown
   redirects?: unknown
+  functions?: Record<string, { maxDuration?: number }>
   headers: HeaderRule[]
 }
 
@@ -51,6 +53,11 @@ describe('vercel.json', () => {
     // Vite writes the website to dist/ unless told otherwise; vite.config.ts only moves the Android build.
     expect(config.outputDirectory).toBe('dist')
     expect(pkg.scripts['android:web']).toContain('--mode native')
+  })
+
+  it('gives the link function 10 seconds, more than its own page timeout', () => {
+    expect(config.functions).toEqual({ 'api/preview.js': { maxDuration: 10 } })
+    expect(PAGE_TIMEOUT_MS).toBeLessThan(10_000)
   })
 
   it('assumes no sub-path: no rewrites or redirects, and no path prefix in any header rule', () => {

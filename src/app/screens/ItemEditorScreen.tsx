@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type Dispatch, type FormEvent, type SetStateAction } from 'react'
-import { Archive, ArchiveRestore, Plus, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, ChevronDown, Plus, Trash2 } from 'lucide-react'
 import { useLocation } from 'wouter'
 import {
   BottomSheet,
@@ -109,6 +109,11 @@ function initialState(item: Item | null, draft: DraftItem | null): FormState {
     categoryIds: item?.categoryIds ?? [],
     allowContributions: item?.allowContributions ?? false,
   }
+}
+
+/** Whether a field under "More details" has a value (then the section opens by itself). */
+function hasMoreDetails(f: FormState): boolean {
+  return f.quantity.trim() !== '1' || f.allowContributions || f.notes.trim() !== '' || f.imageUrl.trim() !== ''
 }
 
 function isWebAddress(s: string): boolean {
@@ -469,6 +474,16 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
   const [base, setBase] = useState<FormState>(start.base)
   const [currencyPicked, setCurrencyPicked] = useState(start.currencyPicked)
   const [restored, setRestored] = useState(start.restored)
+  // "More details" (how many, chipping in, notes, picture link) is closed on a fresh form. It opens by
+  // itself when one of those fields has a value: an edited wish, a shared page, a restored draft, or a
+  // picture a lookup found. Closing it again is the person's choice.
+  const details = hasMoreDetails(f)
+  const [moreOpen, setMoreOpen] = useState(details)
+  const [hadDetails, setHadDetails] = useState(details)
+  if (details !== hadDetails) {
+    setHadDetails(details)
+    if (details) setMoreOpen(true)
+  }
   const saved = useRef(false)
   // Unsaved typing is kept for this tab only (sessionStorage), so Back or a reload does not lose it.
   useEffect(() => {
@@ -567,6 +582,8 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
     const { errors: errs, price, quantity } = validate(f)
     setErrors(errs)
     if (Object.keys(errs).length > 0) {
+      // A field to fix under "More details" must be visible to take focus.
+      if (errs.quantity || errs.allowContributions || errs.imageUrl) setMoreOpen(true)
       notify(`Please check ${Object.keys(errs).length === 1 ? 'one field' : `${Object.keys(errs).length} fields`}.`)
       focusFirstError()
       return
@@ -665,6 +682,8 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
   }
 
   const err = (k: keyof Errors) => (errors[k] ? { error: errors[k] } : {})
+  // The preview tile shows once there is a name or a picture, never as a placeholder.
+  const picture = safeUrl(f.imageUrl.trim())
 
   return (
     <form className="item-form app-stack app-stack--loose" data-lookup={lookup.phase} onSubmit={(e) => void submit(e)} noValidate>
@@ -761,18 +780,6 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
         </Select>
       </div>
 
-      <TextField
-        label="How many?"
-        type="number"
-        inputMode="numeric"
-        min={1}
-        max={LIMITS.quantity}
-        value={f.quantity}
-        onChange={(e) => set('quantity', e.target.value)}
-        hint="For things you want more than one of."
-        {...err('quantity')}
-      />
-
       <div className="app-stack app-stack--tight">
         <p className="field__label" aria-hidden="true">
           How much do you want it?
@@ -824,49 +831,76 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
         </div>
       </fieldset>
 
-      <div className="app-stack">
-        <Switch
-          label="Let friends chip in"
-          description="Friends can promise part of the price."
-          checked={f.allowContributions}
-          onChange={(e) => set('allowContributions', e.target.checked)}
-          aria-invalid={errors.allowContributions ? true : undefined}
-          aria-describedby={errors.allowContributions ? 'contrib-error' : undefined}
-        />
-        {errors.allowContributions ? (
-          <p className="field__error" id="contrib-error">
-            {errors.allowContributions}
-          </p>
-        ) : null}
-      </div>
+      <details
+        className="item-more"
+        open={moreOpen}
+        onToggle={(e) => {
+          const now = e.currentTarget.open
+          if (now !== moreOpen) setMoreOpen(now)
+        }}
+      >
+        <summary className="item-more__summary">
+          <span>More details</span>
+          <ChevronDown className="item-more__chevron" aria-hidden="true" />
+        </summary>
+        <div className="app-stack app-stack--loose item-more__body">
+          <TextField
+            label="How many?"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={LIMITS.quantity}
+            value={f.quantity}
+            onChange={(e) => set('quantity', e.target.value)}
+            hint="For things you want more than one of."
+            {...err('quantity')}
+          />
 
-      <TextArea
-        label="Notes"
-        value={f.notes}
-        maxLength={LIMITS.notes}
-        placeholder="Size, colour, where to find it"
-        hint="Friends see these unless a list hides notes."
-        onChange={(e) => set('notes', e.target.value)}
-      />
+          <div className="app-stack">
+            <Switch
+              label="Let friends chip in"
+              description="Friends can promise part of the price."
+              checked={f.allowContributions}
+              onChange={(e) => set('allowContributions', e.target.checked)}
+              aria-invalid={errors.allowContributions ? true : undefined}
+              aria-describedby={errors.allowContributions ? 'contrib-error' : undefined}
+            />
+            {errors.allowContributions ? (
+              <p className="field__error" id="contrib-error">
+                {errors.allowContributions}
+              </p>
+            ) : null}
+          </div>
 
-      <div className="item-form__image">
-        <TextField
-          label="Picture link"
-          type="url"
-          inputMode="url"
-          autoComplete="off"
-          placeholder="https://"
-          value={f.imageUrl}
-          maxLength={LIMITS.url}
-          onChange={(e) => {
-            touched.current.add('imageUrl')
-            set('imageUrl', e.target.value)
-          }}
-          hint="Optional."
-          {...err('imageUrl')}
-        />
-        <Thumb name={f.title || '?'} src={safeUrl(f.imageUrl.trim())} size="lg" />
-      </div>
+          <TextArea
+            label="Notes"
+            value={f.notes}
+            maxLength={LIMITS.notes}
+            placeholder="Size, colour, where to find it"
+            hint="Friends see these unless a list hides notes."
+            onChange={(e) => set('notes', e.target.value)}
+          />
+
+          <div className="item-form__image">
+            <TextField
+              label="Picture link"
+              type="url"
+              inputMode="url"
+              autoComplete="off"
+              placeholder="https://"
+              value={f.imageUrl}
+              maxLength={LIMITS.url}
+              onChange={(e) => {
+                touched.current.add('imageUrl')
+                set('imageUrl', e.target.value)
+              }}
+              hint="Optional."
+              {...err('imageUrl')}
+            />
+            {f.title.trim() || picture ? <Thumb name={f.title} src={picture} size="lg" /> : null}
+          </div>
+        </div>
+      </details>
 
       {item && lists.length > 0 ? <ItemLists item={item} lists={lists} /> : null}
 

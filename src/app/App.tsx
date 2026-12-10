@@ -10,7 +10,7 @@ import { useGuestLists, useItems, useSettings, useSharedLists } from './core/dat
 import { NotifyProvider } from './core/NotifyProvider.tsx'
 import { onboardingStepFor } from './core/onboarding.ts'
 import { readSetupHint, writeSetupHint } from './core/setupHint.ts'
-import { checkStorage } from './core/storage.ts'
+import { checkStorage, useClosedForUpgrade, watchVersionChange, type StorageProblem } from './core/storage.ts'
 import { applyTheme } from './core/theme.ts'
 import { ErrorBoundary } from './layout/ErrorBoundary.tsx'
 import { lazyScreen } from './layout/lazyScreen.tsx'
@@ -19,6 +19,7 @@ import { titleFor } from './layout/titles.ts'
 import { HomeScreen } from './screens/HomeScreen.tsx'
 import { ListsScreen } from './screens/lists/ListsScreen.tsx'
 import { NotFoundScreen } from './screens/NotFoundScreen.tsx'
+import { DatabaseUpdatedScreen } from './screens/DatabaseUpdatedScreen.tsx'
 import { StorageUnavailableScreen } from './screens/StorageUnavailableScreen.tsx'
 import { WishlistScreen } from './screens/WishlistScreen.tsx'
 import { markSeen } from '../core/index.ts'
@@ -28,7 +29,7 @@ import { installGuideFor, installPlacement, readInstallEnv } from './pwa/guide.t
 import { isStandalone, onInstallChange, wasInstalledHere } from './pwa/install.ts'
 import { isNativeApp } from './native/platform.ts'
 import { takeTransferFromLocation } from './lib/transfer-inbox.ts'
-import { useHasSiteKey, useOwnerRefresh, useSiteRole } from './owner/site-owner.ts'
+import { useEffectiveRole, useHasSiteKey, useOwnerRefresh, useSiteRole } from './owner/site-owner.ts'
 import { siteFileFetcher } from './native/index.ts'
 import { appChoice, setAppChoice } from './owner/app-choice.ts'
 
@@ -300,21 +301,27 @@ function Loading() {
   )
 }
 
-/** Renders the app only once the on-device database opens; otherwise explains what to do. */
+/**
+ * Renders the app only once the on-device database opens; otherwise explains what to do. When a
+ * newer Hippo in another tab upgrades the database, this page lets go of it and asks for a reload.
+ */
 function StorageGate({ children }: { children: ReactNode }) {
   const core = useCore()
-  const [state, setState] = useState<'checking' | 'ok' | 'failed'>('checking')
+  const [state, setState] = useState<'checking' | 'ok' | StorageProblem>('checking')
+  const closedForUpgrade = useClosedForUpgrade(core.db)
+  useEffect(() => watchVersionChange(core.db), [core])
   useEffect(() => {
     let cancelled = false
-    void checkStorage(core.db).then((ok) => {
-      if (!cancelled) setState(ok ? 'ok' : 'failed')
+    void checkStorage(core.db).then((result) => {
+      if (!cancelled) setState(result)
     })
     return () => {
       cancelled = true
     }
   }, [core])
+  if (closedForUpgrade || state === 'outdated') return <DatabaseUpdatedScreen />
   if (state === 'checking') return <Loading />
-  if (state === 'failed') return <StorageUnavailableScreen />
+  if (state === 'unavailable') return <StorageUnavailableScreen />
   return children
 }
 
@@ -329,18 +336,6 @@ function OwnerOnly({ children }: { children: ReactNode }) {
   if (role === undefined) return <Loading />
   if (role === 'visitor') return <OwnerSignInScreen after={location} />
   return children
-}
-
-/**
- * The role screens follow. A device that holds a site key the site does not report (yet) is the
- * owner part-way through a change (a new owner id not deployed yet): it keeps the owner's screens,
- * and Home says what is left to do.
- */
-function useEffectiveRole(): ReturnType<typeof useSiteRole> {
-  const role = useSiteRole()
-  const hasKey = useHasSiteKey()
-  if (role === 'visitor') return hasKey === undefined ? undefined : hasKey ? 'owner' : 'visitor'
-  return role
 }
 
 /**
