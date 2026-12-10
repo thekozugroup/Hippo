@@ -22,7 +22,7 @@ export const LINK_PREVIEW_HOST = 'api.microlink.io'
 export const LINK_PREVIEW_SERVICE_NAME = 'Microlink'
 /** The UI must show this sentence next to the toggle, unchanged. */
 export const LINK_PREVIEW_DISCLOSURE =
-  'Hippo will send each link you add to Microlink (api.microlink.io), a third-party service, so it can look up the page\'s title and picture. Nothing else is sent.'
+  'Hippo will send each link you add to Microlink (api.microlink.io), a third-party service, so it can look up the page\'s title and picture. Microlink also sees your internet address. Nothing else is sent.'
 
 const ENDPOINT = `https://${LINK_PREVIEW_HOST}/`
 const DEFAULT_TIMEOUT_MS = 6000

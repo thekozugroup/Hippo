@@ -1,4 +1,4 @@
-import { Plus, Share2 } from 'lucide-react'
+import { Plus, Share2, ShieldCheck } from 'lucide-react'
 import { BigValue, LinkButton, List, ListRow, MoneyText, SectionHeader, Skeleton, Thumb, TwoTone } from '../../ui/index.ts'
 import { useCore } from '../core/context.ts'
 import { useAccountFlags, useGuestLists, useItems, useMainList, useSettings, useSharedLists } from '../core/data.ts'
@@ -10,6 +10,7 @@ import { HOME_ROUTE } from '../lib/app-route.ts'
 import { offersOpenInApp, openInAppLink, useInstalledHere } from '../pwa/open-in-app.ts'
 import { formatAdded, safeUrl } from '../lib/format.ts'
 import { BackupReminder } from './BackupReminder.tsx'
+import { heroLine } from './hero-line.ts'
 import { GuestListRow, OwnedListRow } from './lists/ListRows.tsx'
 import { SetupChecklist } from './SetupChecklist.tsx'
 import './HomeScreen.css'
@@ -50,6 +51,7 @@ export function HomeScreen() {
   const recent = [...(items ?? [])].sort((a, b) => b.createdAt - a.createdAt).slice(0, RECENT_SHOWN)
   const liveIds = new Set((items ?? []).map((i) => i.id))
   const mainShared = main?.status === 'published' && !main.linkPending
+  const anyShared = mainShared || (lists ?? []).some((l) => l.status === 'published')
   const { guide, installedHere } = useInstallGuide()
   // On Android, Chrome can say whether Hippo is already installed here (pwa/open-in-app.ts).
   const here = useInstalledHere(offersOpenInApp(guide))
@@ -84,13 +86,13 @@ export function HomeScreen() {
       nav="home"
       width="wide"
       busy={loading}
-      title={
-        empty ? (
-          <TwoTone tone="on-hero" muted="Make a wishlist," bright="share it with family and friends" />
-        ) : account?.signedIn && account.codeSaved ? (
-          <TwoTone tone="on-hero" muted="Your wishlist," bright="synced across your devices" />
-        ) : (
-          <TwoTone tone="on-hero" muted="Your wishlist," bright="kept only on this device" />
+      title={<TwoTone tone="on-hero" {...heroLine({ empty, signedIn: account?.signedIn === true, syncOn: account?.syncOn === true, shared: anyShared })} />}
+      intro={
+        empty || loading ? undefined : (
+          <a className="home-data-link frost frost--on-hero" href="#/data">
+            <ShieldCheck aria-hidden="true" />
+            <span>Where your data is</span>
+          </a>
         )
       }
     >

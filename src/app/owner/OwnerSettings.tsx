@@ -120,7 +120,7 @@ export function WebLinkLookupSection() {
         </h2>
         <Switch
           label="Fill in the name, picture and price"
-          description={`Your site (${host}) reads the shop page through its function on Vercel. The shop sees a request from Vercel, and Vercel's logs can show the link. Nothing goes to anyone else.`}
+          description={`Your site (${host}) reads the shop page through its function on Vercel. The shop sees a request from Vercel, and Vercel sees the link. Nothing goes to anyone else.`}
           checked={siteOn === true}
           disabled={siteOn === undefined}
           onChange={(e) => void change(e.target.checked)}
@@ -219,7 +219,7 @@ export function FrontPageSwitch({
   return (
     <Switch
       label="Show on this site's front page"
-      description={`Anyone who opens ${host} can see ${what}, without a link.${shared ? '' : prepare ? ' Turning this on shares your wishlist.' : ` ${wait}`}`}
+      description={`Anyone who opens ${host} can see ${what}, without a link, and so can the sync servers.${shared ? '' : prepare ? ' Turning this on shares your wishlist.' : ` ${wait}`}`}
       checked={pending ?? on}
       onChange={(e) => void change(e.target.checked)}
       data-testid="front-page-switch"

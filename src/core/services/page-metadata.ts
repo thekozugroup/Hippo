@@ -18,7 +18,7 @@ import { cleanImageUrl, cleanTitle, previewRequestUrl, type LinkPreviewPatch, ty
 /** Settings table key. Absent means on (the default in the app); the boolean `false` means the person turned it off. */
 export const PAGE_LOOKUP_SETTING_KEY = 'pageLookup'
 /** The Settings switch must show this sentence, unchanged. */
-export const PAGE_LOOKUP_DISCLOSURE = 'Hippo opens the shop page from your phone to read its name, picture and price; nothing is sent to anyone else.'
+export const PAGE_LOOKUP_DISCLOSURE = 'Hippo opens the shop page from your phone to read its name, picture and price. The shop sees a visit from your phone; nothing is sent to anyone else.'
 
 /** Largest part of a page that is read and parsed, in bytes (the native side stops reading here). */
 export const PAGE_MAX_BYTES = 1_500_000

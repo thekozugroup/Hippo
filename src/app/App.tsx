@@ -51,6 +51,7 @@ const AddDeviceScreen = lazyScreen(() => import('./screens/account/AddDeviceScre
 const LinkScreen = lazyScreen(() => import('./screens/account/LinkScreen.tsx').then((m) => m.default))
 const SignInScreen = lazyScreen(() => import('./screens/account/SignInScreen.tsx').then((m) => m.default))
 const RecoveryCodeScreen = lazyScreen(() => import('./screens/account/RecoveryCodeScreen.tsx').then((m) => m.default))
+const DataScreen = lazyScreen(() => import('./screens/data/DataScreen.tsx').then((m) => m.default))
 const ExistingScreen = lazyScreen(() => import('./screens/move/ExistingScreen.tsx').then((m) => m.default))
 const SiteScreen = lazyScreen(() => import('./screens/move/SiteScreen.tsx').then((m) => m.default))
 // The site owner (0.2.0): the front page for visitors, owner sign-in, claiming the site, passkeys.
@@ -73,6 +74,7 @@ function preloadFor(path: string): Promise<unknown> | undefined {
   if (path === '/move/receive') return LinkScreen.preload()
   if (path === '/account/sign-in') return SignInScreen.preload()
   if (path === '/account/code') return RecoveryCodeScreen.preload()
+  if (path === '/data') return DataScreen.preload()
   if (path === '/existing') return ExistingScreen.preload()
   if (path === '/site') return SiteScreen.preload()
   if (path.startsWith('/owner')) return OwnerSignInScreen.preload()
@@ -458,6 +460,7 @@ export function Routes() {
         <Route path="/move/receive">{() => <LinkScreen />}</Route>
         <Route path="/account/sign-in">{() => <SignInScreen />}</Route>
         <Route path="/account/code">{() => <OwnerOnly><RecoveryCodeScreen /></OwnerOnly>}</Route>
+        <Route path="/data">{() => <OwnerOnly><DataScreen /></OwnerOnly>}</Route>
         <Route path="/t/:payload" component={TransferLinkRoute} />
         <Route path="/site">{() => (isNativeApp() ? <OwnerOnly><SiteScreen /></OwnerOnly> : <NotFoundScreen />)}</Route>
         <Route path="/owner">{() => <OwnerSignInScreen />}</Route>

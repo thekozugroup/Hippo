@@ -86,7 +86,7 @@ export default function RecoveryCodeScreen() {
         <h2 id="code-what" className="sr-only">
           What it is for
         </h2>
-        <p className="app-note">It signs you in on another phone or browser.</p>
+        <p className="app-note">It signs you in on another phone or browser. Sync is on from now: your wishlist goes, encrypted, to the sync servers so your other devices can get it.</p>
         <p className="app-note">Hippo cannot recover it, and anyone who has it can read and change your wishlist. Keep it private.</p>
       </section>
 

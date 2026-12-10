@@ -239,9 +239,11 @@ test('owner: claim the site, add a passkey, sign out, sign back in with the pass
 
   // Settings names the relays "Sync servers" in plain words.
   await a.page.goto(at(L, '/settings', ownerId))
-  await a.page.getByRole('heading', { name: 'Sync servers' }).waitFor()
-  await a.page.getByText(/^Shared lists travel encrypted through these servers\./).waitFor()
-  await shots(a.page, 'owner-settings-sync-servers', a.page.getByRole('heading', { name: 'Sync servers' }))
+  // (Under a closed disclosure near the bottom, for whoever runs this copy.)
+  const servers = a.page.locator('summary', { hasText: 'Sync servers' })
+  await servers.click()
+  await a.page.getByText(/^Your wishes travel encrypted through these public servers\./).waitFor()
+  await shots(a.page, 'owner-settings-sync-servers', servers)
 
   // Home leads there: the passkey task is done now.
   await a.page.goto(L + '#/')

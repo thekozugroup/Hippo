@@ -130,7 +130,7 @@ test('app build: inside the app, setup has no install step and the app-only part
 
     await page.goto(`${server.url}#/settings`)
     await page.getByRole('heading', { level: 2, name: 'Shop pages' }).waitFor()
-    await page.getByText('Hippo opens the shop page from your phone to read its name, picture and price; nothing is sent to anyone else.').waitFor()
+    await page.getByText('Hippo opens the shop page from your phone to read its name, picture and price. The shop sees a visit from your phone; nothing is sent to anyone else.').waitFor()
     for (const gone of ['Install Hippo', 'Link lookup']) assert.equal(await page.getByRole('heading', { level: 2, name: gone }).count(), 0, gone)
     assert.equal(await page.getByText(/Bookmarklet/).count(), 0)
     assert.deepEqual(await page.evaluate(() => window.__violations), [])

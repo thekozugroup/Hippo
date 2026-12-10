@@ -786,6 +786,10 @@ describe('keeping it alive, changing the code, signing out', () => {
 class Servers implements Transport {
   readonly members: { net: MemoryNetwork; t: MemoryTransport; down: boolean; refuse: (e: NostrEvent) => boolean }[]
 
+  get relays(): string[] {
+    return this.members.map((m) => m.t.name)
+  }
+
   constructor(nets: readonly MemoryNetwork[]) {
     this.members = nets.map((net, i) => ({ net, t: new MemoryTransport({ network: net, name: `server-${i}` }), down: false, refuse: () => false }))
   }
@@ -1099,5 +1103,40 @@ describe('database upgrade', () => {
     expect(await db.accountRecords.count()).toBe(0)
     expect(db.verno).toBe(3)
     db.close()
+  })
+})
+
+describe('checking the sync servers', () => {
+  it('says per server whether it answered and how many of the account records it holds', async () => {
+    const { inspectSyncServers } = await import('./inspect.ts')
+    const nets = [new MemoryNetwork(), new MemoryNetwork(), new MemoryNetwork()]
+    const a = serverDevice(nets, 'a')
+    // Before any account: only who answers.
+    a.servers.members[2]!.down = true
+    const before = await inspectSyncServers(a, 60)
+    expect(before.records).toBeUndefined()
+    expect(before.servers.map((s) => s.answered)).toEqual([true, true, false])
+    expect(before.servers[0]?.holds).toBeUndefined()
+    a.servers.members[2]!.down = false
+
+    await ensureAccount(a)
+    await createItem(a.db, { title: 'Scarf' }, a.now())
+    await runAccountSync(a, FAST)
+    a.servers.members[1]!.refuse = () => true
+    await createItem(a.db, { title: 'Lamp' }, a.now())
+    await runAccountSync(a, FAST)
+    a.servers.members[2]!.down = true
+    const report = await inspectSyncServers(a, 60)
+    const total = report.records ?? 0
+    expect(total).toBeGreaterThan(2)
+    expect(report.servers.map((s) => [s.answered, s.holds])).toEqual([
+      [true, total],
+      [true, total - 1],
+      [false, undefined],
+    ])
+    // Read-only: nothing was sent.
+    const keys = deriveAccountKeys((await getAccountState(a.db))!.secret)
+    expect(nets[1]!.store.query(accountFilter(keys)).length).toBe(total - 1)
+    expect(a.servers.members[0]!.t.filterLog.at(-1)?.since).toBeUndefined()
   })
 })

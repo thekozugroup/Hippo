@@ -84,7 +84,7 @@ test(MAKER, async ({ browser, relay, baseUrl, state }) => {
   assert.equal(words.length, 13)
   const violations = await axeBothThemes(page, 'recovery code at 1440')
   await page.getByRole('button', { name: 'I have saved it' }).click()
-  await h1(page, /synced across your devices/).waitFor()
+  await h1(page, /synced and encrypted/).waitFor()
 
   // Settings, the Account section, at 1440.
   await sidebar(page).getByRole('link', { name: 'Settings' }).click()

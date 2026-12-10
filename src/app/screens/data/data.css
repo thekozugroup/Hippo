@@ -1,0 +1,181 @@
+/* Your data: where Hippo keeps things, and who can read them. Tokens only. */
+
+/* The flow at the top: this device, the sync servers, the people and devices that read from them. */
+.data-map {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: var(--space-card) var(--sp-4);
+  border-radius: var(--r-card);
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  list-style: none;
+}
+.data-map__node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  text-align: center;
+}
+.data-map__icon {
+  display: grid;
+  place-items: center;
+  width: var(--h-md);
+  height: var(--h-md);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.data-map__icon svg {
+  width: 22px;
+  height: 22px;
+}
+.data-map__label {
+  color: var(--text);
+  font-size: var(--fs-secondary);
+  font-weight: 500;
+  line-height: var(--lh-secondary);
+}
+.data-map__note {
+  color: var(--text-2);
+  font-size: var(--fs-label);
+  line-height: var(--lh-caption);
+}
+.data-map__arrow {
+  display: grid;
+  place-items: center;
+  height: var(--h-md);
+  color: var(--text-3);
+}
+.data-map__arrow svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* One place: what is kept there, who can read it, how to remove it. */
+.data-place {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-group);
+}
+.data-place__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-related);
+}
+.data-place__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r-thumb);
+  background: var(--surface-3);
+  color: var(--accent);
+}
+.data-place__icon svg {
+  width: 20px;
+  height: 20px;
+}
+.data-place__live {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+}
+.data-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-related);
+  margin: 0;
+}
+.data-facts__row {
+  display: grid;
+  gap: var(--sp-1);
+}
+.data-facts dt {
+  color: var(--text-3);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: var(--lh-label);
+  text-transform: uppercase;
+}
+.data-facts dd {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-secondary);
+  line-height: var(--lh-body);
+}
+@media (min-width: 40em) {
+  .data-facts__row {
+    grid-template-columns: 10rem minmax(0, 1fr);
+    gap: var(--sp-4);
+  }
+  .data-facts dt {
+    padding-top: 0.2em;
+  }
+}
+
+/* The sync servers and what each one holds. */
+.data-servers {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border-radius: var(--r-tile);
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  list-style: none;
+}
+.data-server {
+  display: flex;
+  align-items: center;
+  gap: var(--space-related);
+  min-height: var(--h-md);
+  padding: var(--sp-2) var(--sp-4);
+}
+.data-server + .data-server {
+  box-shadow: inset 0 1px 0 var(--hairline);
+}
+.data-server__dot {
+  flex: none;
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 50%;
+  background: var(--dot-dim);
+}
+.data-server[data-state='ok'] .data-server__dot {
+  background: var(--success);
+}
+.data-server[data-state='behind'] .data-server__dot {
+  background: var(--tone-amber-fg);
+}
+.data-server[data-state='silent'] .data-server__dot {
+  background: var(--text-3);
+}
+.data-server__host {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: var(--fs-secondary);
+}
+.data-server__state {
+  flex: none;
+  color: var(--text-2);
+  font-size: var(--fs-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+@media (forced-colors: active) {
+  .data-server__dot {
+    background: CanvasText;
+  }
+}

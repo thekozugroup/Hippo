@@ -137,7 +137,7 @@ describe('lookupPageOnDevice', () => {
     expect((await db.settings.get(PAGE_LOOKUP_SETTING_KEY))?.value).toBe(false)
     await setPageLookupEnabled(db, true)
     expect(await db.settings.get(PAGE_LOOKUP_SETTING_KEY)).toBeUndefined()
-    expect(PAGE_LOOKUP_DISCLOSURE).toBe('Hippo opens the shop page from your phone to read its name, picture and price; nothing is sent to anyone else.')
+    expect(PAGE_LOOKUP_DISCLOSURE).toBe('Hippo opens the shop page from your phone to read its name, picture and price. The shop sees a visit from your phone; nothing is sent to anyone else.')
   })
 
   it('finds the name, picture and price, fetching the cleaned link with the size cap', async () => {

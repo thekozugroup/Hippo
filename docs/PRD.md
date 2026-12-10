@@ -106,7 +106,7 @@ Threat model:
 
 | Party | Can see | Cannot see |
 |---|---|---|
-| Relay operator | Ciphertext, event sizes and timing, IP addresses; for a Hippo account, one more public key and topic, its number of records, their padded sizes and when they change | List content, claims, who is linked to whom by name; any account content, record types or ids |
+| Relay operator | Ciphertext, event sizes and timing, IP addresses; for a Hippo account, one more public key and topic, its number of records, their padded sizes and when they change | List content, claims, who is linked to whom by name; any account content, record types or ids. One connection per relay carries all of a device's lists and its account, so an operator that logs connections can tell they belong to the same person. Lists on a site's front page are readable by anyone, relays included |
 | Someone without the link | Nothing | Everything |
 | Someone who knows an account's topic only | The same as a relay | Everything else; they cannot change anything |
 | Giver with the link | List content, all claims and pledges, nicknames | Other givers' identities beyond nicknames |

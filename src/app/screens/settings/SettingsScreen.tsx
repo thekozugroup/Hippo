@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bookmark, Copy, Download, ExternalLink, Globe, RotateCcw, Tags, Upload } from 'lucide-react'
+import { Bookmark, ChevronDown, Copy, Download, ExternalLink, Globe, RotateCcw, ShieldCheck, Tags, Upload } from 'lucide-react'
 import { Button, LinkButton, SectionHeader, SegmentedControl, Switch, TextArea, TextField } from '../../../ui/index.ts'
 import {
   DEFAULT_RELAYS,
@@ -122,11 +122,13 @@ function ProfileSection() {
           hint={shown ? `Friends see \u201c${possessive(shown)} list\u201d.` : 'Shown at the top of lists you share.'}
           {...(error ? { error } : {})}
         />
-        <div>
-          <Button type="submit" variant="secondary" size="md" loading={saving} disabled={text === null}>
-            Save name
-          </Button>
-        </div>
+        {text !== null ? (
+          <div>
+            <Button type="submit" variant="secondary" size="md" loading={saving}>
+              Save name
+            </Button>
+          </div>
+        ) : null}
       </form>
       <div className="app-stack app-stack--tight" aria-labelledby="set-setup">
         <h3 id="set-setup" className="field__label">
@@ -207,7 +209,7 @@ function BackupSection() {
         {last ? ` Last backup: ${new Date(last).toLocaleDateString()}.` : ' No backup yet.'}
       </p>
       <p className="app-note">
-        <strong>Keep the file private.</strong> It contains the keys to your shared lists.
+        <strong>Keep the file private.</strong> It is not encrypted: anyone with it can read your wishes and change your lists.
       </p>
       <BackupImport>
         {(pick, busy) => (
@@ -221,6 +223,26 @@ function BackupSection() {
           </div>
         )}
       </BackupImport>
+    </section>
+  )
+}
+
+/** Where everything is kept, in one line, with the way to the full picture. */
+function DataSection() {
+  const native = isNativeApp()
+  return (
+    <section className="app-stack" aria-labelledby="set-data">
+      <h2 id="set-data" className="app-section-title">
+        Your data
+      </h2>
+      <p className="app-note">
+        {native ? 'Your wishes are kept on this phone.' : 'Your wishes are kept on this device.'} Shared lists and synced copies travel encrypted through public sync servers.
+      </p>
+      <div>
+        <LinkButton href="#/data" variant="secondary" size="md" icon={<ShieldCheck />}>
+          Where your data is
+        </LinkButton>
+      </div>
     </section>
   )
 }
@@ -299,6 +321,12 @@ function CaptureSection() {
         On Android, once Hippo is installed, use Share in any shop and pick Hippo.
       </p>
 
+      <details className="settings-deploy">
+        <summary className="settings-deploy__summary">
+          <span>On a computer, iPhone or iPad</span>
+          <ChevronDown className="settings-deploy__chevron" aria-hidden="true" />
+        </summary>
+        <div className="app-stack settings-deploy__body">
       <div className="app-stack app-stack--tight">
         <SectionHeader title="Bookmarklet for computers" level={3} />
         <p className="app-note">Drag this button to your bookmarks bar, then click it on a shop page.</p>
@@ -366,6 +394,8 @@ function CaptureSection() {
           </Button>
         </div>
       </div>
+        </div>
+      </details>
     </section>
   )
 }
@@ -429,7 +459,7 @@ function RelaySection() {
     try {
       await setRelayOverride(core.db, lines)
       setText(null)
-      notify('Sync servers saved. New lists will use them.')
+      notify('Sync servers saved.')
     } catch {
       setError('Could not save the sync servers. Please try again.')
     } finally {
@@ -453,12 +483,14 @@ function RelaySection() {
   }
 
   return (
-    <section className="app-stack" aria-labelledby="set-relays">
-      <h2 id="set-relays" className="app-section-title">
-        Sync servers
-      </h2>
+    <details className="settings-deploy">
+      <summary className="settings-deploy__summary">
+        <span id="set-relays">Sync servers</span>
+        <ChevronDown className="settings-deploy__chevron" aria-hidden="true" />
+      </summary>
+      <section className="app-stack settings-deploy__body" aria-labelledby="set-relays">
       <p className="app-note">
-        Shared lists travel encrypted through these servers. Changes apply to new lists only.
+        Your wishes travel encrypted through these public servers. Lists you share from now on use them, and sync uses them along with the default servers. <a href="#/data">Where your data is</a>
       </p>
       {core.forcedRelays ? (
         <p className="app-banner" role="note">
@@ -483,7 +515,8 @@ function RelaySection() {
           Reset to defaults
         </Button>
       </div>
-    </section>
+      </section>
+    </details>
   )
 }
 
@@ -495,11 +528,9 @@ function AboutSection() {
       </h2>
       <ul className="settings-facts">
         <li>No tracking, no ads. Free and open source (MIT licence).</li>
-        <li>Shared lists and gifts are end-to-end encrypted. The key stays in the link.</li>
+        <li>Shared lists and gifts are encrypted. Only people with the link can read them.</li>
         <li>Hippo hides gifts from you, but cannot stop you opening your own link elsewhere.</li>
         <li>Chipping in is a promise between friends. Hippo never handles money.</li>
-        <li>{isNativeApp() ? 'Hippo also loads wish pictures, and shop pages if link lookup is on.' : 'Hippo also loads wish pictures.'}</li>
-        <li>{isNativeApp() ? 'It reads the time from the Hippo website.' : 'Link lookups, if on, go through your site on Vercel, or Microlink.'}</li>
       </ul>
       <div className="app-row">
         <a className="btn btn--secondary btn--md" href={UPSTREAM_REPO_URL} target="_blank" rel="noopener noreferrer">
@@ -531,17 +562,20 @@ export default function SettingsScreen() {
           </Button>
         </div>
       </section>
-      {isNativeApp() ? null : <InstallSection />}
-      {/* Your Hippo account */}
+      {/* Where data lives, the account and the backup: together */}
+      <DataSection />
       <AccountSection />
+      <BackupSection />
       {/* The site's owner: make this site mine, the owner id and passkeys */}
       <OwnerSection />
-      <BackupSection />
       {isNativeApp() ? <SiteSection /> : null}
+      {/* Adding wishes */}
+      {isNativeApp() ? null : <InstallSection />}
       {isNativeApp() ? <AppCaptureSection /> : <CaptureSection />}
       {isNativeApp() ? <PageLookupSection /> : <WebLinkLookupSection />}
-      <RelaySection />
       <AboutSection />
+      {/* For whoever runs this copy: closed until opened */}
+      <RelaySection />
       <DeploymentChecks />
       <CategoriesSheet open={manage} onClose={() => setManage(false)} />
     </AppScreen>

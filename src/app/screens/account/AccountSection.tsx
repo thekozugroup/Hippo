@@ -45,7 +45,7 @@ export function AccountSection() {
         <h2 id="set-account" className="app-section-title">
           Your devices
         </h2>
-        <p className="app-note">Sync your wishlist across your phones and browsers. It is encrypted.</p>
+        <p className="app-note">Sync your wishes, lists and settings across your phones and browsers. Only your devices can read them.</p>
         <div className="app-row app-row--fill">
           <LinkButton href="#/move" variant="secondary" size="md" fullWidth icon={<Smartphone />}>
             Add a device
@@ -225,7 +225,7 @@ export function AccountSection() {
               <Button variant="danger" fullWidth loading={busy === 'remove'} disabled={busy === 'keep'} onClick={() => void signOut(true)}>
                 Sign out and remove
               </Button>
-              <p className="app-note">Removes wishes, lists and links from this device only.</p>
+              <p className="app-note">Removes wishes, lists and links from this device only. Encrypted copies stay on the sync servers until they expire.</p>
             </div>
           )}
         </div>

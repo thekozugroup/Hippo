@@ -43,6 +43,8 @@ export interface RelayAnswer {
 
 /** PROTOCOL.md section 7. Implementations never throw for a single relay failure. */
 export interface Transport {
+  /** The relays this transport talks to, when it knows them (for reports such as "Check servers"). */
+  readonly relays?: readonly string[]
   publish(event: NostrEvent): Promise<PublishResult>
   subscribe(filter: Filter, onEvent: (e: NostrEvent) => void, onEose?: (info: EoseInfo) => void): Unsubscribe
   fetch(filter: Filter, opts?: { timeoutMs?: number }): Promise<NostrEvent[]>

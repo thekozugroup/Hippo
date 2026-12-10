@@ -30,7 +30,7 @@ describe('Settings: link lookup and deployment checks', () => {
     const core = createCore({ dbName: `settings-${Math.random()}`, transport: new MemoryTransport() })
     render(<App core={core} />)
     const row = await screen.findByText('Deployment checks')
-    expect(screen.getByRole('group')).not.toHaveAttribute('open')
+    expect(row.closest('details')).not.toHaveAttribute('open')
     const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
     expect(headings[headings.length - 1]).toBe('About and privacy')
     expect(row.compareDocumentPosition(screen.getByRole('heading', { name: 'About and privacy' })) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()

@@ -22,6 +22,7 @@ const ROUTES: ReadonlyArray<[RegExp, string]> = [
   [/^\/move\/receive$/, 'Sign in with a device link'],
   [/^\/account\/sign-in$/, 'Sign in with your recovery code'],
   [/^\/account\/code$/, 'Your recovery code'],
+  [/^\/data$/, 'Your data'],
   [/^\/t\/[^/]+$/, 'Opening a device link'],
   [/^\/site$/, 'Your Hippo site'],
   [/^\/owner$/, 'Owner sign in'],

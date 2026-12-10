@@ -78,7 +78,7 @@ test('account: set up on one origin, sign in on another with the recovery code, 
   assert.equal(words.length, 13)
   await shots(a.page, 'recovery-code')
   await a.page.getByRole('button', { name: 'I have saved it' }).click()
-  await h1(a.page, /synced across your devices/).waitFor()
+  await h1(a.page, /synced and encrypted/).waitFor()
   // The secret never reaches a relay in any form a relay could read.
   const pubkeys = new Set(relay.events.map((e) => e.pubkey))
   assert.ok(!relay.events.some((e) => JSON.stringify(e).includes('Blue teapot')))
