@@ -6,6 +6,10 @@ export type LazyScreen<P extends object> = ComponentType<P> & { preload: () => P
  * A code-split screen that can be loaded ahead of time. Once loaded it renders
  * directly, without suspending, so a route transition can land on the real
  * screen instead of a loading placeholder.
+ *
+ * React keeps the error of a lazy component that failed to load and throws it
+ * again on every later render. So after a failure the lazy component is made
+ * anew: rendering the screen again (the error screen's "Try again") loads it again.
  */
 export function lazyScreen<P extends object>(load: () => Promise<ComponentType<P>>): LazyScreen<P> {
   let loaded: ComponentType<P> | null = null
@@ -22,11 +26,18 @@ export function lazyScreen<P extends object>(load: () => Promise<ComponentType<P
     )
     return promise
   }
-  const Lazy = lazy(async () => {
-    await preload()
-    if (!loaded) throw new Error('screen failed to load')
-    return { default: loaded }
-  })
+  const makeLazy = () =>
+    lazy(async () => {
+      try {
+        await preload()
+      } catch (e) {
+        Lazy = makeLazy()
+        throw e
+      }
+      if (!loaded) throw new Error('screen failed to load')
+      return { default: loaded }
+    })
+  let Lazy = makeLazy()
   function Screen(props: P) {
     const C = loaded
     return C ? <C {...props} /> : <Lazy {...props} />

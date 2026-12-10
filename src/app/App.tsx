@@ -10,7 +10,7 @@ import { useGuestLists, useItems, useSettings, useSharedLists } from './core/dat
 import { NotifyProvider } from './core/NotifyProvider.tsx'
 import { onboardingStepFor } from './core/onboarding.ts'
 import { readSetupHint, writeSetupHint } from './core/setupHint.ts'
-import { checkStorage } from './core/storage.ts'
+import { checkStorage, useClosedForUpgrade, watchVersionChange, type StorageProblem } from './core/storage.ts'
 import { applyTheme } from './core/theme.ts'
 import { ErrorBoundary } from './layout/ErrorBoundary.tsx'
 import { lazyScreen } from './layout/lazyScreen.tsx'
@@ -19,6 +19,7 @@ import { titleFor } from './layout/titles.ts'
 import { HomeScreen } from './screens/HomeScreen.tsx'
 import { ListsScreen } from './screens/lists/ListsScreen.tsx'
 import { NotFoundScreen } from './screens/NotFoundScreen.tsx'
+import { DatabaseUpdatedScreen } from './screens/DatabaseUpdatedScreen.tsx'
 import { StorageUnavailableScreen } from './screens/StorageUnavailableScreen.tsx'
 import { WishlistScreen } from './screens/WishlistScreen.tsx'
 import { markSeen } from '../core/index.ts'
@@ -298,21 +299,27 @@ function Loading() {
   )
 }
 
-/** Renders the app only once the on-device database opens; otherwise explains what to do. */
+/**
+ * Renders the app only once the on-device database opens; otherwise explains what to do. When a
+ * newer Hippo in another tab upgrades the database, this page lets go of it and asks for a reload.
+ */
 function StorageGate({ children }: { children: ReactNode }) {
   const core = useCore()
-  const [state, setState] = useState<'checking' | 'ok' | 'failed'>('checking')
+  const [state, setState] = useState<'checking' | 'ok' | StorageProblem>('checking')
+  const closedForUpgrade = useClosedForUpgrade(core.db)
+  useEffect(() => watchVersionChange(core.db), [core])
   useEffect(() => {
     let cancelled = false
-    void checkStorage(core.db).then((ok) => {
-      if (!cancelled) setState(ok ? 'ok' : 'failed')
+    void checkStorage(core.db).then((result) => {
+      if (!cancelled) setState(result)
     })
     return () => {
       cancelled = true
     }
   }, [core])
+  if (closedForUpgrade || state === 'outdated') return <DatabaseUpdatedScreen />
   if (state === 'checking') return <Loading />
-  if (state === 'failed') return <StorageUnavailableScreen />
+  if (state === 'unavailable') return <StorageUnavailableScreen />
   return children
 }
 
