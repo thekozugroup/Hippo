@@ -29,7 +29,7 @@ import { installGuideFor, installPlacement, readInstallEnv } from './pwa/guide.t
 import { isStandalone, onInstallChange, wasInstalledHere } from './pwa/install.ts'
 import { isNativeApp } from './native/platform.ts'
 import { takeTransferFromLocation } from './lib/transfer-inbox.ts'
-import { useHasSiteKey, useOwnerRefresh, useSiteRole } from './owner/site-owner.ts'
+import { useEffectiveRole, useHasSiteKey, useOwnerRefresh, useSiteRole } from './owner/site-owner.ts'
 import { siteFileFetcher } from './native/index.ts'
 import { appChoice, setAppChoice } from './owner/app-choice.ts'
 
@@ -334,18 +334,6 @@ function OwnerOnly({ children }: { children: ReactNode }) {
   if (role === undefined) return <Loading />
   if (role === 'visitor') return <OwnerSignInScreen after={location} />
   return children
-}
-
-/**
- * The role screens follow. A device that holds a site key the site does not report (yet) is the
- * owner part-way through a change (a new owner id not deployed yet): it keeps the owner's screens,
- * and Home says what is left to do.
- */
-function useEffectiveRole(): ReturnType<typeof useSiteRole> {
-  const role = useSiteRole()
-  const hasKey = useHasSiteKey()
-  if (role === 'visitor') return hasKey === undefined ? undefined : hasKey ? 'owner' : 'visitor'
-  return role
 }
 
 /**

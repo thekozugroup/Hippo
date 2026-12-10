@@ -32,6 +32,7 @@ import { offersOpenInApp } from '../../pwa/open-in-app.ts'
 import { OpenInAppLink } from '../../pwa/OpenInAppLink.tsx'
 import { installGuideFor, readInstallEnv } from '../../pwa/guide.ts'
 import { useGiverPlace } from './place.ts'
+import { useEffectiveRole } from '../../owner/site-owner.ts'
 import './GiverScreen.css'
 
 function Banner({ icon, title, children }: { icon: ReactNode; title: string; children?: ReactNode }) {
@@ -575,9 +576,19 @@ function GiverReady({ session, highlight, routed }: { session: GiverListSession;
   return <GiverList key={dedicated ?? ''} session={session} view={view} dedicated={dedicated} showAll={showAll} />
 }
 
+/**
+ * Where to go from a list that is not open: the lists, or the start for a visitor on a site with an
+ * owner (the lists page is the owner's, so it would ask a visitor to sign in).
+ */
+function useWayOut(): { href: string; backLabel: string; label: string } {
+  const role = useEffectiveRole()
+  return role === 'owner' || role === 'unowned' ? { href: '#/lists', backLabel: 'Lists', label: 'Go to lists' } : { href: '#/', backLabel: 'Home', label: 'Go home' }
+}
+
 function Opening() {
+  const out = useWayOut()
   return (
-    <AppScreen title="Opening list…" compactTitle back="#/lists" backLabel="Lists" busy>
+    <AppScreen title="Opening list…" compactTitle back={out.href} backLabel={out.backLabel} busy>
       <div className="app-stack">
         <Skeleton height={120} shape="tile" />
         <Skeleton height={120} shape="tile" />
@@ -587,9 +598,10 @@ function Opening() {
 }
 
 function Problem({ problem }: { problem: GiverProblem }) {
+  const out = useWayOut()
   if (problem.kind === 'own-list') {
     return (
-      <AppScreen title="This is your own list" compactTitle back="#/lists" backLabel="Lists">
+      <AppScreen title="This is your own list" compactTitle back={out.href} backLabel={out.backLabel}>
         <ScreenMessage
           actions={
             problem.listId ? (
@@ -597,8 +609,8 @@ function Problem({ problem }: { problem: GiverProblem }) {
                 Open list settings
               </LinkButton>
             ) : (
-              <LinkButton href="#/lists" variant="primary">
-                Go to your lists
+              <LinkButton href={out.href} variant="primary">
+                {out.href === '#/lists' ? 'Go to your lists' : out.label}
               </LinkButton>
             )
           }
@@ -626,11 +638,11 @@ function Problem({ problem }: { problem: GiverProblem }) {
   }
 
   return (
-    <AppScreen title="List not available" compactTitle back="#/lists" backLabel="Lists">
+    <AppScreen title="List not available" compactTitle back={out.href} backLabel={out.backLabel}>
       <ScreenMessage
         actions={
-          <LinkButton href="#/lists" variant="secondary">
-            Go to lists
+          <LinkButton href={out.href} variant="secondary">
+            {out.label}
           </LinkButton>
         }
       >
