@@ -18,7 +18,7 @@ import {
 import { filterAndSortItems, IMPORTANCE_LEVELS, type Importance, type ItemSort } from '../../core/index.ts'
 import { useCategories, useItems } from '../core/data.ts'
 import { AppScreen } from '../layout/AppScreen.tsx'
-import { IMPORTANCE_LABEL, importanceLevel, safeUrl } from '../lib/format.ts'
+import { IMPORTANCE_LABEL, importanceLevel, plural, safeUrl } from '../lib/format.ts'
 
 // Managing categories (which updates lists by category) loads on first use.
 const CategoriesSheet = lazy(() => import('./CategoriesSheet.tsx').then((m) => ({ default: m.CategoriesSheet })))
@@ -45,6 +45,13 @@ export function WishlistScreen() {
   const [categoryId, setCategoryId] = useState<string | undefined>()
   const [importance, setImportance] = useState<Importance | undefined>()
   const [sort, setSort] = useState<ItemSort>('importance')
+  // The count is said only after the person filters or sorts, never when the screen opens. Each change
+  // alters the text (a no-break space comes and goes), so the same count is said again.
+  const [changes, setChanges] = useState(0)
+  const view = (change: () => void) => {
+    change()
+    setChanges((n) => n + 1)
+  }
   // null until first opened, so the sheet's code loads then and stays mounted (focus returns to the chip on close).
   const [manage, setManage] = useState<boolean | null>(null)
 
@@ -78,11 +85,11 @@ export function WishlistScreen() {
       {(allItems?.length ?? 0) > 0 ? (
       <section className="app-stack app-stack--tight wishlist-toolbar" aria-label="Filter and sort">
         <div className="app-chips" role="group" aria-label="Category">
-          <Chip selected={validCategory === undefined} onClick={() => setCategoryId(undefined)}>
+          <Chip selected={validCategory === undefined} onClick={() => view(() => setCategoryId(undefined))}>
             All categories
           </Chip>
           {(categories ?? []).map((c) => (
-            <Chip key={c.id} selected={validCategory === c.id} onClick={() => setCategoryId(validCategory === c.id ? undefined : c.id)}>
+            <Chip key={c.id} selected={validCategory === c.id} onClick={() => view(() => setCategoryId(validCategory === c.id ? undefined : c.id))}>
               {catName.get(c.id)}
             </Chip>
           ))}
@@ -91,17 +98,20 @@ export function WishlistScreen() {
           </Chip>
         </div>
         <div className="app-chips" role="group" aria-label="Importance">
-          <Chip selected={importance === undefined} onClick={() => setImportance(undefined)}>
+          <Chip selected={importance === undefined} onClick={() => view(() => setImportance(undefined))}>
             Any importance
           </Chip>
           {IMPORTANCE_ORDER.map((level) => (
-            <Chip key={level} selected={importance === level} onClick={() => setImportance(importance === level ? undefined : level)}>
+            <Chip key={level} selected={importance === level} onClick={() => view(() => setImportance(importance === level ? undefined : level))}>
               {IMPORTANCE_LABEL[level]}
             </Chip>
           ))}
         </div>
         <div className="app-row app-row--nowrap wishlist-tools">
-          <Select label="Sort" value={sort} onChange={(e) => isSort(e.target.value) && setSort(e.target.value)} className="wishlist-sort">
+          <Select label="Sort" value={sort} onChange={(e) => {
+              const v = e.target.value
+              if (isSort(v)) view(() => setSort(v))
+            }} className="wishlist-sort">
             {SORTS.map((s) => (
               <option key={s.value} value={s.value}>
                 {s.label}
@@ -111,7 +121,7 @@ export function WishlistScreen() {
         </div>
         {archivedCount > 0 || showArchived ? (
           <div>
-            <Chip selected={showArchived} onClick={() => setShowArchived(!showArchived)}>
+            <Chip selected={showArchived} onClick={() => view(() => setShowArchived(!showArchived))}>
               {`Show archived (${archivedCount})`}
             </Chip>
           </div>
@@ -119,7 +129,10 @@ export function WishlistScreen() {
       </section>
       ) : null}
 
-      <section aria-label={showArchived ? 'Archived wishes' : 'Wishes'} aria-live="polite">
+      <p className="sr-only" role="status">
+        {changes > 0 && allItems !== undefined ? `${plural(shown.length, 'wish', 'wishes')} shown${changes % 2 === 0 ? '\u00a0' : ''}` : ''}
+      </p>
+      <section aria-label={showArchived ? 'Archived wishes' : 'Wishes'}>
         {allItems === undefined ? (
           <div className="app-stack">
             <Skeleton height={56} shape="tile" />
@@ -134,10 +147,12 @@ export function WishlistScreen() {
                 <Button
                   variant="secondary"
                   size="md"
-                  onClick={() => {
-                    setCategoryId(undefined)
-                    setImportance(undefined)
-                  }}
+                  onClick={() =>
+                    view(() => {
+                      setCategoryId(undefined)
+                      setImportance(undefined)
+                    })
+                  }
                 >
                   Clear filters
                 </Button>
