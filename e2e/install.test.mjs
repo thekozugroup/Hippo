@@ -257,6 +257,9 @@ test('install: on a phone, after skipping setup, the checklist offers installing
     const section = page.getByRole('region', { name: 'Install Hippo' })
     await section.getByRole('list').getByText('Add to home screen').waitFor()
     await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.timeline !== document.timeline || a.effect?.getComputedTiming().iterations === Infinity)) // contrast is measured at rest
+    // At the end of the page no control sits under the floating navigation (see flows.test.mjs).
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await page.waitForTimeout(100)
     violations.push(...(await axe(page, 'settings')))
     assert.deepEqual(violations, [])
     assertNoProblems(u.problems)

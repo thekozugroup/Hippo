@@ -314,7 +314,7 @@ test('lists: sharing the wishlist leaves the front page off; stopping it shows o
   await front.waitFor()
   await page.waitForTimeout(500)
   assert.equal(await front.isChecked(), false)
-  await page.getByText(/Anyone who opens localhost:\d+ can see your wishlist, without a link\./).waitFor()
+  await page.getByText(/Anyone who opens localhost:\d+ can see your wishlist, without a link, and so can the sync servers\./).waitFor()
 
   // Stopping says what it affects.
   await page.getByRole('button', { name: 'Stop sharing' }).click()

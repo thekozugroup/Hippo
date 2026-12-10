@@ -198,7 +198,7 @@ test('setup: "I already use Hippo" brings wishes in from a backup file and lands
   assert.equal(JSON.parse(file.buffer.toString('utf8')).sharedLists.length, 0)
   await u.page.goto(baseUrl + '#/lists')
   await u.page.waitForTimeout(300)
-  assert.equal(await u.page.locator('a[href^="#/list/"]:not([href="#/list/new"]):not([href="#/list/main"])').count(), 0)
+  assert.equal(await u.page.locator('a[href^="#/list/"]:not([href^="#/list/new"]):not([href="#/list/main"])').count(), 0)
   assertNoProblems(u.problems)
   await u.context.close()
 })
