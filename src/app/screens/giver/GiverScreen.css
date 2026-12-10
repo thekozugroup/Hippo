@@ -7,6 +7,26 @@
   font-weight: 500;
   color: var(--white);
 }
+.giver-calendar {
+  --focus-ring: var(--white);
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--sp-2);
+  min-height: var(--h-min);
+  padding-inline: var(--sp-4);
+  border: 0;
+  border-radius: var(--r-pill);
+  color: var(--white);
+  font: inherit;
+  font-size: var(--fs-secondary);
+  font-weight: 500;
+  cursor: pointer;
+}
+.giver-calendar svg {
+  width: 16px;
+  height: 16px;
+}
 .giver-message {
   white-space: pre-line;
 }

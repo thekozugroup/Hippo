@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { CloudOff, Copy, LockKeyhole, RefreshCw, Share2, UserRound, X } from 'lucide-react'
+import { CalendarPlus, CloudOff, Copy, LockKeyhole, RefreshCw, Share2, UserRound, X } from 'lucide-react'
 import { useLocation } from 'wouter'
 import { BottomSheet, Button, Chip, EmptyState, IconButton, LinkButton, SectionHeader, Skeleton, StatusPill, TwoTone } from '../../../ui/index.ts'
 import {
@@ -23,8 +23,9 @@ import { AppScreen } from '../../layout/AppScreen.tsx'
 import { ScreenMessage } from '../../layout/ScreenMessage.tsx'
 import { shareBaseUrl } from '../../lib/site-address.ts'
 import { SiteReachNote } from '../../lib/SiteReach.tsx'
-import { canShareSheet, haptic, shareSheet } from '../../native/index.ts'
-import { formatEventDate, plural, possessive } from '../../lib/format.ts'
+import { canShareSheet, haptic, isNativeApp, shareSheet } from '../../native/index.ts'
+import { canAddToCalendar, downloadCalendarEvent } from '../../lib/calendar.ts'
+import { formatEventWhen, plural, possessive } from '../../lib/format.ts'
 import { ClaimSheet, type SheetRequest } from './ClaimSheet.tsx'
 import { GiverItemCard, MyGiftLine } from './GiverItemCard.tsx'
 import { actionErrorMessage, claimResultMessage, describeRow, isCounted, itemHeadingId, orderHighlights, OWNER_HIDDEN_NOTE, requestItemId, todayIso } from './giverText.ts'
@@ -406,7 +407,13 @@ function GiverList({
   const intro = meta ? (
     <>
       {ownerLine ? <p className="giver-owner">{ownerLine}</p> : null}
-      {eventDate ? <p className="giver-date">{formatEventDate(eventDate)}</p> : null}
+      {eventDate ? <p className="giver-date">{formatEventWhen(eventDate)}</p> : null}
+      {canAddToCalendar(eventDate) && !isNativeApp() ? (
+        <button type="button" className="giver-calendar frost frost--on-hero" onClick={() => downloadCalendarEvent(title, eventDate)}>
+          <CalendarPlus aria-hidden="true" />
+          Add to calendar
+        </button>
+      ) : null}
       {message ? <p className="giver-message">{message}</p> : null}
     </>
   ) : null

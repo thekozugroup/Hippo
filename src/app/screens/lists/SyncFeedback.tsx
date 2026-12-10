@@ -16,8 +16,8 @@ export function SyncFeedback({ summary }: { summary: SyncSummary }) {
           {none
             ? 'Not sent yet. Hippo keeps trying.'
             : all
-              ? `Saved to ${summary.total === 1 ? 'the sync server' : `all ${summary.total} sync servers`}.`
-              : `Saved to ${summary.accepted} of ${summary.total} sync servers.`}
+              ? 'Sent. Friends with the link can see it.'
+              : `Sent to ${summary.accepted} of ${summary.total} sync servers.`}
         </p>
         {!none && !all ? <p>That is enough for friends to see it.</p> : null}
         <details className="app-details">
@@ -30,6 +30,9 @@ export function SyncFeedback({ summary }: { summary: SyncSummary }) {
               </li>
             ))}
           </ul>
+          <p>
+            The servers keep an encrypted copy that only the link opens. <a href="#/data">Where your data is</a>
+          </p>
         </details>
       </div>
     </div>

@@ -1,12 +1,16 @@
 import { useState, type FormEvent } from 'react'
 import { Plus } from 'lucide-react'
 import { useLocation } from 'wouter'
-import { Button, IconLink, LinkButton, List, SectionHeader, Skeleton, TextField } from '../../../ui/index.ts'
+import { Button, Chip, IconLink, LinkButton, List, SectionHeader, Skeleton, TextField } from '../../../ui/index.ts'
 import { useGuestLists, useItems, useMainList, useSharedLists } from '../../core/data.ts'
 import { AppScreen } from '../../layout/AppScreen.tsx'
 import { GuestListRow, MainListRow, OwnedListRow } from './ListRows.tsx'
 import { payloadFromPastedLink } from '../../lib/site-address.ts'
 import { isNativeApp } from '../../native/platform.ts'
+import './ListsScreen.css'
+
+/** One tap starts a list with this name (the new-list form reads `?name=`). */
+const OCCASION_STARTS = ['Birthday', 'Christmas', 'Wedding', 'Graduation'] as const
 
 /**
  * Android app only: a list link received in a chat may open in the browser (Android opens links to
@@ -89,6 +93,13 @@ export function ListsScreen() {
         ) : lists.length === 0 ? (
           <>
             <p className="app-note">A list groups some of your wishes for one occasion, like a birthday.</p>
+            <ul className="lists-occasions" aria-label="Start a list for">
+              {OCCASION_STARTS.map((name) => (
+                <li key={name}>
+                  <Chip href={`#/list/new?name=${encodeURIComponent(name)}`}>{name}</Chip>
+                </li>
+              ))}
+            </ul>
             <div>
               <LinkButton href="#/list/new" variant="secondary" icon={<Plus />}>
                 Make a list

@@ -179,7 +179,7 @@ test('account: a giver opening a shared list sees nothing about accounts or reco
   await owner.page.getByRole('checkbox', { name: 'Garden hose' }).check()
   await owner.page.getByRole('button', { name: 'Create list' }).click()
   await (await ownLinkButton(owner.page)).click()
-  await owner.page.getByText('Saved to the sync server.').waitFor()
+  await owner.page.getByText('Sent. Friends with the link can see it.').waitFor()
   const link = await owner.page.getByRole('textbox', { name: 'Link on its own' }).inputValue()
 
   const giver = await newUser(browser, relay, 'acct-giver', state)

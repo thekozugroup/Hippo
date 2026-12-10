@@ -219,7 +219,7 @@ test('device link: signs another browser in with wishes and a shared list, which
   await page.getByRole('checkbox', { name: 'Red wool scarf' }).check()
   await page.getByRole('button', { name: 'Create list' }).click()
   await (await ownLinkButton(page)).click()
-  await page.getByText('Saved to the sync server.').waitFor()
+  await page.getByText('Sent. Friends with the link can see it.').waitFor()
   const shareLink = await page.getByRole('textbox', { name: 'Link on its own' }).inputValue()
   const listUrl = page.url()
   const ownerPubkey = parseShareLink(shareLink).ownerPubkey

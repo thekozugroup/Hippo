@@ -1,7 +1,7 @@
 import { Gift } from 'lucide-react'
 import { ListRow, StatusPill, Thumb } from '../../../ui/index.ts'
 import type { GuestListSummary, SharedList } from '../../../core/index.ts'
-import { formatEventDate, listPlaceLabel, listStatusLabel, plural } from '../../lib/format.ts'
+import { eventShort, listPlaceLabel, listStatusLabel, plural } from '../../lib/format.ts'
 
 /** A list I made. Never shows claim state (FR-17). `mainShared`: the wishlist is shared. */
 export function OwnedListRow({ list, liveCount, mainShared }: { list: SharedList; liveCount: number; mainShared: boolean }) {
@@ -10,7 +10,7 @@ export function OwnedListRow({ list, liveCount, mainShared }: { list: SharedList
       href={`#/list/${list.id}`}
       leading={<Thumb name={list.name} size="sm" />}
       title={list.name}
-      secondary={[plural(liveCount, 'wish', 'wishes'), list.eventDate ? formatEventDate(list.eventDate) : null, listPlaceLabel(list, mainShared)].filter(Boolean).join(' · ')}
+      secondary={[plural(liveCount, 'wish', 'wishes'), list.eventDate ? eventShort(list.eventDate) : null, listPlaceLabel(list, mainShared)].filter(Boolean).join(' · ')}
       trailing={list.status === 'unpublished' ? <StatusPill status="draft" label="Sharing stopped" /> : undefined}
     />
   )
@@ -33,7 +33,7 @@ export function MainListRow({ list, liveCount }: { list: SharedList | null; live
 /** A list someone shared with me. */
 export function GuestListRow({ guest }: { guest: GuestListSummary }) {
   const name = guest.name ?? 'Shared list'
-  const secondary = guest.eventDate ? formatEventDate(guest.eventDate) : guest.nickname ? `You appear as ${guest.nickname}` : undefined
+  const secondary = guest.eventDate ? eventShort(guest.eventDate) : guest.nickname ? `You appear as ${guest.nickname}` : undefined
   return (
     <ListRow
       href={`#/g/${guest.topic}`}

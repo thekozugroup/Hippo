@@ -67,7 +67,7 @@ test(MAKER, async ({ browser, relay, baseUrl, state }) => {
   await page.getByRole('button', { name: 'Create list' }).click()
   await page.waitForURL((url) => /^#\/list\/[0-9a-f]{32}$/.test(url.hash))
   await (await ownLinkButton(page)).click()
-  await page.getByText('Saved to the sync server.').waitFor()
+  await page.getByText('Sent. Friends with the link can see it.').waitFor()
   state.tg.link = await page.getByRole('textbox', { name: 'Link on its own' }).inputValue()
 
   await page.goto(baseUrl)

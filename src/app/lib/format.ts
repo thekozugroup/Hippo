@@ -25,6 +25,36 @@ export function formatEventDate(date: string, locale?: string): string {
   )
 }
 
+/** Whole days from today (local) to a YYYY-MM-DD date; negative when it has passed. */
+export function daysUntil(date: string, now = Date.now()): number | undefined {
+  const [y, m, d] = date.split('-').map(Number)
+  if (!y || !m || !d) return undefined
+  const today = new Date(now)
+  const from = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())
+  return Math.round((Date.UTC(y, m - 1, d) - from) / (24 * 60 * 60 * 1000))
+}
+
+/** "today", "tomorrow", "in 5 days", "in 3 weeks", "in 4 months" for a coming date; nothing once it has passed or when it is over a year away. */
+export function eventCountdown(date: string, now = Date.now(), locale?: string): string | undefined {
+  const days = daysUntil(date, now)
+  if (days === undefined || days < 0 || days > 366) return undefined
+  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
+  if (days < 14) return rtf.format(days, 'day')
+  if (days < 60) return rtf.format(Math.round(days / 7), 'week')
+  return rtf.format(Math.round(days / 30.44), 'month')
+}
+
+/** A list's date for a heading: "Sat, 24 Dec 2026 · in 2 weeks", or the date alone once it has passed. */
+export function formatEventWhen(date: string, now = Date.now(), locale?: string): string {
+  const countdown = eventCountdown(date, now, locale)
+  return countdown ? `${formatEventDate(date, locale)} · ${countdown}` : formatEventDate(date, locale)
+}
+
+/** A list's date for a row: the countdown while it is coming, else the date. */
+export function eventShort(date: string, now = Date.now(), locale?: string): string {
+  return eventCountdown(date, now, locale) ?? formatEventDate(date, locale)
+}
+
 /** "today", "yesterday", "3 days ago" for a timestamp. */
 export function formatAdded(ts: number, now = Date.now(), locale?: string): string {
   const day = 24 * 60 * 60 * 1000

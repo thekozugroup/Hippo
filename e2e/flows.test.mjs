@@ -131,7 +131,7 @@ test('create and publish a list, with per-server feedback', async ({ baseUrl, st
   for (const t of ['Espresso machine', 'Wool socks', 'Board game night']) await page.getByRole('checkbox', { name: t }).check()
   await page.getByRole('button', { name: 'Create list' }).click()
   await (await ownLinkButton(page)).click()
-  await page.getByText('Saved to the sync server.').waitFor()
+  await page.getByText('Sent. Friends with the link can see it.').waitFor()
   const link = await page.getByRole('textbox', { name: 'Link on its own' }).inputValue()
   assert.match(link, /^http:\/\/127\.0\.0\.1:\d+\/hippo\/#\/l\/[A-Za-z0-9_-]+$/)
   state.link = link

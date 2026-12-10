@@ -53,7 +53,7 @@ import { shareBaseUrl } from '../../lib/site-address.ts'
 import { SiteReachNote } from '../../lib/SiteReach.tsx'
 import { dismissSiteGuide, needsSiteSetup } from '../../lib/site-reach.ts'
 import { canShareSheet, shareSheet } from '../../native/index.ts'
-import { formatEventDate, plural, summariseSync, type SyncSummary } from '../../lib/format.ts'
+import { formatEventWhen, plural, summariseSync, type SyncSummary } from '../../lib/format.ts'
 import { SyncFeedback } from './SyncFeedback.tsx'
 import { FrontPageSwitch } from '../../owner/OwnerSettings.tsx'
 import './ListEditorScreen.css'
@@ -208,13 +208,21 @@ function CategoryRules({
   )
 }
 
+/** `#/list/new?name=Birthday` (the occasion chips on Lists) fills in the name. */
+function suggestedName(): string {
+  const hash = typeof window === 'undefined' ? '' : window.location.hash
+  const query = hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : ''
+  const name = new URLSearchParams(query).get('name')?.trim() ?? ''
+  return name.length <= 60 ? name : ''
+}
+
 function NewListForm() {
   const core = useCore()
   const notify = useNotify()
   const [, navigate] = useLocation()
   const items = (useItems() ?? []).sort((a, b) => b.createdAt - a.createdAt)
   const categories = useCategories()
-  const [details, setDetails] = useState<DetailsState>({ name: '', eventDate: '', message: '' })
+  const [details, setDetails] = useState<DetailsState>(() => ({ name: suggestedName(), eventDate: '', message: '' }))
   const [errors, setErrors] = useState<DetailsErrors>({})
   const [scope, setScope] = useState<ScopeChoice>('all')
   const [picked, setPicked] = useState<string[]>([])
@@ -1305,7 +1313,7 @@ export function ListEditorScreen({ id }: { id?: string }) {
       title={list ? list.name : 'List'}
       occasion={list?.name}
       compactTitle
-      intro={list?.eventDate ? <p>{formatEventDate(list.eventDate)}</p> : null}
+      intro={list?.eventDate ? <p>{formatEventWhen(list.eventDate)}</p> : null}
       back="#/lists"
       backLabel="Back to lists"
       busy={list === undefined}
