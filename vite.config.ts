@@ -315,6 +315,9 @@ export default defineConfig(({ mode }) => {
             },
           ],
           navigateFallback: 'index.html',
+          // The link function (api/) and the files under .well-known/ (assetlinks.json) come from the
+          // server, never the app shell.
+          navigateFallbackDenylist: [/^\/api\//, /^\/\.well-known\//],
           cleanupOutdatedCaches: true,
         },
       }),
