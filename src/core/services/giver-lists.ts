@@ -298,7 +298,11 @@ export class GiverListSession {
       this.rememberTitles()
       this.emit()
       if (!this.stopped) this.connect()
-    })()
+    })().catch((e: unknown) => {
+      // The list stays open: it shows as not reached ("Try again", and a retry later) instead of loading forever.
+      if (!this.stopped) this.goOffline()
+      throw e
+    })
     return this.startPromise
   }
 
