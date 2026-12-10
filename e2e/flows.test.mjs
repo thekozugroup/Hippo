@@ -44,6 +44,16 @@ export function assertNoProblems(problems) {
   assert.deepEqual(problems, [], problems.join('\n'))
 }
 
+/**
+ * Opens "More details" on the wish form (how many, chipping in, notes, picture link), which is closed
+ * on a new wish. A second call leaves it open.
+ */
+export async function openMoreDetails(page) {
+  const details = page.locator('details.item-more')
+  if (!(await details.evaluate((d) => d.open))) await details.locator('summary').click()
+  await page.locator('details.item-more[open]').waitFor()
+}
+
 export async function addItem(page, baseUrl, { title, price, qty, love, contrib, newCategory }) {
   await page.goto(baseUrl + '#/item/new')
   // The address changes before the screen does (a route transition holds the old screen while the
@@ -51,14 +61,20 @@ export async function addItem(page, baseUrl, { title, price, qty, love, contrib,
   await page.getByRole('heading', { level: 1, name: 'Add a wish' }).waitFor()
   await page.getByRole('textbox', { name: 'Name' }).fill(title)
   if (price) await page.getByRole('textbox', { name: 'Price' }).fill(price)
-  if (qty) await page.getByRole('spinbutton', { name: 'How many?' }).fill(String(qty))
+  if (qty) {
+    await openMoreDetails(page)
+    await page.getByRole('spinbutton', { name: 'How many?' }).fill(String(qty))
+  }
   if (love) await page.getByRole('radio', { name: 'Would love' }).check()
   if (newCategory) {
     await page.getByRole('textbox', { name: 'New category' }).fill(newCategory)
     await page.getByRole('button', { name: 'Add category', exact: true }).click()
     await page.getByRole('button', { name: newCategory, pressed: true }).waitFor()
   }
-  if (contrib) await page.getByRole('switch', { name: 'Let friends chip in' }).check()
+  if (contrib) {
+    await openMoreDetails(page)
+    await page.getByRole('switch', { name: 'Let friends chip in' }).check()
+  }
   await page.getByRole('button', { name: 'Add to wishlist' }).click()
   await page.waitForURL(/#\/wishlist$/)
 }
@@ -354,6 +370,7 @@ test('share target and deep link prefill the Add form; hostile values are droppe
   await page.getByRole('heading', { level: 1, name: 'Add a wish' }).waitFor()
   assert.equal(await page.getByRole('textbox', { name: 'Name' }).inputValue(), '<img src=x onerror=alert(1)>')
   assert.equal(await page.getByRole('textbox', { name: 'Shop link' }).inputValue(), '')
+  await openMoreDetails(page)
   assert.equal(await page.getByRole('textbox', { name: 'Picture link' }).inputValue(), '')
   assert.equal(await page.locator('img[src="x"]').count(), 0)
 
