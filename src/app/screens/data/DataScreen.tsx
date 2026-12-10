@@ -8,7 +8,7 @@ import { ArrowRight, Globe, Monitor, ServerCog, ShieldCheck, Smartphone, Users }
 import { LinkButton } from '../../../ui/index.ts'
 import { accountSummary } from '../../../core/account/service.ts'
 import { useCore } from '../../core/context.ts'
-import { useAllSharedLists, useCategories, useItems, useLinkPreviewEnabled, usePageLookupEnabled } from '../../core/data.ts'
+import { useAllSharedLists, useCategories, useGuestLists, useItems, useLinkPreviewEnabled, usePageLookupEnabled } from '../../core/data.ts'
 import { AppScreen } from '../../layout/AppScreen.tsx'
 import { isNativeApp } from '../../native/platform.ts'
 import { useSiteRole } from '../../owner/site-owner.ts'
@@ -85,26 +85,32 @@ function useDeviceStorage(): { usage?: number; persisted?: boolean } {
   return state
 }
 
-/** On the website, does the owner's own site look up links (the function exists and is switched on)? */
-function useSiteLookup(owner: boolean): boolean | undefined {
+/**
+ * How a link added on this device is looked up, chosen as the wish form chooses it: the phone itself
+ * (Android app), the owner's own site function (website, owner, the function exists; its own switch
+ * decides whether it runs), or the opt-in Microlink. Undefined until known.
+ */
+function useLookupWay(owner: boolean): { way: 'device' | 'microlink' } | { way: 'site'; on: boolean } | undefined {
   const core = useCore()
-  const asks = owner && !isNativeApp()
-  const [on, setOn] = useState<boolean | undefined>(undefined)
+  const native = isNativeApp()
+  const [site, setSite] = useState<{ way: 'site'; on: boolean } | { way: 'microlink' } | undefined>(undefined)
   useEffect(() => {
-    if (!asks) return
+    if (native || !owner) return
     let cancelled = false
     void (async () => {
-      const site = await import('../../owner/site-lookup.ts')
-      const result = (await site.siteHasPreview()) && (await site.getSiteLookupEnabled(core.db))
-      if (!cancelled) setOn(result)
+      const lookup = await import('../../owner/site-lookup.ts')
+      const result: { way: 'site'; on: boolean } | { way: 'microlink' } = (await lookup.siteHasPreview()) ? { way: 'site', on: await lookup.getSiteLookupEnabled(core.db) } : { way: 'microlink' }
+      if (!cancelled) setSite(result)
     })().catch(() => {
-      if (!cancelled) setOn(false)
+      if (!cancelled) setSite({ way: 'microlink' })
     })
     return () => {
       cancelled = true
     }
-  }, [core, asks])
-  return asks ? on : false
+  }, [core, native, owner])
+  if (native) return { way: 'device' }
+  if (!owner) return { way: 'microlink' }
+  return site
 }
 
 export default function DataScreen() {
@@ -118,10 +124,14 @@ export default function DataScreen() {
   const lookupNative = usePageLookupEnabled()
   const storage = useDeviceStorage()
   const owner = useSiteRole() === 'owner'
-  const siteLookup = useSiteLookup(owner)
+  const lookup = useLookupWay(owner)
+  const guests = useGuestLists()
 
-  const synced = summary !== undefined && summary.phase !== 'none'
+  // A device whose code was changed elsewhere ("replaced") no longer syncs: it is not counted as synced.
+  const synced = summary?.phase === 'on' || summary?.phase === 'off'
+  const replaced = summary?.phase === 'replaced'
   const shared = (lists ?? []).filter((l) => l.status === 'published')
+  const opened = guests?.length ?? 0
   const Device = native ? Smartphone : Monitor
 
   const counts =
@@ -129,13 +139,19 @@ export default function DataScreen() {
       ? `${plural(items.length, 'wish', 'wishes')}, ${plural(lists.length, 'list', 'lists')} and ${plural(categories.length, 'category', 'categories')}`
       : undefined
 
-  const serversLive = !synced
-    ? shared.length === 0
-      ? 'Nothing yet. Hippo uses them when you share a list or add a device.'
-      : `Encrypted copies of the ${plural(shared.length, 'list', 'lists')} you shared. Your whole wishlist is not synced.`
-    : summary?.phase === 'off'
-      ? 'An encrypted copy of your wishlist. Sync is off on this device, so this device sends nothing new.'
-      : 'An encrypted copy of your whole wishlist, so your other devices get it.'
+  const notSynced = [
+    shared.length > 0 ? `the ${plural(shared.length, 'list', 'lists')} you shared` : '',
+    opened > 0 ? 'anything you marked on lists friends shared with you' : '',
+  ].filter(Boolean)
+  const serversLive = replaced
+    ? 'Your recovery code was changed on another device, so this device no longer syncs. Sign in with the new code to sync again.'
+    : !synced
+      ? notSynced.length === 0
+        ? 'Nothing yet. Hippo uses them when you share a list, open a friend’s list or add a device.'
+        : `Encrypted copies of ${notSynced.join(', and ')}. Your whole wishlist is not synced.`
+      : summary?.phase === 'off'
+        ? 'An encrypted copy of your wishlist. Sync is off on this device, so this device sends nothing new.'
+        : 'An encrypted copy of your whole wishlist, so your other devices get it.'
 
   return (
     <AppScreen area="settings" title="Your data" back="#/settings" backLabel="Back to Settings" intro="Where Hippo keeps your wishes, and who can read them.">
@@ -209,7 +225,7 @@ export default function DataScreen() {
           facts={[
             {
               term: 'What',
-              text: 'Public servers that pass data between devices, run by independent people and companies, not by Hippo. They hold copies of each list you share, the gifts friends mark on them, and your whole wishlist once you open your recovery code or add a device.',
+              text: 'Public servers that pass data between devices, run by independent people and companies, not by Hippo. They hold copies of each list you share, the gifts friends mark on them, the gifts you mark on friends’ lists, and your whole wishlist once you open your recovery code or add a device.',
             },
             {
               term: 'Who can read it',
@@ -219,11 +235,11 @@ export default function DataScreen() {
             },
             {
               term: 'How long',
-              text: 'Each copy expires about 13 to 15 months after it was last sent. While a device syncs, Hippo sends it again before then.',
+              text: 'Each copy is marked to expire about 13 to 15 months after it was last sent, and a device that syncs sends it again before then. A server may also drop copies sooner, or keep them longer.',
             },
             {
               term: 'Remove it',
-              text: 'Deleting a list, or stopping sharing, replaces its copies with empty ones. A wish taken off a shared list stays there, encrypted, until it expires. Hippo cannot make a server erase what it already kept.',
+              text: 'Stopping sharing or deleting a list replaces its copies, so the link shows only the list’s name. Gifts friends marked, and a wish taken off a shared list, stay there encrypted until they expire. Hippo cannot make a server erase what it already kept.',
             },
           ]}
         />
@@ -244,11 +260,13 @@ export default function DataScreen() {
             },
             {
               term: 'Who can read it',
-              text: 'Anyone who has the link, including the app you send it with, so send it only to people you trust. Friends see what each other marked; Hippo hides it from you.',
+              text: owner
+                ? 'Anyone who has the link, including the app you send it with, so send it only to people you trust. Lists you show on your site’s front page can be read by anyone who opens the site. Friends see what each other marked; Hippo hides it from you.'
+                : 'Anyone who has the link, including the app you send it with, so send it only to people you trust. Friends see what each other marked; Hippo hides it from you.',
             },
             {
               term: 'Remove it',
-              text: 'Stop sharing or delete the list: its link stops working. Someone who already opened it may still have what they saw.',
+              text: 'Stop sharing or delete the list: the link then shows only the list’s name. Someone who already opened it may still have what they saw.',
             },
           ]}
         />
@@ -257,17 +275,25 @@ export default function DataScreen() {
       <Place id="data-other" icon={<Globe />} title="Other services">
         <ul className="settings-facts">
           <li>Wish pictures load from the shop’s website, which sees your device’s internet address.</li>
-          <li>{native ? 'The Hippo website sees the phone’s internet address when the app checks the time and the site’s settings. It never receives your wishes.' : 'The website that serves Hippo sees your internet address when you open it, like any website. It never receives your wishes.'}</li>
+          <li>
+            {native
+              ? 'The Hippo website sees the phone’s internet address when the app checks the time and the site’s settings. It never receives your wishes.'
+              : lookup?.way === 'site'
+                ? 'The website that serves Hippo sees your internet address when you open it, like any website.'
+                : 'The website that serves Hippo sees your internet address when you open it, like any website. It never receives your wishes.'}
+          </li>
           {native ? (
             <li>
               {lookupNative === false
                 ? 'Reading shop pages is off.'
                 : 'To fill in a wish, this phone opens the shop page itself, so the shop sees a visit from your phone. The link is not sent to anyone else.'}
             </li>
-          ) : (
+          ) : lookup === undefined ? null : (
             <li>
-              {siteLookup
-                ? 'Link lookup goes through your own site on Vercel: Vercel sees each link you add and reads the shop page for you.'
+              {lookup.way === 'site'
+                ? lookup.on
+                  ? 'Link lookup goes through your own site on Vercel: Vercel sees each link you add and reads the shop page for you.'
+                  : 'Link lookup is off: links you add are not sent anywhere.'
                 : lookupWeb
                   ? 'Link lookup is on: each link you add is sent to Microlink (api.microlink.io), which also sees your internet address.'
                   : 'Link lookup is off: links you add are not sent anywhere.'}

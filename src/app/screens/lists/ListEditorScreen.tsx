@@ -54,7 +54,7 @@ import { SiteReachNote } from '../../lib/SiteReach.tsx'
 import { dismissSiteGuide, needsSiteSetup } from '../../lib/site-reach.ts'
 import { canShareSheet, shareSheet } from '../../native/index.ts'
 import { formatEventWhen, plural, summariseSync, type SyncSummary } from '../../lib/format.ts'
-import { SyncFeedback } from './SyncFeedback.tsx'
+import { SyncFeedback, type FeedbackKind } from './SyncFeedback.tsx'
 import { FrontPageSwitch } from '../../owner/OwnerSettings.tsx'
 import './ListEditorScreen.css'
 
@@ -407,7 +407,12 @@ function useEditorActions(list: SharedList, ensure?: () => Promise<SharedList>) 
   const core = useCore()
   const notify = useNotify()
   const [busy, setBusy] = useState<string | null>(null)
-  const [summary, setSummary] = useState<SyncSummary | null>(null)
+  const [summary, setSummaryState] = useState<SyncSummary | null>(null)
+  const [feedbackKind, setFeedbackKind] = useState<FeedbackKind>('sent')
+  const setSummary = (s: SyncSummary, kind: FeedbackKind = 'sent') => {
+    setSummaryState(s)
+    setFeedbackKind(kind)
+  }
 
   const run = async (label: string, fn: () => Promise<void>) => {
     if (busy !== null && busy !== 'update') return
@@ -471,7 +476,7 @@ function useEditorActions(list: SharedList, ensure?: () => Promise<SharedList>) 
   const unpublish = () =>
     run('unpublish', async () => {
       const r = await unpublishList(core, list.id)
-      setSummary(summariseSync([r]))
+      setSummary(summariseSync([r]), 'stopped')
       if (!r.ok) nudgeSyncRetry()
       notify(r.ok ? 'Sharing stopped.' : 'Sharing stopped here. Friends see this once you are online.')
     })
@@ -479,12 +484,12 @@ function useEditorActions(list: SharedList, ensure?: () => Promise<SharedList>) 
   const rotate = () =>
     run('rotate', async () => {
       const r = await rotateList(core, list.id)
-      setSummary(summariseSync([r.published, r.unpublishedOld]))
+      setSummary(summariseSync([r.published, r.unpublishedOld]), 'rotated')
       if (!r.published.ok || !r.unpublishedOld.ok) nudgeSyncRetry()
       notify(r.published.ok && r.unpublishedOld.ok ? 'New link ready. The old link no longer works.' : 'New link made. It works once it has synced.')
     })
 
-  return { busy, summary, run, change, setWish, sharedNotice, retry, unpublish, rotate }
+  return { busy, summary, feedbackKind, run, change, setWish, sharedNotice, retry, unpublish, rotate }
 }
 
 type Actions = ReturnType<typeof useEditorActions>
@@ -587,7 +592,7 @@ function LinkState({
 }
 
 function SyncStatus({ list, actions }: { list: SharedList; actions: Actions }) {
-  const { busy, summary } = actions
+  const { busy, summary, feedbackKind } = actions
   return (
     <>
       {busy === 'update' ? (
@@ -596,7 +601,7 @@ function SyncStatus({ list, actions }: { list: SharedList; actions: Actions }) {
         </p>
       ) : null}
       {/* A "not sent yet" result goes away once the background retry has sent everything. */}
-      {summary && !(summary.accepted === 0 && !summary.empty && !list.syncPending && !list.linkPending) ? <SyncFeedback summary={summary} /> : null}
+      {summary && !(summary.accepted === 0 && !summary.empty && !list.syncPending && !list.linkPending) ? <SyncFeedback summary={summary} kind={feedbackKind} /> : null}
     </>
   )
 }

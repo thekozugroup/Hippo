@@ -1,25 +1,44 @@
 import { CheckCircle2, CloudOff } from 'lucide-react'
 import { hostOf, type SyncSummary } from '../../lib/format.ts'
 
-/** Per-server outcome of the last publish or update, in plain words. */
-export function SyncFeedback({ summary }: { summary: SyncSummary }) {
+/** What the last action sent: the list (shared or updated), its end (sharing stopped), or a new link. */
+export type FeedbackKind = 'sent' | 'stopped' | 'rotated'
+
+const WORDS: Record<FeedbackKind, { all: string; some: (accepted: number, total: number) => string; enough: string; note: string }> = {
+  sent: {
+    all: 'Sent. Friends with the link can see it.',
+    some: (a, t) => `Sent to ${a} of ${t} sync servers.`,
+    enough: 'That is enough for friends to see it.',
+    note: 'The servers keep an encrypted copy that only the link opens.',
+  },
+  stopped: {
+    all: 'Sharing stopped. The link now says the list is no longer shared.',
+    some: (a, t) => `Sharing stopped on ${a} of ${t} sync servers.`,
+    enough: 'That is enough for friends to see it.',
+    note: 'The link still shows the list’s name. Gifts friends marked stay on the servers, encrypted, until they expire.',
+  },
+  rotated: {
+    all: 'New link sent. The old link no longer shows the list.',
+    some: (a, t) => `New link sent to ${a} of ${t} sync servers.`,
+    enough: 'That is enough for friends with the new link to see it.',
+    note: 'The servers keep an encrypted copy that only the new link opens.',
+  },
+}
+
+/** Per-server outcome of the last publish, update, stop or new link, in plain words. */
+export function SyncFeedback({ summary, kind = 'sent' }: { summary: SyncSummary; kind?: FeedbackKind }) {
   if (summary.empty) {
     return <p className="app-note motion-enter">Everything was already up to date.</p>
   }
+  const words = WORDS[kind]
   const all = summary.accepted === summary.total
   const none = summary.accepted === 0
   return (
     <div className={none ? 'app-banner app-banner--warn motion-enter' : 'app-banner motion-enter'}>
       {none ? <CloudOff aria-hidden="true" /> : <CheckCircle2 aria-hidden="true" />}
       <div className="app-banner__body">
-        <p className="app-banner__title">
-          {none
-            ? 'Not sent yet. Hippo keeps trying.'
-            : all
-              ? 'Sent. Friends with the link can see it.'
-              : `Sent to ${summary.accepted} of ${summary.total} sync servers.`}
-        </p>
-        {!none && !all ? <p>That is enough for friends to see it.</p> : null}
+        <p className="app-banner__title">{none ? 'Not sent yet. Hippo keeps trying.' : all ? words.all : words.some(summary.accepted, summary.total)}</p>
+        {!none && !all ? <p>{words.enough}</p> : null}
         <details className="app-details">
           <summary>Details</summary>
           <ul className="sync-servers">
@@ -31,7 +50,7 @@ export function SyncFeedback({ summary }: { summary: SyncSummary }) {
             ))}
           </ul>
           <p>
-            The servers keep an encrypted copy that only the link opens. <a href="#/data">Where your data is</a>
+            {words.note} <a href="#/data">Where your data is</a>
           </p>
         </details>
       </div>

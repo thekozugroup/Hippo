@@ -2,11 +2,13 @@
 // backup?" sheet, and the import itself. Used by Settings and by "I already use Hippo" in setup.
 // In the Android app the picker is the system's document picker (the WebView's file chooser).
 
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
 import { Download } from 'lucide-react'
 import { BottomSheet, Button } from '../../ui/index.ts'
 import { importData, isHippoError, listSharedLists, parseExportFile, setOnboarding, getSettings, type ExportFile, type ImportResult } from '../../core/index.ts'
 import type { Core } from '../../core/index.ts'
+import { accountSummary } from '../../core/account/service.ts'
 import { useCore } from '../core/context.ts'
 import { useNotify } from '../core/notify.ts'
 import { writeSetupHint } from '../core/setupHint.ts'
@@ -54,6 +56,21 @@ export function BackupImport({ children, mergeOnly = false, onImported }: Backup
   const [pending, setPending] = useState<{ name: string; file: ExportFile } | null>(null)
   // "Replace all" asks once more, and offers a backup of what is here first.
   const [confirmReplace, setConfirmReplace] = useState(false)
+  // With sync on, the deletions reach every device signed in to the account, so the sheet says so.
+  const syncing = useLiveQuery(async () => (await accountSummary(db)).phase === 'on', [db]) === true
+  // Each step unmounts the button that opened it: focus moves to the new step's first control.
+  const confirmFirst = useRef<HTMLButtonElement>(null)
+  const chooseFirst = useRef<HTMLButtonElement>(null)
+  const stepChanged = useRef(false)
+  useEffect(() => {
+    if (!stepChanged.current) return
+    stepChanged.current = false
+    ;(confirmReplace ? confirmFirst : chooseFirst).current?.focus()
+  }, [confirmReplace])
+  const toStep = (confirm: boolean) => {
+    stepChanged.current = true
+    setConfirmReplace(confirm)
+  }
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState<string | undefined>()
   const [error, setError] = useState<string | undefined>()
@@ -174,11 +191,13 @@ export function BackupImport({ children, mergeOnly = false, onImported }: Backup
       <BottomSheet
         open={pending !== null}
         onClose={close}
-        title={confirmReplace ? 'Replace everything on this device?' : 'Import this backup?'}
+        title={confirmReplace ? (syncing ? 'Replace everything on all your devices?' : 'Replace everything on this device?') : 'Import this backup?'}
         description={
           pending
             ? confirmReplace
-              ? `Every wish, list and category on this device is deleted, then ${pending.name} is brought in. This cannot be undone.`
+              ? syncing
+                ? `Every wish, list and category is deleted, here and on every device signed in to your account, then ${pending.name} is brought in. This cannot be undone.`
+                : `Every wish, list and category on this device is deleted, then ${pending.name} is brought in. This cannot be undone.`
               : `${pending.name}: ${plural(pending.file.items.length, 'wish', 'wishes')}, ${plural(pending.file.categories.length, 'category', 'categories')}, ${plural(pending.file.sharedLists.length + pending.file.guestLists.length, 'list', 'lists')}.`
             : undefined
         }
@@ -186,7 +205,7 @@ export function BackupImport({ children, mergeOnly = false, onImported }: Backup
         {confirmReplace ? (
           <div className="app-stack">
             <p className="app-note">Save a backup of this device first, so you can go back.</p>
-            <Button variant="secondary" fullWidth icon={<Download />} loading={saving} disabled={busy} onClick={() => void saveFirst()}>
+            <Button ref={confirmFirst} variant="secondary" fullWidth icon={<Download />} loading={saving} disabled={busy} onClick={() => void saveFirst()}>
               Save a backup first
             </Button>
             <p className="app-note" role="status">
@@ -196,19 +215,23 @@ export function BackupImport({ children, mergeOnly = false, onImported }: Backup
             <Button variant="danger" fullWidth loading={busy} disabled={saving} onClick={() => void doImport('replace')}>
               Replace all
             </Button>
-            <Button variant="ghost" fullWidth disabled={busy} onClick={() => setConfirmReplace(false)}>
+            <Button variant="ghost" fullWidth disabled={busy} onClick={() => toStep(false)}>
               Back
             </Button>
           </div>
         ) : (
           <div className="app-stack">
-            {mergeOnly ? null : <p className="app-note">Merge keeps your wishes and updates any also in the file. Replace all deletes everything on this device first.</p>}
+            {mergeOnly ? null : (
+              <p className="app-note">
+                Merge keeps your wishes and updates any also in the file. Replace all deletes everything {syncing ? 'on all your devices' : 'on this device'} first.
+              </p>
+            )}
             {sheetError}
-            <Button variant="primary" fullWidth loading={busy} onClick={() => void doImport('merge')}>
+            <Button ref={chooseFirst} variant="primary" fullWidth loading={busy} onClick={() => void doImport('merge')}>
               {mergeOnly ? 'Bring them in' : 'Merge'}
             </Button>
             {mergeOnly ? null : (
-              <Button variant="danger" fullWidth disabled={busy} onClick={() => setConfirmReplace(true)}>
+              <Button variant="danger" fullWidth disabled={busy} onClick={() => toStep(true)}>
                 Replace all
               </Button>
             )}

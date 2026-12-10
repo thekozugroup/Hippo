@@ -20,6 +20,7 @@ import { applyTheme } from '../../core/theme.ts'
 import { newFlow, toStored } from '../../core/onboarding.ts'
 import { writeSetupHint } from '../../core/setupHint.ts'
 import { useLocation } from 'wouter'
+import { useSiteRole } from '../../owner/site-owner.ts'
 import { AppScreen } from '../../layout/AppScreen.tsx'
 import { downloadBackup } from '../../lib/backup-file.ts'
 import { appBaseUrl, bookmarkletCode, shortcutScript } from '../../lib/capture-tools.ts'
@@ -521,6 +522,7 @@ function RelaySection() {
 }
 
 function AboutSection() {
+  const owner = useSiteRole() === 'owner'
   return (
     <section className="app-stack" aria-labelledby="set-about">
       <h2 id="set-about" className="app-section-title">
@@ -528,7 +530,10 @@ function AboutSection() {
       </h2>
       <ul className="settings-facts">
         <li>No tracking, no ads. Free and open source (MIT licence).</li>
-        <li>Shared lists and gifts are encrypted. Only people with the link can read them.</li>
+        <li>
+          Shared lists and gifts are encrypted. Only people with the link can read them
+          {owner ? ', except lists you show on your site’s front page, which anyone can read.' : '.'}
+        </li>
         <li>Hippo hides gifts from you, but cannot stop you opening your own link elsewhere.</li>
         <li>Chipping in is a promise between friends. Hippo never handles money.</li>
       </ul>

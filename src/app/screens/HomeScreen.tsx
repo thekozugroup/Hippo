@@ -86,7 +86,7 @@ export function HomeScreen() {
       nav="home"
       width="wide"
       busy={loading}
-      title={<TwoTone tone="on-hero" {...heroLine({ empty, signedIn: account?.signedIn === true, syncOn: account?.syncOn === true, shared: anyShared })} />}
+      title={<TwoTone tone="on-hero" {...heroLine({ empty, known: !loading && account !== undefined, signedIn: account?.signedIn === true, syncOn: account?.syncOn === true, shared: anyShared })} />}
       intro={
         empty || loading ? undefined : (
           <a className="home-data-link frost frost--on-hero" href="#/data">

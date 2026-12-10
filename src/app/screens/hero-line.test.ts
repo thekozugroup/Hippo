@@ -10,4 +10,8 @@ describe('home headline', () => {
     expect(heroLine({ ...base, signedIn: true, syncOn: true, shared: true }).bright).toBe('synced and encrypted')
     expect(heroLine({ ...base, signedIn: true }).bright).toBe('not syncing on this device')
   })
+
+  it('says nothing about where the wishlist is until the account state has loaded', () => {
+    expect(heroLine({ ...base, known: false, signedIn: true, syncOn: true })).toEqual({ muted: 'Your', bright: 'wishlist' })
+  })
 })

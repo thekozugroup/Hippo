@@ -5,7 +5,10 @@
 import { daysUntil } from './format.ts'
 
 function escapeText(text: string): string {
-  return text.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n')
+  return text.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r\n|\r|\n/g, '\\n')
+    // RFC 5545 allows no control characters in TEXT except tab: a list name from a link may hold any.
+    // oxlint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
 }
 
 /** Lines longer than 75 bytes are folded (RFC 5545 section 3.1). */

@@ -30,7 +30,8 @@ function stateText(state: ServerState, s: ServerReport | undefined, records: num
     case 'ok':
       return records === 0 ? 'Answered' : `Holds all ${records}`
     case 'behind':
-      return `Holds ${s?.holds ?? 0} of ${records ?? 0}${s?.capped ? '+' : ''}`
+      // A server that caps its answers shows only some of what it holds: the count is a lower bound.
+      return s?.capped ? `Holds at least ${s.holds ?? 0} of ${records ?? 0}` : `Holds ${s?.holds ?? 0} of ${records ?? 0}`
   }
 }
 
@@ -40,11 +41,14 @@ function checkSummary(report: ServersReport): string {
   const answered = report.servers.filter((s) => s.answered).length
   if (answered === 0) return 'No sync server answered. Check your connection and try again.'
   const head = `${answered} of ${total} sync servers answered.`
-  if (report.records === undefined) return `${head} Your wishlist is not synced, so they hold nothing of it.`
+  if (report.records === undefined) return `${head} Your wishlist is not synced, so they hold no synced copy of it.`
   if (report.records === 0) return `${head} They hold nothing of your wishlist yet.`
   const full = report.servers.filter((s) => s.answered && (s.holds ?? 0) >= (report.records ?? 0)).length
   if (full === answered) return `${head} Each holds all ${plural(report.records, 'record', 'records')} of your wishlist, encrypted.`
-  return `${head} ${full} of them hold all ${plural(report.records, 'record', 'records')}; the others are catching up.`
+  const capped = report.servers.filter((s) => s.answered && s.capped && (s.holds ?? 0) < (report.records ?? 0)).length
+  const behind = answered - full - capped
+  const rest = [behind > 0 ? `${behind} ${behind === 1 ? 'is' : 'are'} catching up` : '', capped > 0 ? `${capped} only showed part of what ${capped === 1 ? 'it holds' : 'they hold'}` : ''].filter(Boolean).join(', and ')
+  return `${head} ${full} of them hold all ${plural(report.records, 'record', 'records')}; ${rest}.`
 }
 
 export function ServerCheck() {

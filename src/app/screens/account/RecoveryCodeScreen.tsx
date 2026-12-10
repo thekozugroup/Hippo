@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { Check, Copy, FileDown } from 'lucide-react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Button } from '../../../ui/index.ts'
-import { accountSecret, ensureAccount, isAccountError, markRecoveryCodeSaved } from '../../../core/account/service.ts'
+import { accountSecret, accountSummary, ensureAccount, isAccountError, markRecoveryCodeSaved } from '../../../core/account/service.ts'
 import { recoveryWords } from '../../../core/account/recovery-code.ts'
 import { getRecoverySavedAt } from '../../../core/account/state.ts'
 import { useCore } from '../../core/context.ts'
@@ -36,6 +36,8 @@ export default function RecoveryCodeScreen() {
   const [error, setError] = useState<string | undefined>()
   const [copied, setCopied] = useState(false)
   const [saving, setSaving] = useState(false)
+  // The sentence about sending is true only while this device syncs.
+  const syncing = useLiveQuery(async () => (await accountSummary(core.db)).phase === 'on', [core])
   const savedAt = useLiveQuery(async () => (await getRecoverySavedAt(core.db)) ?? null, [core])
 
   useEffect(() => {
@@ -86,7 +88,10 @@ export default function RecoveryCodeScreen() {
         <h2 id="code-what" className="sr-only">
           What it is for
         </h2>
-        <p className="app-note">It signs you in on another phone or browser. Sync is on from now: your wishlist goes, encrypted, to the sync servers so your other devices can get it.</p>
+        <p className="app-note">
+          It signs you in on another phone or browser.
+          {syncing ? ' Sync is on: your wishlist goes, encrypted, to the sync servers so your other devices can get it.' : ''}
+        </p>
         <p className="app-note">Hippo cannot recover it, and anyone who has it can read and change your wishlist. Keep it private.</p>
       </section>
 

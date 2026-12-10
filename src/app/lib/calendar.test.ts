@@ -42,6 +42,12 @@ describe('add to calendar', () => {
     expect(text.endsWith('END:VCALENDAR\r\n')).toBe(true)
   })
 
+  it('keeps a hostile name on one line: bare carriage returns become escaped breaks, other control characters go', () => {
+    const text = calendarEvent({ title: 'Gift\rATTENDEE:evil\u0007', date: '2026-12-31', uid: 'abc', now: 0 })
+    expect(text).toContain('SUMMARY:Gift\\nATTENDEE:evil\r\n')
+    expect(text).not.toMatch(/\rATTENDEE/)
+  })
+
   it('folds long lines at 75 bytes', () => {
     const text = calendarEvent({ title: 'é'.repeat(80), date: '2026-12-31', uid: 'abc', now: 0 })
     for (const line of text.split('\r\n')) expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75)

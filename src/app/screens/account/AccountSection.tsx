@@ -225,7 +225,7 @@ export function AccountSection() {
               <Button variant="danger" fullWidth loading={busy === 'remove'} disabled={busy === 'keep'} onClick={() => void signOut(true)}>
                 Sign out and remove
               </Button>
-              <p className="app-note">Removes wishes, lists and links from this device only. Encrypted copies stay on the sync servers until they expire.</p>
+              <p className="app-note">Removes wishes, lists and links from this device only. Encrypted copies stay on the sync servers until they expire, unless your other devices keep syncing them.</p>
             </div>
           )}
         </div>
