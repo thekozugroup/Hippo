@@ -40,6 +40,7 @@ import { useBrowserOnline } from './useNotSent.ts'
 import { Unfold } from '../../../ui/components/Unfold.tsx'
 import { useLineForBanner, useSending, type Sending } from './useSending.ts'
 import { useInWindow } from '../../lib/useInWindow.ts'
+import { continueFrom, shownPartly } from '../../../ui/continueFrom.ts'
 import { myRow, takesBackAtOnce, useTakeBack } from './useTakeBack.ts'
 import { offersOpenInApp } from '../../pwa/open-in-app.ts'
 import { OpenInAppLink } from '../../pwa/OpenInAppLink.tsx'
@@ -89,7 +90,9 @@ const LEAVE_SPARE_MS = 100
 
 /** What the screen's line for my waiting gifts can say, and whether a line on its way out made way for another. */
 type Line = 'waiting' | 'offline' | 'sent'
-type Leaving = Partial<Record<Line, { swapped: boolean }>>
+/** `from`: what the line showed when it was turned round half way (`continueFrom`). */
+type Leaving = Partial<Record<Line, { swapped: boolean; from?: number }>>
+const lineEl = (kind: Line) => document.querySelector<HTMLElement>(`.giver-sending__line[data-line="${kind}"]`)
 const LINES: Record<Line, string> = {
   waiting: 'Your gifts are not sent yet. Hippo keeps trying.',
   offline: 'You are offline. Your gifts are sent when you are back online.',
@@ -154,18 +157,32 @@ export function SendingNote({
   // when nothing follows it, and cross-fades with the line that takes its place, also when only
   // the reason for the wait changes. `swap` says the line now showing took another's place, so
   // it fades in where it is and does not rise.
-  const [was, setWas] = useState<{ state: typeof state; swap: boolean }>({ state, swap: false })
+  const [was, setWas] = useState<{ state: typeof state; swap: boolean; from?: number }>({ state, swap: false })
   // Each line leaves on its own: "Sent." taken back while the waiting line is still fading out
   // leaves both to finish, and neither is cut.
   const [leaving, setLeaving] = useState<Leaving>({})
   if (was.state !== state) {
-    setWas({ state, swap: was.state !== null && state !== null })
+    // A line that is turned round half way (it was leaving and is wanted again, or was coming in
+    // and has to go: the banner scrolled back and forth over its half) goes on from what it
+    // shows now, read here before the change is drawn.
+    setWas({ state, swap: was.state !== null && state !== null, from: state && leaving[state] ? shownPartly(lineEl(state)) : undefined })
     // The line that comes (back) is live again; the one that was there leaves.
     const next = { ...leaving }
     if (state) delete next[state]
-    if (was.state) next[was.state] = { swapped: state !== null }
+    if (was.state) next[was.state] = { swapped: state !== null, from: shownPartly(lineEl(was.state)) }
     setLeaving(next)
   }
+  const continued = useRef(new WeakSet<object>())
+  useLayoutEffect(() => {
+    const turn = (kind: Line, by: { from?: number }) => {
+      if (by.from === undefined || continued.current.has(by)) return
+      continued.current.add(by)
+      const el = lineEl(kind)
+      if (el) continueFrom(el, by.from)
+    }
+    if (was.state) turn(was.state, was)
+    for (const kind of Object.keys(leaving) as Line[]) turn(kind, leaving[kind]!)
+  }, [was, leaving])
   const gone = (kind: Line) =>
     setLeaving((now) => {
       if (!now[kind]) return now
@@ -212,6 +229,7 @@ export function SendingNote({
         return (
           <span
             key={kind}
+            data-line={kind}
             ref={live ? line : undefined}
             aria-hidden={out ? 'true' : undefined}
             // The check inside has animations of its own: only the line's own end counts.
@@ -323,7 +341,7 @@ function GiverIntro({ ownerName, onDismiss }: { ownerName: string | undefined; o
 }
 
 /** Whether to show the giver intro: decided once, when settings first load, and recorded as shown. */
-function useGiverIntro(): [boolean, () => void] {
+function useGiverIntro(): [show: boolean, dismiss: () => void, known: boolean] {
   const core = useCore()
   const settings = useSettings()
   const [show, setShow] = useState<boolean | null>(null)
@@ -331,7 +349,7 @@ function useGiverIntro(): [boolean, () => void] {
   useEffect(() => {
     if (show) void markSeen(core.db, 'giverIntro', Date.now()).catch(() => undefined)
   }, [show, core])
-  return [show === true, () => setShow(false)]
+  return [show === true, () => setShow(false), show !== null]
 }
 
 /**
@@ -509,7 +527,7 @@ function GiverList({
     else if (r.mode === 'withdraw' && r.itemId && takesBackAtOnce(myRow(view.items, r.itemId, r.claimId))) void takeBack(r.claimId, r.itemId)
     else setRequest(r)
   }
-  const [showIntro, dismissIntro] = useGiverIntro()
+  const [showIntro, dismissIntro, introKnown] = useGiverIntro()
   const place = useGiverPlace()
   // While a sheet covers the cards, they keep showing what was there; the change (dots filling,
   // a pill appearing) plays as the sheet leaves, where it can be seen.
@@ -523,6 +541,14 @@ function GiverList({
   const cardList = useRef<HTMLDivElement>(null)
   useListMotion(cardList, true, { enter: false, tail: true })
   const meta = view.meta
+  // A list that is read for the first time comes event by event: its name first, then its wishes
+  // and what is taken. The page's top says the name as soon as it is known; the wishes keep their
+  // placeholder until a sync server has sent all it holds (`reading`), and until it is known
+  // whether the short introduction is shown, so the list is first drawn whole, with all that
+  // stands above it, and nothing then moves it.
+  const reading = view.status === 'loading' && (!meta || view.reading === true)
+  const waitsForIntro = meta !== null && !introKnown && view.status !== 'unpublished'
+  const list = reading || waitsForIntro ? null : meta
   // A list inside a shared wishlist, opened from its link: only its wishes, under its name, date
   // and message. An id the wishlist does not carry (taken off it, or with no wish) shows a short
   // state under the wishlist's name, with the way to the whole wishlist, not every wish.
@@ -614,7 +640,7 @@ function GiverList({
       intro={intro}
       {...(meta ? { occasion: chosen?.name ?? meta.name } : {})}
       {...(place.back ? { back: place.back.href, backLabel: place.back.label } : {})}
-      busy={view.status === 'loading' && !meta}
+      busy={reading}
       actions={
         meta ? (
           <Chip
@@ -628,7 +654,7 @@ function GiverList({
         ) : undefined
       }
     >
-      {meta && view.status !== 'unpublished' && !own && !gone && view.highlights.length > 0 ? (
+      {list && view.status !== 'unpublished' && !own && !gone && view.highlights.length > 0 ? (
         <HighlightChips highlights={view.highlights} selected={chosen?.id} onSelect={choose} />
       ) : null}
 
@@ -651,9 +677,9 @@ function GiverList({
         />
       ) : null}
 
-      {showIntro && meta && view.status !== 'unpublished' && !gone ? (
+      {showIntro && list && view.status !== 'unpublished' && !gone ? (
         <GiverIntro
-          ownerName={meta.ownerName}
+          ownerName={list.ownerName}
           onDismiss={() => {
             dismissIntro()
             document.getElementById('giver-items')?.focus()
@@ -661,7 +687,7 @@ function GiverList({
         />
       ) : null}
 
-      {view.status === 'loading' && !meta ? (
+      {reading || waitsForIntro ? (
         <div className="app-stack" aria-label="Loading the list">
           <Skeleton height={120} shape="tile" />
           <Skeleton height={120} shape="tile" />
@@ -689,7 +715,7 @@ function GiverList({
         </section>
       ) : null}
 
-      {meta && view.status !== 'unpublished' && !gone ? (
+      {list && view.status !== 'unpublished' && !gone ? (
         <section className="app-stack" aria-labelledby="giver-items">
           <div className="app-row app-row--between">
             <h2 id="giver-items" className="app-section-title" tabIndex={-1}>
@@ -721,9 +747,10 @@ function GiverList({
 
       <GiverRemovedSection view={view} onRequest={setRequest} />
 
-      {meta && view.status !== 'unpublished' && !gone ? <InviteOthers topic={view.topic} listName={own?.name ?? meta.name} highlight={own?.id} wishlist={wishlist} /> : null}
+      {list && view.status !== 'unpublished' && !gone ? <InviteOthers topic={view.topic} listName={own?.name ?? list.name} highlight={own?.id} wishlist={wishlist} /> : null}
 
-      <section className="app-stack app-stack--tight giver-footer" aria-label="About this list">
+      {/* While the list's placeholder waits to be shown, so does this: it is not alone on the page. */}
+      <section className={cx('app-stack app-stack--tight giver-footer', (reading || waitsForIntro) && 'giver-footer--waits')} aria-label="About this list">
         <p className="app-note giver-privacy">
           <LockKeyhole aria-hidden="true" size={16} /> {OWNER_HIDDEN_NOTE}
         </p>

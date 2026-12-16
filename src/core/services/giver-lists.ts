@@ -86,6 +86,12 @@ export interface GiverListView {
   nickname?: string
   /** My claim ids that no relay has accepted yet (retried by repair). */
   pendingClaimIds: string[]
+  /**
+   * Set while a list this device held no copy of is read for the first time and no sync server
+   * has sent all it holds yet: what is here so far (`meta`, `items`) may be part of the list.
+   * A page shows its placeholder until this is gone, so the list is first drawn whole.
+   */
+  reading?: true
 }
 
 /**
@@ -196,6 +202,8 @@ export class GiverListSession {
   private readonly retryMs: number
   private readonly firstRetryMs: number
   private connection: 'loading' | 'live' | 'offline' = 'loading'
+  /** The list is here whole: this device held a copy, or a relay has sent all it holds. */
+  private whole = false
   private unsubscribe: Unsubscribe | null = null
   private timers = new Set<ReturnType<typeof setTimeout>>()
   private snapshot: GiverListView
@@ -272,6 +280,7 @@ export class GiverListSession {
         if (r.unsent) this.unsent.add(r.event.id)
       }
       this.rememberTitles()
+      if (this.state.meta) this.whole = true
       this.emit()
       if (!this.stopped) this.connect()
     })().catch((e: unknown) => {
@@ -349,6 +358,11 @@ export class GiverListSession {
         this.reconnects = 0
         this.emit()
         void this.repairFrom(remote).catch(() => undefined)
+      },
+      () => {
+        if (attempt !== this.attempt || this.whole) return
+        this.whole = true
+        this.emit()
       },
     )
   }
@@ -577,6 +591,7 @@ export class GiverListSession {
         .map((c) => c.claimId),
     }
     if (this.guest.nickname) view.nickname = this.guest.nickname
+    if (this.connection === 'loading' && !this.whole) view.reading = true
     return view
   }
 

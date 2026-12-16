@@ -1,7 +1,7 @@
-import { useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { render } from '@testing-library/react'
 import { glideFollowers, useFollowMotion } from './followMotion.ts'
-import { holdView, ownAnchoring, useListMotion, useShiftMotion, type ListMotionOptions } from './motion.ts'
+import { heldBy, holdView, ownAnchoring, useListMotion, useShiftMotion, type ListMotionOptions } from './motion.ts'
 
 /** jsdom has no layout: each element's place is what the test says it is. */
 const tops = new Map<string, number>()
@@ -12,6 +12,9 @@ const raised: string[] = []
 const heights = new Map<string, number>()
 let scrolled = 0
 const scrolls: number[] = []
+
+/** Two frames on: what the hooks leave for the next frame is done. */
+const frames = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
 
 beforeEach(() => {
   tops.clear()
@@ -33,6 +36,9 @@ beforeEach(() => {
   })
   vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
     return tops.get(this.id) ?? 0
+  })
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return heights.get(this.id) ?? 0
   })
   Element.prototype.animate = function (this: Element, frames: Keyframe[]) {
     const first = frames[0] as { transform?: string; zIndex?: number }
@@ -154,7 +160,6 @@ describe('useListMotion', () => {
 
   it('gives the scroll anchoring back at once when nothing moved, but not while another part still holds it', async () => {
     const anchoring = () => document.documentElement.style.getPropertyValue('overflow-anchor')
-    const frames = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
     // Whatever an earlier test took is given back by now.
     await frames()
     tops.set('a', 0).set('b', 100)
@@ -168,6 +173,23 @@ describe('useListMotion', () => {
     // Two frames later it is the browser's again, whoever still held it.
     await frames()
     expect(anchoring()).toBe('')
+  })
+
+  it('takes the scroll anchoring over as the focus goes nowhere: the browser lays the page out when the focused element is taken away', async () => {
+    const anchoring = () => document.documentElement.style.getPropertyValue('overflow-anchor')
+    await frames()
+    const a = document.createElement('button')
+    const b = document.createElement('button')
+    document.body.append(a, b)
+    // From one element to another: nothing is taken away.
+    a.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: b }))
+    expect(anchoring()).toBe('')
+    a.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }))
+    expect(anchoring()).toBe('none')
+    await frames()
+    expect(anchoring()).toBe('')
+    a.remove()
+    b.remove()
   })
 
   it('a second change while a glide is under way starts from where the card is seen, not from its old place', () => {
@@ -414,6 +436,46 @@ describe('useListMotion with `tail`: the page does not get shorter under the rea
     unmount()
   })
 
+  it('a part that a press makes shorter at the end of the page keeps the length too, and a render that is not that change does not use it up', async () => {
+    function Editor({ stage, other = 'a' }: { stage: string; other?: string }) {
+      const first = useRef<HTMLDivElement>(null)
+      const area = useRef<HTMLDivElement>(null)
+      // A part before the one that changes, rendered in the same commit: it reads its places
+      // first, and its stage is the same.
+      useFollowMotion(first, other)
+      useFollowMotion(area, stage)
+      return (
+        <div className="sheet">
+          <div id="first" ref={first}>
+            <p id="one" />
+          </div>
+          <div id="area" ref={area}>
+            <button id="act" />
+          </div>
+          <section id="manage" />
+        </div>
+      )
+    }
+    vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get').mockImplementation(function (this: HTMLElement) {
+      return this === document.body ? null : document.body
+    })
+    tops.set('first', 0).set('area', 1000).set('act', 0).set('manage', 1200)
+    const { rerender, unmount } = render(<Editor stage="published" />)
+    scrollTo(1200)
+    scrolled = 1200
+    // The page's length is noted once the first render is over.
+    await frames()
+    // "Stop sharing": the link's box is gone, and the page is 110px shorter under a window at its end.
+    length = 1890
+    tops.set('manage', 1090)
+    rerender(<Editor stage="unpublished" />)
+    expect(hold()).toBe(110)
+    expect(y).toBe(1200)
+    expect(moves).toEqual([{ id: 'manage', from: 'translateY(110px)' }])
+    unmount()
+    expect(hold()).toBe(0)
+  })
+
   it('takes the room away with the list, and keeps none without `tail`', () => {
     tops.set('a', 0).set('b', 141)
     const first = render(<Page cards={['a', 'b']} options={tail} />)
@@ -543,7 +605,8 @@ describe('useFollowMotion', () => {
 
   it('a part that is all above the window: the window goes with the page and nothing glides', () => {
     tops.set('act', 0).set('note', 60).set('wishes', 200)
-    heights.set('area', 100)
+    // What follows the part reaches into the window.
+    heights.set('area', 100).set('wishes', 600)
     scrolled = 400
     const { rerender } = render(<Shared stage="draft" />)
     tops.set('link', 0).set('act', 120).set('note', 180).set('wishes', 320)
@@ -551,6 +614,100 @@ describe('useFollowMotion', () => {
     rerender(<Shared stage="published" link />)
     expect(scrolls).toEqual([120])
     expect(moves).toEqual([])
+  })
+
+  it('a change that begins above the window and would push what follows into view: the window goes with what was in view, and nothing seen moves', () => {
+    tops.set('act', 0).set('note', 60).set('wishes', 200)
+    heights.set('act', 40).set('note', 40).set('wishes', 600)
+    // The button and the note are above the window; the wishes are 100px into it.
+    scrolled = 100
+    const { rerender } = render(<Shared stage="draft" />)
+    // The link's box comes above the button (120px), and buttons come after the note (100px).
+    tops.set('link', 0).set('act', 120).set('note', 180).set('manage', 240).set('wishes', 420)
+    rerender(<Shared stage="published" link manage />)
+    // The window goes with the wishes, the first part that was in view: all that came is above them.
+    expect(scrolls).toEqual([220])
+    expect(moves).toEqual([])
+  })
+
+  it('a part cut by the window\'s top that is taken away: the window goes with what follows it, which stays where it is seen', () => {
+    tops.set('link', 0).set('act', 120).set('note', 180).set('wishes', 320)
+    heights.set('link', 100).set('act', 40).set('note', 40).set('wishes', 600)
+    // The link's box is above the window and the button under it is cut by the window's top.
+    scrolled = 140
+    const { rerender } = render(<Shared stage="published" link />)
+    // A press takes the box away (as a link's result goes when its link is stopped).
+    tops.set('act', 0).set('note', 60).set('wishes', 200)
+    rerender(<Shared stage="draft" />)
+    expect(scrolls).toEqual([-120])
+    expect(moves).toEqual([])
+  })
+
+  it('the same part with its top in the window is seen to go: the window stays and what follows glides', () => {
+    tops.set('link', 0).set('act', 120).set('note', 180).set('wishes', 320)
+    heights.set('link', 100).set('act', 40).set('note', 40).set('wishes', 600)
+    const { rerender } = render(<Shared stage="published" link />)
+    tops.set('act', 0).set('note', 60).set('wishes', 200)
+    rerender(<Shared stage="draft" />)
+    expect(scrolls).toEqual([])
+    expect(moves).toEqual([
+      { id: 'act', from: 'translateY(120px)' },
+      { id: 'note', from: 'translateY(120px)' },
+      { id: 'wishes', from: 'translateY(120px)' },
+    ])
+  })
+
+  it('takes the scroll anchoring over before any part of the page reads a place in that commit', () => {
+    const read: string[] = []
+    // A part inside the one that changes, which reads its own place as it is laid out (a banner
+    // that asks whether it is in the window). Its effect runs before the hook's own.
+    function Reads() {
+      useLayoutEffect(() => {
+        read.push(document.documentElement.style.getPropertyValue('overflow-anchor'))
+      })
+      return <i />
+    }
+    function Outer({ stage }: { stage: string }) {
+      const area = useRef<HTMLDivElement>(null)
+      useFollowMotion(area, stage)
+      return (
+        <div className="sheet">
+          <div id="area" ref={area}>
+            <button id="act" />
+            <Reads />
+          </div>
+          <section id="wishes" />
+        </div>
+      )
+    }
+    tops.set('act', 0).set('wishes', 200)
+    const { rerender } = render(<Outer stage="draft" />)
+    tops.set('wishes', 320)
+    rerender(<Outer stage="published" />)
+    expect(read.at(-1)).toBe('none')
+  })
+
+  it('with `tail: false` only the children glide, and the window is left to the part this one is in', () => {
+    function Inner({ stage, stop = true }: { stage: string; stop?: boolean }) {
+      const own = useRef<HTMLDivElement>(null)
+      useFollowMotion(own, stage, { tail: false })
+      return (
+        <div className="sheet">
+          <div id="own" ref={own}>
+            {stop ? <button id="stop" /> : null}
+            <button id="new" />
+          </div>
+          <section id="wishes" />
+        </div>
+      )
+    }
+    tops.set('stop', 0).set('new', 76).set('wishes', 200)
+    scrolled = 400
+    const { rerender } = render(<Inner stage="published" />)
+    tops.set('new', 0).set('wishes', 124)
+    rerender(<Inner stage="unpublished" stop={false} />)
+    expect(scrolls).toEqual([])
+    expect(moves).toEqual([{ id: 'new', from: 'translateY(76px)' }])
   })
 
   it('a change that no press asked for (the stage is the same) moves nothing, and is where the next glide starts from', () => {
@@ -587,6 +744,45 @@ describe('useFollowMotion', () => {
     rerender(<Shared stage="published" />)
     window.matchMedia = real
     expect(moves).toEqual([])
+  })
+})
+
+describe('heldBy', () => {
+  // Four parts of 80, 20 apart. `top` says where the base is in the window: -150 puts the
+  // window's top 150 below it.
+  const mk = (id: string) => Object.assign(document.createElement('div'), { id })
+  const [a, b, c, d] = [mk('a'), mk('b'), mk('c'), mk('d')] as const
+  const all = [a, b, c, d]
+  const at = (places: Record<string, number>) => (k: Element) => places[k.id]
+  const tall = () => 80
+
+  it('holds nothing for a change that begins in the window: a part cut by its top that grew at its end', () => {
+    // b is cut by the window's top (100 to 180, the top at 150) and grew by 40 where it is seen.
+    expect(heldBy(all, all, at({ a: 0, b: 100, c: 200, d: 300 }), at({ a: 0, b: 100, c: 240, d: 340 }), tall, -150)).toEqual({ held: 0, from: 0 })
+  })
+
+  it('goes with the first part that was in view when the change begins above the window, however far the ones before it moved', () => {
+    // The window's top is at 250: a and b were above it and c was cut by it. Something grew by
+    // 24 after a, and by 16 more after b; what d moved besides is seen.
+    expect(heldBy(all, all, at({ a: 0, b: 100, c: 200, d: 300 }), at({ a: 0, b: 124, c: 240, d: 400 }), tall, -250)).toEqual({ held: 40, from: 2 })
+  })
+
+  it('goes with it also when the change reaches into the window: a part cut by the window\'s top that is gone', () => {
+    // b (100 to 180) is gone, the window's top at 150: c was in view and stays where it is seen.
+    expect(heldBy(all, [a, c, d], at({ a: 0, b: 100, c: 200, d: 300 }), at({ a: 0, c: 100, d: 200 }), tall, -150)).toEqual({ held: -100, from: 1 })
+  })
+
+  it('does not go by what is new, and holds nothing for a part at the window\'s own top', () => {
+    // b is new, after a, above the window.
+    expect(heldBy([a, c, d], all, at({ a: 0, c: 200, d: 300 }), at({ a: 0, b: 100, c: 260, d: 360 }), tall, -250)).toEqual({ held: 60, from: 2 })
+    // The base itself is at the window's top, and what moved did so from there.
+    expect(heldBy([a, b], [a, b], at({ a: 0, b: 100 }), at({ a: 50, b: 150 }), tall, 0)).toEqual({ held: 0, from: 0 })
+  })
+
+  it('holds nothing when nothing moved, or when nothing that was in view is still there', () => {
+    expect(heldBy(all, all, at({ a: 0, b: 100 }), at({ a: 0, b: 100 }), tall, -150)).toEqual({ held: 0, from: 0 })
+    // a grew above the window; b, the only part below it, is gone.
+    expect(heldBy([a, b], [a], at({ a: 0, b: 300 }), at({ a: 0 }), () => 80, -250)).toEqual({ held: 0, from: 0 })
   })
 })
 

@@ -100,6 +100,14 @@ export function appResumed(): void {
   void refreshOwnerFromSite(siteFileFetcher(), Date.now(), false, 10 * 60 * 1000)
 }
 
+/**
+ * For as long as a page shows something that waits for the sync servers: the background retry
+ * tries at a steady short pace (`SyncRetry.hurry`). Returns how to end it.
+ */
+export function hurrySyncRetry(): () => void {
+  return retry?.hurry() ?? (() => undefined)
+}
+
 /** Asks the background retry to run soon, e.g. after a change could not be sent. No-op in tests that pass their own core. */
 export function nudgeSyncRetry(): void {
   retry?.nudge()

@@ -353,6 +353,16 @@
   }
 }
 /* Footer: one fact and one quiet action. */
+/* While the list is loading it waits as the placeholders do and comes in with them, so it never
+   stands alone on an empty page; a list that is there sooner brings it at once. */
+.giver-footer--waits {
+  animation: vt-fade-in var(--dur) var(--ease) var(--delay-busy) backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .giver-footer--waits {
+    animation: skeleton-wait var(--delay-busy) step-end;
+  }
+}
 .giver-privacy {
   display: flex;
   gap: var(--sp-2);

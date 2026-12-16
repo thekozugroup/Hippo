@@ -14,11 +14,24 @@ export interface NostrTransportOptions {
   eoseTimeoutMs?: number
   /** How long a relay's answer to a send is still heard after the send has given up on it. */
   lateAnswerMs?: number
+  /** Whether the device says it has no connection. Default: the browser's `navigator.onLine` is false. */
+  offline?: () => boolean
+  /** How long a send waits for its answer while the device says it has no connection. */
+  offlineTimeoutMs?: number
 }
 
 const DEFAULT_PUBLISH_TIMEOUT = 8000
 const DEFAULT_FETCH_TIMEOUT = 6000
 const DEFAULT_EOSE_TIMEOUT = 6000
+/**
+ * A device that says it is offline is taken at its word, but not blindly: the send is still
+ * tried (the word is sometimes wrong), and it gives up after this long, not after
+ * `publishTimeoutMs`, so the person is told at once. An answer that comes later is still taken.
+ */
+const DEFAULT_OFFLINE_TIMEOUT = 1000
+const browserOffline = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false
+/** What a send that gave up says while the device is offline (`RelayResult.message`). */
+export const OFFLINE_MESSAGE = 'offline'
 /** How often a send that waits for its answer looks whether its connection is still there. */
 const CONNECTION_CHECK_MS = 200
 /**
@@ -149,6 +162,8 @@ export class NostrTransport implements Transport {
   private readonly fetchTimeoutMs: number
   private readonly eoseTimeoutMs: number
   private readonly lateAnswerMs: number
+  private readonly offline: () => boolean
+  private readonly offlineTimeoutMs: number
   private readonly closers = new Set<() => void>()
 
   constructor(relays: readonly string[], options: NostrTransportOptions = {}) {
@@ -159,6 +174,8 @@ export class NostrTransport implements Transport {
     this.fetchTimeoutMs = options.fetchTimeoutMs ?? DEFAULT_FETCH_TIMEOUT
     this.eoseTimeoutMs = options.eoseTimeoutMs ?? DEFAULT_EOSE_TIMEOUT
     this.lateAnswerMs = Math.max(options.lateAnswerMs ?? DEFAULT_LATE_ANSWER, this.publishTimeoutMs + 500)
+    this.offline = options.offline ?? browserOffline
+    this.offlineTimeoutMs = Math.min(options.offlineTimeoutMs ?? DEFAULT_OFFLINE_TIMEOUT, this.publishTimeoutMs + 500)
   }
 
   /**
@@ -166,6 +183,7 @@ export class NostrTransport implements Transport {
    * connection, or its time limit (which counts the connecting too). At the limit the caller is
    * told it failed, and the event stays on its way (`fly`): an answer that comes later is kept,
    * and the retry of the same event gets it at once, or joins the flight while it is still open.
+   * While the device says it is offline the limit is short (`offlineTimeoutMs`).
    */
   private publishTo(url: string, event: NostrEvent): Promise<string> {
     const key = `${url}\n${event.id}`
@@ -174,6 +192,7 @@ export class NostrTransport implements Transport {
     return new Promise<string>((resolve, reject) => {
       let over = false
       let flight: Flight | undefined
+      const offline = this.offline()
       const end = (settle: () => void) => {
         if (over) return
         over = true
@@ -184,9 +203,9 @@ export class NostrTransport implements Transport {
         () =>
           end(() => {
             if (flight) flight.waiting--
-            reject(new Error('publish timed out'))
+            reject(new Error(offline ? OFFLINE_MESSAGE : 'publish timed out'))
           }),
-        this.publishTimeoutMs + 500,
+        offline ? this.offlineTimeoutMs : this.publishTimeoutMs + 500,
       )
       this.pool.ensureRelay(url, { connectionTimeout: Math.max(this.publishTimeoutMs * 0.8, this.publishTimeoutMs - 1000) }).then(
         (relay) => {
@@ -222,9 +241,10 @@ export class NostrTransport implements Transport {
    * does not count as answered: after `eoseTimeoutMs` `onEose` reports it, and
    * the caller can tell "no relay answered" from "the relays have nothing".
    */
-  subscribe(filter: Filter, onEvent: (e: NostrEvent) => void, onEose?: (info: EoseInfo) => void): Unsubscribe {
+  subscribe(filter: Filter, onEvent: (e: NostrEvent) => void, onEose?: (info: EoseInfo) => void, onStored?: () => void): Unsubscribe {
     let closed = false
     let eosed = false
+    let stored = false
     const answered = new Set<string>()
     const settled = new Set<string>()
     const subs: { close: (reason?: string) => void }[] = []
@@ -255,6 +275,11 @@ export class NostrTransport implements Transport {
       if (settled.has(url)) return
       if (didAnswer) answered.add(url)
       settled.add(url)
+      // The first relay that had something has sent all of it.
+      if (didAnswer && !stored && !eosed && !closed && (sent.get(url)?.ids.size ?? 0) > 0) {
+        stored = true
+        onStored?.()
+      }
       if (settled.size >= this.relays.length) fireEose()
     }
     const guard = setTimeout(fireEose, this.eoseTimeoutMs)

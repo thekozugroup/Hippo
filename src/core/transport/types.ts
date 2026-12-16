@@ -46,7 +46,12 @@ export interface Transport {
   /** The relays this transport talks to, when it knows them (for reports such as "Check servers"). */
   readonly relays?: readonly string[]
   publish(event: NostrEvent): Promise<PublishResult>
-  subscribe(filter: Filter, onEvent: (e: NostrEvent) => void, onEose?: (info: EoseInfo) => void): Unsubscribe
+  /**
+   * `onStored` is called once, when the first relay that holds something for the filter has sent
+   * all it holds (before `onEose`, which waits for every relay): from then on what has arrived is
+   * a whole answer and no longer part of one. A transport that cannot tell does not call it.
+   */
+  subscribe(filter: Filter, onEvent: (e: NostrEvent) => void, onEose?: (info: EoseInfo) => void, onStored?: () => void): Unsubscribe
   fetch(filter: Filter, opts?: { timeoutMs?: number }): Promise<NostrEvent[]>
   close(): void
 }

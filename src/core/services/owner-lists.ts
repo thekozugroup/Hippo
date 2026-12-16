@@ -699,8 +699,21 @@ export function unpublishList(deps: CoreDeps, listId: string): Promise<SyncRepor
   })
 }
 
+/**
+ * Whether a stop of this list's link has not reached a relay: the list is saved as no longer
+ * shared, and no relay has accepted the meta event that says so. Until one has, those who have
+ * the link still open what the relays hold under it.
+ */
+export async function stopStaysUnsent(db: HippoDb, listId: string): Promise<boolean> {
+  const list = await db.sharedLists.get(listId)
+  if (!list || list.status !== 'unpublished') return false
+  const { topic, contentKey } = deriveContentKeys(list.listSecret)
+  const meta = (await getCachedEvents(db, topic)).find((row) => row.d === metaSlot(topic))
+  return !meta || meta.pending === true || !isUnpublishedMeta({ contentKey }, meta)
+}
+
 /** Resends the cut-off of an unpublished list (idempotent; only what is missing is sent). */
-function resendUnpublished(deps: CoreDeps, listId: string): Promise<SyncReport> {
+export function resendUnpublished(deps: CoreDeps, listId: string): Promise<SyncReport> {
   return serialize(lockKey(deps, listId), async () => {
     const list = await requireList(deps.db, listId)
     if (list.status !== 'unpublished') return report(listId, [])

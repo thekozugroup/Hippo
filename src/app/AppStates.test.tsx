@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { createCore, createItem, createSharedList, MemoryTransport, openDb, publishList, syncList, type Core } from '../core/index.ts'
+import { createCore, createItem, createSharedList, MemoryTransport, openDb, publishList, retryPendingSync, syncList, type Core } from '../core/index.ts'
 import { App } from './App.tsx'
 import { CoreProvider } from './core/CoreProvider.tsx'
 import { ErrorBoundary } from './layout/ErrorBoundary.tsx'
@@ -30,7 +30,8 @@ describe('owner list editor sharing state', () => {
     expect(screen.getAllByText('Not shared yet').length).toBeGreaterThan(0)
     expect(screen.queryByRole('textbox', { name: 'Link on its own' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Copy link on its own' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    // Named for its link: a list's page can have two of these.
+    expect(screen.getByRole('button', { name: 'Try again: link on its own' })).toBeInTheDocument()
     await waitFor(() => expect(document.title).toBe('Your list - Hippo'))
   })
 
@@ -75,7 +76,7 @@ describe('owner list editor sharing state', () => {
     // Saved as shared on this device, and being sent: the page still shows the button, busy.
     await waitFor(async () => expect((await core.db.sharedLists.get(list.id))?.status).toBe('published'))
     await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Try again/ })).toBeNull()
     expect(screen.getByRole('button', { name: 'Make its own link' })).toHaveAttribute('aria-busy', 'true')
     // What the share brings comes with the link: nothing offers to stop a link no server has yet.
     expect(screen.queryByRole('button', { name: 'Stop sharing' })).toBeNull()
@@ -108,7 +109,7 @@ describe('owner list editor sharing state', () => {
     // The new link is saved on this device and waits for a server (`linkPending`).
     await waitFor(async () => expect((await core.db.sharedLists.get(list.id))?.linkPending).toBe(true))
     await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Try again/ })).toBeNull()
     slow.waits = false
     slow.answer()
     await waitFor(async () => expect((await core.db.sharedLists.get(list.id))?.linkPending).toBeUndefined())
@@ -162,7 +163,7 @@ describe('owner list editor sharing state', () => {
     render(<App core={core} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Make its own link' }))
     expect(await screen.findByText('Hippo has not heard back from the sync servers yet.', { exact: false })).toBeInTheDocument()
-    await screen.findByRole('button', { name: 'Try again' })
+    await screen.findByRole('button', { name: /^Try again/ })
     // One fact, one message: "Not shared yet" with the link's place, in the section that was pressed.
     expect(screen.getAllByText('Not shared yet')).toHaveLength(1)
     expect(screen.getByText('Not shared yet').closest('.list-own__body')).not.toBeNull()
@@ -191,7 +192,7 @@ describe('owner list editor sharing state', () => {
     await publishList(core, list.id)
     window.location.hash = `#/list/${list.id}`
     render(<App core={core} />)
-    const again = await screen.findByRole('button', { name: 'Try again' })
+    const again = await screen.findByRole('button', { name: /^Try again/ })
     // Everything said to screen readers from here on.
     const said: string[] = []
     const quiet = document.querySelector('[data-notify-quiet]') as HTMLElement
@@ -379,8 +380,13 @@ describe('owner list editor sharing state', () => {
     const sheet = await screen.findByRole('dialog', { name: 'Stop sharing this link?' })
     fireEvent.click(within(sheet).getByRole('button', { name: 'Stop sharing' }))
     await waitFor(() => expect(toasts()).toEqual(['Something went wrong. Your change is saved here; try again soon.']))
-    // Sharing is stopped on this device: the page does not go on saying friends can see the list.
-    expect(await screen.findByRole('button', { name: 'Share again' })).toBeInTheDocument()
+    // The stop is saved on this device and no server has it: the page says that friends still
+    // see the list, offers the one thing to do, and does not go on saying "Sent." of the link.
+    expect(await screen.findByText('Sharing not stopped yet')).toBeInTheDocument()
+    expect(screen.getByText('Until it has, people with the link can still see the list.', { exact: false })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Try again/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Share again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Make a new link' })).toBeNull()
     expect(screen.queryByText('Sent. Friends with the link can see it.')).toBeNull()
   })
 
@@ -402,7 +408,7 @@ describe('owner list editor sharing state', () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
     // The page is as it was, with the pressed button busy, and no other.
     expect(screen.getByRole('button', { name: 'Share this list' })).toHaveAttribute('aria-busy', 'true')
-    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Try again/ })).toBeNull()
     const own = screen.getByRole('button', { name: 'Make its own link', hidden: true })
     expect(own).not.toHaveAttribute('aria-busy')
     // A press on the other one meanwhile is answered in words, and starts nothing.
@@ -439,6 +445,165 @@ describe('owner list editor sharing state', () => {
     expect(sent.closest('[data-link-result="own"]')).not.toBeNull()
     await waitFor(() => expect(screen.queryByText('Updating…')).toBeNull())
     expect(screen.getAllByText('Sent. Friends with the link can see it.')).toHaveLength(1)
+    // Nor is the change's toast put over what was said of the link: its words are only said.
+    expect(toasts()).toEqual([])
+  })
+
+  it('a stop that no server took says that friends still see the list, offers "Try again" and nothing else, and is over once it is sent', async () => {
+    const transport = new MemoryTransport()
+    const core = testCore(transport)
+    const item = await createItem(core.db, { title: 'Kite' })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [item.id] })
+    await publishList(core, list.id)
+    window.location.hash = `#/list/${list.id}`
+    render(<App core={core} />)
+    const said = () => document.querySelector('[data-notify-quiet]')?.textContent?.trim()
+    const stop = await screen.findByRole('button', { name: 'Stop sharing' })
+    transport.offline = true
+    fireEvent.click(stop)
+    const sheet = await screen.findByRole('dialog', { name: 'Stop sharing this link?' })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Stop sharing' }))
+    // Not "Sharing is stopped": the link still opens the list.
+    const title = await screen.findByText('Sharing not stopped yet')
+    expect(title.closest('[data-link-result="own"]')).not.toBeNull()
+    expect(screen.getByText('Hippo has not heard back from the sync servers yet. Until it has, people with the link can still see the list.')).toBeInTheDocument()
+    expect(screen.queryByText('Sharing is stopped.', { exact: false })).toBeNull()
+    expect(screen.queryByText('Not sent yet. Hippo keeps trying.')).toBeNull()
+    await waitFor(() => expect(said()).toBe('Sharing not stopped yet. Hippo keeps trying.'))
+    expect(toasts()).toEqual([])
+    // One thing to do, and focus is on it.
+    const again = () => screen.getByRole('button', { name: 'Try again: link on its own' })
+    await waitFor(() => expect(again()).toHaveFocus())
+    expect(screen.queryByRole('button', { name: 'Share again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Make a new link' })).toBeNull()
+    // The servers are still away.
+    fireEvent.click(again())
+    await waitFor(() => expect(toasts()).toEqual(['Sharing still not stopped. Hippo keeps trying.']))
+    expect(screen.getByText('Sharing not stopped yet')).toBeInTheDocument()
+    // They are back: the stop goes out, and the page is as after any stop.
+    transport.offline = false
+    fireEvent.click(again())
+    expect(await screen.findByText('Sharing stopped. The link now says the list is no longer shared.')).toBeInTheDocument()
+    expect(screen.queryByText('Sharing not stopped yet')).toBeNull()
+    expect(screen.getByText('Sharing is stopped. People with the link see it is no longer shared.')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Share again' })).toHaveFocus())
+    expect(screen.getByRole('button', { name: 'Make a new link' })).toBeInTheDocument()
+    await waitFor(() => expect(toasts()).toEqual([]))
+  })
+
+  it('a stop that waits and goes out by itself: the page says so, and focus that was on "Try again" goes to "Share again"', async () => {
+    const transport = new MemoryTransport()
+    const core = testCore(transport)
+    const item = await createItem(core.db, { title: 'Kite' })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [item.id] })
+    await publishList(core, list.id)
+    window.location.hash = `#/list/${list.id}`
+    render(<App core={core} />)
+    const stop = await screen.findByRole('button', { name: 'Stop sharing' })
+    transport.offline = true
+    fireEvent.click(stop)
+    const sheet = await screen.findByRole('dialog', { name: 'Stop sharing this link?' })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Stop sharing' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Try again/ })).toHaveFocus())
+    transport.offline = false
+    await retryPendingSync(core)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Share again' })).toHaveFocus())
+    expect(screen.queryByText('Sharing not stopped yet')).toBeNull()
+    await waitFor(() => expect(document.querySelector('[data-notify-quiet]')).toHaveTextContent('Sharing stopped.'))
+  })
+
+  it('a new link that waits and goes out by itself: the words are of a new link, the toast that said "not sent" goes, and focus goes to the link', async () => {
+    const transport = new MemoryTransport()
+    const core = testCore(transport)
+    const item = await createItem(core.db, { title: 'Kite' })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [item.id] })
+    await publishList(core, list.id)
+    window.location.hash = `#/list/${list.id}`
+    render(<App core={core} />)
+    const make = await screen.findByRole('button', { name: 'Make a new link' })
+    // The link's part is scrolled out of view: the press is answered by a toast.
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, this.matches('[data-link-result]') ? -200 : 0, 300, 80)
+    })
+    transport.offline = true
+    make.focus()
+    fireEvent.click(make)
+    const sheet = await screen.findByRole('dialog', { name: 'Make a new link?' })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Make a new link' }))
+    await waitFor(() => expect(toasts()).toEqual(['New link not sent yet. Hippo keeps trying.']))
+    rect.mockRestore()
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Try again/ })).toHaveFocus())
+    // The servers are back, and the retry in the background gets the new link through.
+    transport.offline = false
+    await retryPendingSync(core)
+    expect(await screen.findByRole('textbox', { name: 'Link on its own' })).toBeInTheDocument()
+    await waitFor(() => expect(document.querySelector('[data-notify-quiet]')).toHaveTextContent('New link ready. The old link no longer works.'))
+    // Nothing on the page says the opposite any more.
+    expect(toasts()).toEqual([])
+    expect(screen.queryByText('New link not sent yet')).toBeNull()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Copy link on its own' })).toHaveFocus())
+  })
+
+  it('says that the browser is offline, where that is why a link waits', async () => {
+    const transport = new MemoryTransport()
+    const core = testCore(transport)
+    const item = await createItem(core.db, { title: 'Kite' })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [item.id] })
+    transport.offline = true
+    await publishList(core, list.id)
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    try {
+      window.location.hash = `#/list/${list.id}`
+      render(<App core={core} />)
+      expect(await screen.findByText('You are offline. Hippo shares the list when you are back online.')).toBeInTheDocument()
+      expect(screen.queryByText('Hippo has not heard back', { exact: false })).toBeNull()
+      // Back online, with the servers still not heard from: the words say that.
+      onLine.mockReturnValue(true)
+      fireEvent(window, new Event('online'))
+      expect(await screen.findByText('Hippo has not heard back from the sync servers yet. The link shows here once it has.')).toBeInTheDocument()
+    } finally {
+      onLine.mockRestore()
+    }
+  })
+
+  it('what comes to the page after it was opened is revealed, also the second time: a failed share on a list\'s page, and the link after "Share again"', async () => {
+    const transport = new MemoryTransport()
+    const core = testCore(transport)
+    const item = await createItem(core.db, { title: 'Kite' })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [item.id], inWishlist: true })
+    window.location.hash = `#/list/${list.id}`
+    render(<App core={core} />)
+    const share = await screen.findByRole('button', { name: 'Share this list' })
+    await waitFor(() => expect(share).toBeEnabled())
+    transport.offline = true
+    fireEvent.click(share)
+    // The warning takes the button's place as one part, and unfolds.
+    const warning = await screen.findByText('Not shared yet')
+    expect(warning.closest('.motion-unfold')).not.toBeNull()
+    expect(warning.closest('.motion-unfold')?.querySelector('[data-share-retry]')).not.toBeNull()
+    transport.offline = false
+    fireEvent.click(screen.getByRole('button', { name: 'Try again: link to this list' }))
+    const box = await screen.findByRole('textbox', { name: 'Link to this list' })
+    expect(box.closest('.motion-unfold')).not.toBeNull()
+  })
+
+  it('a link that was there when the page opened is not revealed, and is when it comes back after a stop', async () => {
+    const core = testCore()
+    const item = await createItem(core.db, { title: 'Kite' })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [item.id] })
+    await publishList(core, list.id)
+    window.location.hash = `#/list/${list.id}`
+    render(<App core={core} />)
+    const box = await screen.findByRole('textbox', { name: 'Link on its own' })
+    expect(box.closest('.motion-unfold')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Stop sharing' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Stop sharing this link?' })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Stop sharing' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Share again' }))
+    const again = await screen.findByRole('textbox', { name: 'Link on its own' })
+    expect(again.closest('.motion-unfold')).not.toBeNull()
+    // "Sharing stopped." stayed until the link took its place, and is gone with it.
+    expect(screen.queryByText('Sharing stopped. The link now says the list is no longer shared.')).toBeNull()
   })
 
   it('a link copied while it is being sent is not said to be ready to send on', async () => {
@@ -528,7 +693,7 @@ describe('owner list editor sharing state', () => {
     fireEvent.click(make)
     const sheet = await screen.findByRole('dialog', { name: 'Make a new link?' })
     fireEvent.click(within(sheet).getByRole('button', { name: 'Make a new link' }))
-    const again = await screen.findByRole('button', { name: 'Try again' })
+    const again = await screen.findByRole('button', { name: /^Try again/ })
     expect(screen.queryByRole('button', { name: 'Make a new link' })).toBeNull()
     await waitFor(() => expect(again).toHaveFocus())
   })

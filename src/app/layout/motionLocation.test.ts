@@ -201,19 +201,21 @@ describe('the list name that travels from its row to the page title', () => {
       expect(stretch()).toBe('')
       await Promise.resolve()
       await Promise.resolve()
-      const seen = stretch()
+      const seen = `${stretch()}|${document.documentElement.dataset.navObject}`
       await settle()
       await settle()
       expect(stretch()).toBe('')
+      expect(document.documentElement.dataset.navObject).toBeUndefined()
       document.body.replaceChildren()
       return seen
     }
     // Row: 68px of text at 17px (4 letter heights). Title: 121.6px at 32px (3.8): 5% narrower.
-    expect(await open('abc', 68, 121.6)).toBe('0.95')
-    // A name that wraps in one place and not in the other differs by far more: it is left alone.
-    expect(await open('abd', 68, 64)).toBe('')
-    // A width that cannot be read (no layout) leaves it alone too.
-    expect(await open('abe', 0, 121.6)).toBe('')
+    expect(await open('abc', 68, 121.6)).toBe('0.95|')
+    // A name that wraps in one place and not in the other differs by far more: it is not
+    // stretched, and the stylesheet is told that the two are unlike (one goes, then the other comes).
+    expect(await open('abd', 68, 64)).toBe('|unlike')
+    // A width that cannot be read (no layout) leaves it alone, and says nothing of the two.
+    expect(await open('abe', 0, 121.6)).toBe('|')
   })
 
   it('tells the stylesheet when the name has left the sheet, from where its row was and where the sheet begins', async () => {

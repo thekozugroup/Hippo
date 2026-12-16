@@ -1,20 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import { useBrowserOnline } from '../../lib/useBrowserOnline.ts'
 import { LATE_SEND_MS } from './giverText.ts'
 
-/** Whether the browser says it has a connection, kept current. */
-export function useBrowserOnline(): boolean {
-  const [online, setOnline] = useState(() => navigator.onLine !== false)
-  useEffect(() => {
-    const update = () => setOnline(navigator.onLine !== false)
-    window.addEventListener('online', update)
-    window.addEventListener('offline', update)
-    return () => {
-      window.removeEventListener('online', update)
-      window.removeEventListener('offline', update)
-    }
-  }, [])
-  return online
-}
+export { useBrowserOnline }
 
 /** What the giver screen says of my gifts that have not been sent, in both places that say it. */
 export interface NotSent {

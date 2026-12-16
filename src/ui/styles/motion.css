@@ -225,6 +225,19 @@
     scale: calc(var(--object-old-scale, 1) * var(--object-old-stretch, 1)) var(--object-old-scale, 1);
   }
 }
+/* A name that wraps in one of the two places and not in the other is two different layouts, which
+   no scaling lays on each other (`data-nav-object='unlike'`, motionLocation.ts). They are not
+   shown at once: the row's letters go in the first half of the same short time and the title's
+   come in the second, so what is seen is one name that changes, never two. */
+:root[data-nav-object='unlike']::view-transition-old(hippo-object) {
+  animation:
+    vt-fade-out calc(var(--dur-sheet) * 0.125) linear calc(var(--dur-sheet) * var(--object-clear, 0.3)) both,
+    vt-object-match calc(var(--dur-sheet) * var(--object-clear, 0.3)) var(--ease-move) both;
+}
+:root[data-nav-object='unlike']::view-transition-new(hippo-object) {
+  animation-duration: calc(var(--dur-sheet) * 0.125);
+  animation-delay: calc(var(--dur-sheet) * (var(--object-clear, 0.3) + 0.125));
+}
 /* The page under the name waits until the name has left the sheet (that same first part of the
    move, while the row's dark letters are still whole), so the name never passes over text that is
    already showing. It takes the rest of the move to arrive, and both end together. */
@@ -429,6 +442,12 @@
 :root[data-booted] .motion-unfold.is-leaving:not([data-shown]) {
   animation: motion-fold var(--dur-exit) var(--ease-move) forwards;
   pointer-events: none;
+}
+/* A part whose followers are moved by the part it is in, over that part's time (`Unfold` with
+   `follow` false): it folds away over the same time. */
+:root .motion-unfold.is-leaving.unfold--led,
+:root[data-booted] .motion-unfold.is-leaving.unfold--led:not([data-shown]) {
+  animation-duration: var(--dur-page);
 }
 @keyframes motion-fold {
   from {

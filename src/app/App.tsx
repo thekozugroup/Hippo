@@ -13,7 +13,7 @@ import { readSetupHint, writeSetupHint } from './core/setupHint.ts'
 import { checkStorage, useClosedForUpgrade, watchVersionChange, type StorageProblem } from './core/storage.ts'
 import { applyTheme } from './core/theme.ts'
 import { ErrorBoundary } from './layout/ErrorBoundary.tsx'
-import { lazyScreen } from './layout/lazyScreen.tsx'
+import { lazyModule, lazyScreen } from './layout/lazyScreen.tsx'
 import { setRoutePreloader, takeRestoredScroll, useMotionLocation, useRouteEpoch } from './layout/motionLocation.ts'
 import { titleFor } from './layout/titles.ts'
 import { HomeScreen } from './screens/HomeScreen.tsx'
@@ -44,8 +44,10 @@ setWelcomeOrder(welcomeStepsFor(isNativeApp() ? 'none' : installPlacement(instal
 const NotFoundScreen = lazyScreen(() => import('./screens/NotFoundScreen.tsx').then((m) => m.NotFoundScreen))
 const ItemEditorScreen = lazyScreen(() => import('./screens/ItemEditorScreen.tsx').then((m) => m.default))
 const ListEditorScreen = lazyScreen(() => import('./screens/lists/ListEditorScreen.tsx').then((m) => m.default))
-const GiverScreen = lazyScreen(() => import('./screens/giver/GiverScreen.tsx').then((m) => m.GiverScreen))
-const GiverLinkScreen = lazyScreen(() => import('./screens/giver/GiverScreen.tsx').then((m) => m.GiverLinkScreen))
+// A link's screen goes on to the list's screen: they are one module, loaded once for both.
+const giverScreens = lazyModule(() => import('./screens/giver/GiverScreen.tsx'))
+const GiverScreen = giverScreens.screen((m) => m.GiverScreen)
+const GiverLinkScreen = giverScreens.screen((m) => m.GiverLinkScreen)
 const SettingsScreen = lazyScreen(() => import('./screens/settings/SettingsScreen.tsx').then((m) => m.default))
 const OnboardingScreen = lazyScreen(() => import('./screens/onboarding/OnboardingScreen.tsx').then((m) => m.default))
 // Your Hippo account: adding a device (/move), signing in with a link (/move/receive) or a recovery code, and the code.
@@ -57,12 +59,13 @@ const DataScreen = lazyScreen(() => import('./screens/data/DataScreen.tsx').then
 const ExistingScreen = lazyScreen(() => import('./screens/move/ExistingScreen.tsx').then((m) => m.default))
 const SiteScreen = lazyScreen(() => import('./screens/move/SiteScreen.tsx').then((m) => m.default))
 // The site owner (0.2.0): the front page for visitors, owner sign-in, claiming the site, passkeys.
-const FrontPageScreen = lazyScreen(() => import('./owner/OwnerScreens.tsx').then((m) => m.FrontPageScreen))
-const OwnerSignInScreen = lazyScreen(() => import('./owner/OwnerScreens.tsx').then((m) => m.OwnerSignInScreen))
-const ClaimScreen = lazyScreen(() => import('./owner/OwnerScreens.tsx').then((m) => m.ClaimScreen))
-const PasskeysScreen = lazyScreen(() => import('./owner/OwnerScreens.tsx').then((m) => m.PasskeysScreen))
-const OwnerAppScreen = lazyScreen(() => import('./owner/OwnerScreens.tsx').then((m) => m.OwnerAppScreen))
-const WelcomeScreen = lazyScreen(() => import('./owner/OwnerScreens.tsx').then((m) => m.WelcomeScreen))
+const ownerScreens = lazyModule(() => import('./owner/OwnerScreens.tsx'))
+const FrontPageScreen = ownerScreens.screen((m) => m.FrontPageScreen)
+const OwnerSignInScreen = ownerScreens.screen((m) => m.OwnerSignInScreen)
+const ClaimScreen = ownerScreens.screen((m) => m.ClaimScreen)
+const PasskeysScreen = ownerScreens.screen((m) => m.PasskeysScreen)
+const OwnerAppScreen = ownerScreens.screen((m) => m.OwnerAppScreen)
+const WelcomeScreen = ownerScreens.screen((m) => m.WelcomeScreen)
 const GalleryScreen = lazy(() => import('./screens/GalleryScreen.tsx'))
 const UpdatePrompt = lazy(() => import('./pwa/UpdatePrompt.tsx'))
 

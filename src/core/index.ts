@@ -91,6 +91,8 @@ export {
   hasPendingSync,
   listRetiredLists,
   oldLinkStaysOn,
+  stopStaysUnsent,
+  resendUnpublished,
   buildShareLink,
   topicOfList,
   sharedItemIdFor,

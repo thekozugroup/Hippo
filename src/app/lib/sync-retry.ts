@@ -5,6 +5,9 @@
 // together than `minGapMs` are folded into one pass, so relays are not
 // hammered. A list that newly became pending gets a pass a moment later
 // (`changed`), whoever made the change and whether or not they send it.
+// While the person is on a page that shows something waiting (`hurry`), the
+// passes follow each other at a steady short delay: the backoff is for an app
+// left alone, not for someone who is watching for their link.
 
 export interface RetryPass {
   /** True while something is still waiting for a relay. */
@@ -25,6 +28,8 @@ export interface SyncRetryOptions {
   minGapMs?: number
   /** How soon a pass follows `changed()`. */
   changeMs?: number
+  /** The delay between passes while `hurry` holds. */
+  quickMs?: number
   /** Event source for `online` (window). */
   target?: Listenable
   /** Event source for `visibilitychange` (document). */
@@ -42,6 +47,12 @@ export interface SyncRetry {
    * it). The moment lets whoever made the change send it first, and then the pass finds nothing to do.
    */
   changed(): void
+  /**
+   * Someone is looking at something that waits (a link's page is open): until the returned
+   * function is called, a pass that leaves something pending is followed by the next one after
+   * `quickMs`, with no backoff. A longer wait that is under way is cut to that.
+   */
+  hurry(): () => void
   stop(): void
 }
 
@@ -50,6 +61,7 @@ export function startSyncRetry(run: () => Promise<RetryPass>, options: SyncRetry
   const maxMs = options.maxMs ?? 5 * 60_000
   const minGapMs = options.minGapMs ?? 3_000
   const changeMs = options.changeMs ?? 2_000
+  const quickMs = options.quickMs ?? 5_000
   const target = options.target ?? window
   const doc = options.doc ?? document
   const now = options.now ?? (() => Date.now())
@@ -61,6 +73,7 @@ export function startSyncRetry(run: () => Promise<RetryPass>, options: SyncRetry
   let again = false
   let stopped = false
   let lastStart = -Infinity
+  let hurried = 0
 
   const clearTimer = () => {
     if (timer !== null) clearTimeout(timer)
@@ -69,8 +82,8 @@ export function startSyncRetry(run: () => Promise<RetryPass>, options: SyncRetry
 
   const schedule = () => {
     if (stopped || timer !== null) return
-    const delay = Math.min(maxMs, baseMs * 2 ** attempt)
-    attempt++
+    const delay = hurried > 0 ? Math.min(quickMs, maxMs) : Math.min(maxMs, baseMs * 2 ** attempt)
+    if (hurried === 0) attempt++
     timer = setTimeout(() => {
       timer = null
       void pass()
@@ -131,6 +144,20 @@ export function startSyncRetry(run: () => Promise<RetryPass>, options: SyncRetry
       if (running || timer !== null) return
       attempt = 0
       schedule()
+    },
+    hurry: () => {
+      let over = false
+      hurried++
+      // What is waiting out a longer delay is tried sooner; a pass under way schedules by itself.
+      if (!stopped && !running && timer !== null) {
+        clearTimer()
+        schedule()
+      }
+      return () => {
+        if (over) return
+        over = true
+        hurried--
+      }
     },
     stop: () => {
       stopped = true

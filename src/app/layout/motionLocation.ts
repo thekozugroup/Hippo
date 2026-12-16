@@ -297,9 +297,10 @@ function render(shownBefore: string, to: string, dir: NavDirection): void {
         // The same letters at one height are not one width in the two places (the title is
         // heavier and set tighter): the row's image is widened or narrowed by that little, so
         // the two names lie on each other to the last letter while they cross-fade. A name that
-        // wraps differently in the two places differs by more, and is left alone.
+        // wraps differently in the two places differs by more, and is left as it is (see below).
         const stretch = fromText > 0 ? textShare(title) / fromText : 0
-        if (stretch > 0 && Math.abs(stretch - 1) <= STRETCH_MOST) root.style.setProperty('--object-old-stretch', String(Math.round(stretch * 1000) / 1000))
+        const alike = stretch > 0 && Math.abs(stretch - 1) <= STRETCH_MOST
+        if (alike) root.style.setProperty('--object-old-stretch', String(Math.round(stretch * 1000) / 1000))
         // How long the name is over the sheet depends on how far down its row was and how tall
         // the hero is (a wide window's is short): the letters change, and the page comes, once
         // it has left the sheet. Never before the first 30% of the move, and in time to finish.
@@ -307,7 +308,9 @@ function render(shownBefore: string, to: string, dir: NavDirection): void {
         const clear = sheet && fromBox ? clearOfSheet(fromBox, title.getBoundingClientRect(), sheet.getBoundingClientRect().top) : null
         if (clear !== null) root.style.setProperty('--object-clear', String(Math.round(Math.min(0.6, Math.max(0.3, clear)) * 1000) / 1000))
         // The page's content waits a moment, so the name is clear of it before it appears (motion.css).
-        root.dataset.navObject = ''
+        // Two names that cannot be laid on each other (their widths were measured and differ:
+        // one of them wraps) are not shown at once: the one goes, then the other comes.
+        root.dataset.navObject = stretch > 0 && !alike ? 'unlike' : ''
       }
     }
   }

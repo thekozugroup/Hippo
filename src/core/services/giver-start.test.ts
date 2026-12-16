@@ -41,3 +41,91 @@ describe('a giver session whose start fails', () => {
     expect(s.getSnapshot().meta?.name).toBe('Birthday')
   })
 })
+
+describe('a list that is read for the first time', () => {
+  /** Ann's transports hold back what the sync servers say after the events, until the test lets it through. */
+  function holdAnswers(ann: ReturnType<typeof testDevice>) {
+    const held: Array<() => void> = []
+    const transports = ann.transports
+    ann.transports = (relays) => {
+      const t = transports(relays)
+      const subscribe = t.subscribe.bind(t)
+      t.subscribe = (filter, onEvent, onEose, onStored) =>
+        subscribe(
+          filter,
+          onEvent,
+          (info) => held.push(() => onEose?.(info)),
+          () => held.push(() => onStored?.()),
+        )
+      return t
+    }
+    return held
+  }
+
+  async function shared() {
+    const network = new MemoryNetwork()
+    const clock = testClock()
+    const owner = testDevice(network, clock, 'owner')
+    const lamp = await createItem(owner.db, { title: 'Lamp' }, clock.now())
+    const list = await createSharedList(owner, { name: 'Birthday', itemIds: [lamp.id] })
+    await publishList(owner, list.id)
+    const ann = testDevice(network, clock, 'ann')
+    const guest = await addGuestListFromLink(ann, buildShareLink(list, 'https://hippo.example/app/'))
+    return { ann, guest }
+  }
+
+  it('says that what it has may be part of the list until a sync server has sent all it holds', async () => {
+    const { ann, guest } = await shared()
+    const held = holdAnswers(ann)
+    const s = await openGuestList(ann, guest.topic, { eoseTimeoutMs: 5000 })
+    sessions.push(s)
+    expect(s.getSnapshot().reading).toBe(true)
+    await s.start()
+    // The events are here; no server has said that this is all.
+    await waitFor(() => s.getSnapshot().meta !== null)
+    expect(s.getSnapshot()).toMatchObject({ status: 'loading', reading: true })
+    // One server has sent all it holds: the list is whole, before every server has answered.
+    await waitFor(() => held.length === 2)
+    held[0]?.()
+    await waitFor(() => s.getSnapshot().reading === undefined)
+    expect(s.getSnapshot().status).toBe('loading')
+    held[1]?.()
+    await waitFor(() => s.getSnapshot().status === 'live')
+    expect(s.getSnapshot().reading).toBeUndefined()
+  })
+
+  it('a list this device holds a copy of is whole as soon as the copy is read', async () => {
+    const { ann, guest } = await shared()
+    const first = await openGuestList(ann, guest.topic)
+    sessions.push(first)
+    await first.start()
+    await waitFor(() => first.getSnapshot().status === 'live' && first.getSnapshot().items.length === 1)
+    first.stop()
+
+    // No sync server gets to say anything this time.
+    holdAnswers(ann)
+    const again = await openGuestList(ann, guest.topic, { eoseTimeoutMs: 5000 })
+    sessions.push(again)
+    await again.start()
+    await waitFor(() => again.getSnapshot().meta !== null)
+    expect(again.getSnapshot()).toMatchObject({ status: 'loading' })
+    expect(again.getSnapshot().reading).toBeUndefined()
+  })
+
+  it('a list no sync server holds is read to its end and is then not being read', async () => {
+    const network = new MemoryNetwork()
+    const clock = testClock()
+    const owner = testDevice(network, clock, 'owner')
+    const lamp = await createItem(owner.db, { title: 'Lamp' }, clock.now())
+    const list = await createSharedList(owner, { name: 'Birthday', itemIds: [lamp.id] })
+    // Never published: the link leads to nothing.
+    const ann = testDevice(network, clock, 'ann')
+    const guest = await addGuestListFromLink(ann, buildShareLink(list, 'https://hippo.example/app/'))
+    const s = await openGuestList(ann, guest.topic)
+    sessions.push(s)
+    await s.start()
+    await waitFor(() => s.getSnapshot().status === 'live')
+    expect(s.getSnapshot()).toMatchObject({ meta: null })
+    expect(s.getSnapshot().reading).toBeUndefined()
+  })
+})

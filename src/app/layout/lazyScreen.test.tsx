@@ -4,7 +4,7 @@ import { createCore, MemoryTransport } from '../../core/index.ts'
 import { CoreProvider } from '../core/CoreProvider.tsx'
 import { isChunkLoadError } from './chunk-error.ts'
 import { ErrorBoundary } from './ErrorBoundary.tsx'
-import { lazyScreen } from './lazyScreen.tsx'
+import { lazyModule, lazyScreen } from './lazyScreen.tsx'
 
 const chunkError = () => new TypeError('Failed to fetch dynamically imported module: https://example.org/assets/Settings-abc.js')
 
@@ -61,6 +61,39 @@ describe('lazyScreen', () => {
     await act(async () => retry.click())
     expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument()
     spy.mockRestore()
+  })
+})
+
+describe('lazyModule', () => {
+  it('renders a second screen of a loaded module at once, with no placeholder in between', async () => {
+    let loads = 0
+    const screens = lazyModule(() => {
+      loads += 1
+      return Promise.resolve({ Link: () => <h1>Opening list</h1>, List: () => <h1>The list</h1> })
+    })
+    const Link = screens.screen((m) => m.Link)
+    const List = screens.screen((m) => m.List)
+    const seen: string[] = []
+    function Placeholder() {
+      seen.push('placeholder')
+      return <p>Loading</p>
+    }
+    const view = render(
+      <Suspense fallback={<Placeholder />}>
+        <Link />
+      </Suspense>,
+    )
+    expect(await screen.findByRole('heading', { name: 'Opening list' })).toBeInTheDocument()
+    const before = seen.length
+    view.rerender(
+      <Suspense fallback={<Placeholder />}>
+        <List />
+      </Suspense>,
+    )
+    // In the same render: the module is there, so the list's screen does not wait for it again.
+    expect(screen.getByRole('heading', { name: 'The list' })).toBeInTheDocument()
+    expect(seen.length).toBe(before)
+    expect(loads).toBe(1)
   })
 })
 

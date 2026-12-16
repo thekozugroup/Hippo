@@ -1037,7 +1037,9 @@ test('feel: a share that fails, a stop and "Share again" each show their parts i
     const pressed = Date.now()
     await page.getByRole('dialog').getByRole('button', { name: 'Stop sharing' }).click()
     await page.waitForTimeout(700)
-    assert.deepEqual((await page.locator('button[aria-busy="true"]').allTextContents()).map((t) => t.trim()), ['Stop sharing'])
+    // (The words that show: a busy button also holds the words it says after a long wait.)
+    const busy = () => page.locator('button[aria-busy="true"]').evaluateAll((all) => all.map((b) => (b.querySelector('.label-swap__label:not([aria-hidden])') ?? b).textContent.trim()))
+    assert.deepEqual(await busy(), ['Stop sharing'])
     assert.equal(await page.getByRole('button', { name: 'Share again' }).count(), 0, '"Share again" is not offered before the stop is sent')
     await page.getByRole('button', { name: 'Share again' }).waitFor({ timeout: 30000 })
     assert.ok(Date.now() - pressed >= 1400, `"Share again" comes with the servers' answer (${Date.now() - pressed} ms)`)
@@ -1055,7 +1057,8 @@ test('feel: a share that fails, a stop and "Share again" each show their parts i
   await page.getByRole('textbox', { name: 'Link on its own' }).waitFor({ timeout: 20000 })
   await page.waitForTimeout(600)
   const again = await stop()
-  assert.ok(again.reveals.some((t) => t.trim() === 'Stop sharing'), `"Stop sharing" is revealed (${JSON.stringify(again.reveals)})`)
+  // (A button's text holds the words it says after a long wait as well.)
+  assert.ok(again.reveals.some((t) => /^Stop sharing(Still sending…)?$/.test(t.trim())), `"Stop sharing" is revealed (${JSON.stringify(again.reveals)})`)
   assert.equal(over(again.frames, 'new', 'details'), 0, '"Make a new link" is never drawn over the Details heading')
   const pushed = travel(again.frames.map((f) => f.new?.[0] ?? null))
   assert.ok(pushed.whole > 40 && pushed.step < pushed.whole / 2, `"Make a new link" glides down for it (largest step ${pushed.step}px of ${pushed.whole}px)`)
@@ -1072,4 +1075,308 @@ test('feel: a share that fails, a stop and "Share again" each show their parts i
   }
   await page.getByRole('textbox', { name: 'Link on its own' }).waitFor({ timeout: 45000 })
   assert.equal(await page.getByText('New link not sent yet', { exact: true }).count(), 0)
+})
+
+/**
+ * Every frame from now on: what `read` (a function, run in the page) returns. The stop function
+ * gives the frames.
+ */
+async function eachFrame(page, read) {
+  await page.evaluate((src) => {
+    const read = new Function(`return (${src})`)()
+    const frames = []
+    window.__frames = frames
+    const look = () => {
+      if (window.__frames !== frames) return
+      frames.push(read())
+      requestAnimationFrame(look)
+    }
+    look()
+  }, read.toString())
+  return () =>
+    page.evaluate(() => {
+      const frames = window.__frames
+      window.__frames = null
+      return frames
+    })
+}
+
+/** How far a value strays from its first reading over a run of frames. */
+const strays = (values) => {
+  const seen = values.filter((v) => v !== null && v !== undefined)
+  return seen.length === 0 ? Number.NaN : Math.max(...seen.map((v) => Math.abs(v - seen[0])))
+}
+
+test('feel: a stop and "Share again" on a link part that the window\'s top cuts move nothing that is in view', async ({ browser, relay, baseUrl, state }) => {
+  const u = await newUser(browser, relay, 'mo-cut', state)
+  const { page } = u
+  // A short window: the link part is taller than what is left under the hero.
+  await page.setViewportSize({ width: 390, height: 520 })
+  await page.goto(baseUrl)
+  await skipSetup(page)
+  for (const title of ['Lamp', 'Socks', 'Kettle', 'Kite', 'Mug']) await addItem(page, baseUrl, { title, price: '12' })
+  await page.goto(baseUrl + '#/list/new')
+  await page.getByRole('heading', { level: 1, name: 'New list' }).waitFor()
+  await page.getByRole('textbox', { name: 'List name' }).fill('Kites')
+  await page.getByRole('radio', { name: 'Chosen' }).check()
+  await page.getByRole('checkbox', { name: 'Lamp' }).check()
+  await page.getByRole('checkbox', { name: 'Kite' }).check()
+  await page.getByRole('button', { name: 'Create list' }).click()
+  await page.waitForURL((url) => /^#\/list\/[0-9a-f]{32}$/.test(url.hash))
+  const focused = () => page.evaluate(() => (document.activeElement?.querySelector('.label-swap__label:not([aria-hidden])') ?? document.activeElement)?.textContent?.trim())
+  const stopIt = async () => {
+    await page.getByRole('button', { name: 'Stop sharing' }).click()
+    const yes = page.getByRole('dialog').getByRole('button', { name: 'Stop sharing' })
+    await yes.waitFor()
+    await page.waitForTimeout(500)
+    return yes
+  }
+
+  // 1. A list's own link, with "Stop sharing" in the window and the link itself above it. The
+  // stop takes the link away: the window goes with that, and the switch that is read stays.
+  await page.getByText('Share on its own').click()
+  await page.getByRole('button', { name: 'Make its own link' }).click()
+  await page.getByRole('textbox', { name: 'Link on its own' }).waitFor({ timeout: 20000 })
+  await page.waitForTimeout(800)
+  await page.getByRole('button', { name: 'Stop sharing' }).evaluate((el) => window.scrollBy({ top: el.getBoundingClientRect().top - 200, behavior: 'instant' }))
+  await page.waitForTimeout(400)
+  const parts = () => {
+    const top = (el) => (el && el.getClientRects().length > 0 ? el.getBoundingClientRect().top : null)
+    const text = (sel, t) => [...document.querySelectorAll(sel)].find((e) => e.textContent.trim().startsWith(t) && !e.closest('dialog'))
+    return { y: window.scrollY, prices: top(text('label', 'Show prices')), manage: top(text('h2', 'Manage')), result: top(document.querySelector('[data-link-result]')), box: top(document.querySelector('input[readonly]')) }
+  }
+  let yes = await stopIt()
+  const before = await page.evaluate(parts)
+  assert.ok(before.box < 0 && before.prices > 0 && before.prices < 520, `the link is above the window and the switch is in it (${JSON.stringify(before)})`)
+  let stop = await eachFrame(page, parts)
+  await yes.click()
+  await page.getByRole('button', { name: 'Share again' }).waitFor({ timeout: 30000 })
+  await page.waitForTimeout(900)
+  let frames = await stop()
+  assert.ok(Math.abs(frames.at(-1).y - frames[0].y) > 20, `the window went with the link that left (${frames[0].y} to ${frames.at(-1).y})`)
+  assert.ok(strays(frames.map((f) => f.prices)) <= 2, `the switch in view stays where it is (strays ${strays(frames.map((f) => f.prices))}px)`)
+  assert.equal(await focused(), 'Share again')
+
+  // 2. The wishlist's own page, at its end: the page keeps its length, so nothing is pushed.
+  await page.goto(baseUrl + '#/list/main')
+  await page.getByRole('button', { name: 'Share your wishlist' }).click()
+  await page.locator('input[readonly]').first().waitFor({ timeout: 20000 })
+  await page.waitForTimeout(900)
+  await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }))
+  await page.waitForTimeout(500)
+  yes = await stopIt()
+  stop = await eachFrame(page, parts)
+  await yes.click()
+  await page.getByRole('button', { name: 'Share again' }).waitFor({ timeout: 30000 })
+  await page.waitForTimeout(900)
+  frames = await stop()
+  assert.ok(frames[0].manage > 0 && frames[0].manage < 520, `"Manage" is in the window (${frames[0].manage})`)
+  assert.ok(strays(frames.map((f) => f.manage)) <= 2, `"Manage" stays where it is at the page's end (strays ${strays(frames.map((f) => f.manage))}px)`)
+  assert.equal(await focused(), 'Share again')
+
+  // 3. "Share again" with its button cut by the window's top, and the focus on it (it is where
+  // the stop left it, and where a tap puts it). The button and the note above it go and the link
+  // comes: the browser lays the page out as the focused button is taken away, half-way through.
+  // What is read under it stays all the same.
+  const againBtn = page.getByRole('button', { name: 'Share again' })
+  await againBtn.evaluate((el) => window.scrollBy({ top: el.getBoundingClientRect().top + 40, behavior: 'instant' }))
+  await page.waitForTimeout(400)
+  await againBtn.evaluate((el) => el.focus({ preventScroll: true }))
+  stop = await eachFrame(page, parts)
+  // (Not a pointer press: that would scroll the button into the window first.)
+  await againBtn.evaluate((el) => el.click())
+  await page.locator('input[readonly]').first().waitFor({ timeout: 20000 })
+  await page.waitForTimeout(900)
+  frames = await stop()
+  assert.ok(frames[0].result > 0 && frames[0].result < 520, `the words about the stop are in the window (${frames[0].result})`)
+  assert.ok(frames.at(-1).y - frames[0].y > 20, `the window went with the link that came (${frames[0].y} to ${frames.at(-1).y})`)
+  assert.ok(strays(frames.map((f) => f.manage)) <= 2, `what follows stays where it is (strays ${strays(frames.map((f) => f.manage))}px)`)
+  assert.ok(strays(frames.map((f) => f.result)) <= 2, `the result is where the words about the stop were (strays ${strays(frames.map((f) => f.result))}px)`)
+  assertNoProblems(u.problems)
+  await u.context.close()
+})
+
+test('feel: a share that takes long says so in its own button, and nothing on the page moves for it', async ({ relay, baseUrl, state }) => {
+  const { owner } = need(state, 'mo', 'feel: sharing and copying are each confirmed once')
+  const { page } = owner
+  await page.goto(baseUrl + '#/list/new')
+  await page.getByRole('heading', { level: 1, name: 'New list' }).waitFor()
+  await page.getByRole('textbox', { name: 'List name' }).fill('Slow boat')
+  await page.getByRole('radio', { name: 'Chosen' }).check()
+  await page.getByRole('checkbox', { name: 'Reading lamp' }).check()
+  await page.getByRole('button', { name: 'Create list' }).click()
+  await page.waitForURL((url) => /^#\/list\/[0-9a-f]{32}$/.test(url.hash))
+  await page.getByText('Share on its own').click()
+  const own = page.getByRole('button', { name: 'Make its own link' })
+  await own.waitFor()
+  await page.waitForTimeout(400)
+  relay.setLatency(6000)
+  try {
+    const stop = await eachFrame(page, () => {
+      const prices = [...document.querySelectorAll('label')].find((e) => e.textContent.includes('Show prices'))
+      const b = document.querySelector('button[aria-busy="true"]')
+      const box = b?.getBoundingClientRect()
+      return {
+        at: performance.now(),
+        prices: prices ? prices.getBoundingClientRect().top + window.scrollY : null,
+        says: b ? (b.querySelector('.label-swap__label:not([aria-hidden])') ?? b).textContent.trim() : null,
+        size: box ? `${Math.round(box.width)}x${Math.round(box.height)}` : null,
+      }
+    })
+    await own.click()
+    // Under the six seconds after which the first answer may change the page.
+    await page.waitForTimeout(5700)
+    const frames = await stop()
+    const busy = frames.filter((f) => f.says !== null)
+    assert.ok(busy.length > 0, 'the button is busy')
+    assert.equal(busy[0].says, 'Make its own link')
+    const late = busy.find((f) => f.says === 'Still sending…')
+    assert.ok(late, `the button says that it is still sending (${[...new Set(busy.map((f) => f.says))].join(', ')})`)
+    const after = late.at - busy[0].at
+    assert.ok(after > 4000 && after < 5600, `after about five seconds (${Math.round(after)} ms)`)
+    assert.deepEqual([...new Set(busy.map((f) => f.size))].length, 1, `the button keeps its size (${[...new Set(busy.map((f) => f.size))].join(', ')})`)
+    assert.ok(strays(frames.map((f) => f.prices)) <= 0.5, `nothing under it moves (strays ${strays(frames.map((f) => f.prices))}px)`)
+    // Said once, quietly, for a reader who does not see the button; no toast comes over the page.
+    assert.match(await page.locator('[data-notify-quiet]').textContent(), /Still sending/)
+    assert.equal(await page.locator('.toast').count(), 0, 'no toast for it')
+  } finally {
+    relay.setLatency(0)
+  }
+  await page.getByRole('textbox', { name: 'Link on its own' }).waitFor({ timeout: 60000 })
+})
+
+test('feel: a link opened for the first time shows its wishes once, each at its place, and never the end of the page alone', async ({ browser, relay, baseUrl, state }) => {
+  const { link } = need(state, 'mo', 'feel: sharing and copying are each confirmed once')
+  for (const latency of [40, 250]) {
+    const u = await newUser(browser, relay, `mo-first-${latency}`, state)
+    const { page } = u
+    await page.goto(baseUrl)
+    await skipSetup(page)
+    relay.setLatency(latency)
+    try {
+      const stop = await eachFrame(page, () => {
+        const top = (el) => (el && el.getClientRects().length > 0 ? Math.round((el.getBoundingClientRect().top + window.scrollY) * 2) / 2 : null)
+        const shows = (el) => !!el && el.getClientRects().length > 0 && Number(getComputedStyle(el).opacity) > 0.01
+        const cards = [...document.querySelectorAll('.giver-items > article')]
+        return {
+          hero: !!document.querySelector('.app-hero'),
+          cards: cards.length,
+          tops: cards.map(top).join(' '),
+          intro: top(document.querySelector('.giver-intro')),
+          waits: [...document.querySelectorAll('.skeleton')].some(shows),
+          end: shows(document.querySelector('.giver-footer[aria-label]')),
+        }
+      })
+      await page.evaluate((to) => (location.href = to), link)
+      await page.locator('.giver-items > article').first().waitFor({ timeout: 20000 })
+      await page.waitForTimeout(1200)
+      const frames = await stop()
+      assert.ok(frames.every((f) => f.hero), `the hero is there on every frame (latency ${latency})`)
+      const from = frames.findIndex((f) => f.cards > 0)
+      const shown = frames.slice(from)
+      assert.equal(new Set(shown.map((f) => f.cards)).size, 1, `all the wishes come in one frame (latency ${latency}: ${[...new Set(shown.map((f) => f.cards))].join(', ')})`)
+      assert.equal(new Set(shown.map((f) => f.tops)).size, 1, `and none of them changes place after that (latency ${latency}: ${[...new Set(shown.map((f) => f.tops))].join(' | ')})`)
+      // (The words above them rise in, by the few pixels of any entrance, and are then still.)
+      const intro = shown.map((f) => f.intro).filter((t) => t !== null)
+      assert.ok(Math.max(...intro) - Math.min(...intro) <= 8.5 && intro.every((t, i) => i === 0 || t <= intro[i - 1]), `the words above them only rise into place (latency ${latency}: ${[...new Set(intro)].join(', ')})`)
+      const alone = frames.filter((f) => f.end && f.cards === 0 && !f.waits).length
+      assert.equal(alone, 0, `the end of the page is never shown by itself (latency ${latency}: ${alone} frames)`)
+    } finally {
+      relay.setLatency(0)
+    }
+    assertNoProblems(u.problems)
+    await u.context.close()
+  }
+})
+
+test('feel: the line about a waiting gift turns round from where it is seen, and a label that comes on a card far up moves nothing in view', async ({ browser, relay, baseUrl, state }) => {
+  const o = await newUser(browser, relay, 'mo-turn-o', state)
+  await o.page.goto(baseUrl)
+  await skipSetup(o.page)
+  for (const title of ['Lamp', 'Socks', 'Kettle', 'Scarf', 'Mug', 'Kite', 'Puzzle', 'Book']) await addItem(o.page, baseUrl, { title, price: '12' })
+  await o.page.goto(baseUrl + '#/list/main')
+  await o.page.getByRole('button', { name: 'Share your wishlist' }).click()
+  const box = o.page.locator('input[readonly]').first()
+  await box.waitFor({ timeout: 20000 })
+  const link = await box.inputValue()
+  const u = await newUser(browser, relay, 'mo-turn', state)
+  const { page } = u
+  await page.setViewportSize({ width: 390, height: 520 })
+  await page.goto(baseUrl)
+  await skipSetup(page)
+  await page.goto(link)
+  const cards = page.locator('.giver-items > article')
+  await cards.first().waitFor({ timeout: 20000 })
+  await page.waitForTimeout(600)
+  relay.pause()
+  try {
+    // Opened again while the servers are away, so that the notice about that comes as well.
+    await page.reload()
+    await cards.first().waitFor({ timeout: 20000 })
+    await page.waitForTimeout(400)
+    // 1. A gift on the first card that cannot go out. Its card gets a line saying so a moment
+    // later, when the reader is at a card far down: that card stays where it is.
+    await cards.first().getByRole('button', { name: "I'll get this" }).click()
+    await page.waitForTimeout(300)
+    await cards.nth(5).evaluate((el) => el.scrollIntoView({ block: 'center' }))
+    await page.waitForTimeout(200)
+    let stop = await eachFrame(page, () => ({ y: window.scrollY, card: document.querySelectorAll('.giver-items > article')[5].getBoundingClientRect().top, tall: document.querySelector('.giver-items > article').getBoundingClientRect().height }))
+    const tall = await cards.first().evaluate((el) => el.getBoundingClientRect().height)
+    await page.waitForFunction((tall) => document.querySelector('.giver-items > article').getBoundingClientRect().height > tall + 10, tall, { timeout: 15000 })
+    await page.waitForTimeout(700)
+    let frames = await stop()
+    assert.ok(frames.at(-1).tall - frames[0].tall > 10, `the first card got its line (${frames[0].tall} to ${frames.at(-1).tall}px)`)
+    assert.ok(strays(frames.map((f) => f.card)) <= 1, `the card that is read stays where it is (strays ${strays(frames.map((f) => f.card))}px)`)
+
+    // 2. The notice that the servers are not reached comes above the list. The line at the end
+    // of the window is shown while less than about half of that notice is in view.
+    await page.getByText('Hippo cannot reach its sync servers').waitFor({ state: 'attached', timeout: 20000 })
+    await page.waitForTimeout(700)
+    const notice = await page.evaluate(() => {
+      const el = [...document.querySelectorAll('.unfold')].find((e) => e.textContent.includes('cannot reach'))
+      const r = el.getBoundingClientRect()
+      return { top: r.top + window.scrollY, height: r.height }
+    })
+    const showing = (share) => page.evaluate((y) => window.scrollTo({ top: y, behavior: 'instant' }), Math.round(notice.top + notice.height * (1 - share)))
+    await showing(0.2)
+    await page.waitForTimeout(600)
+    const line = () => {
+      const lines = [...document.querySelectorAll('.giver-sending__line')]
+      return { seen: Math.max(0, ...lines.map((l) => Number(getComputedStyle(l).opacity))), state: lines.map((l) => (l.classList.contains('is-leaving') ? 'L' : 'S')).join('') }
+    }
+    // Close to the half, either side of it: the line does not come and go.
+    stop = await eachFrame(page, line)
+    for (const share of [0.55, 0.45, 0.55, 0.45]) {
+      await showing(share)
+      await page.waitForTimeout(120)
+    }
+    frames = await stop()
+    assert.equal(new Set(frames.map((f) => f.state)).size, 1, `the line keeps its state near the half (${[...new Set(frames.map((f) => f.state))].join(', ')})`)
+    // Well past the half and back, quicker than the line's own animation: it turns round from
+    // the opacity it has.
+    stop = await eachFrame(page, line)
+    for (let round = 0; round < 4; round++) {
+      await showing(0.85)
+      await page.waitForTimeout(70)
+      await showing(0.15)
+      await page.waitForTimeout(70)
+    }
+    await page.waitForTimeout(500)
+    frames = await stop()
+    let turns = 0
+    let midway = 0
+    let jump = 0
+    for (let i = 1; i < frames.length; i++) {
+      if (frames[i].state === frames[i - 1].state) continue
+      turns += 1
+      if (frames[i - 1].seen > 0.05 && frames[i - 1].seen < 0.95) midway += 1
+      jump = Math.max(jump, Math.abs(frames[i].seen - frames[i - 1].seen))
+    }
+    assert.ok(turns >= 2 && midway >= 1, `the line turned round while it was coming or going (${midway} of ${turns} turns)`)
+    assert.ok(jump <= 0.3, `and went on from the opacity it had (largest change at a turn ${jump.toFixed(2)}, ${midway} of ${turns} turns midway)`)
+  } finally {
+    relay.resume()
+  }
+  await u.context.close()
+  await o.context.close()
 })

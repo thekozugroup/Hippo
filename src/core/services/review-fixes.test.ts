@@ -14,6 +14,8 @@ import {
   getSharedList,
   hasPendingSync,
   oldLinkStaysOn,
+  resendUnpublished,
+  stopStaysUnsent,
   publishList,
   retryPendingSync,
   rotateList,
@@ -222,6 +224,32 @@ describe('owner sync tracking', () => {
     owner.transport.offline = true
     await unpublishList(owner, list.id)
     expect(await oldLinkStaysOn(owner.db, list.id)).toBe(false)
+  })
+})
+
+describe('a stop that no server has taken', () => {
+  it('is known as unsent until a server has the event that says the list is no longer shared', async () => {
+    const { owner, list } = await setup()
+    // Shared: there is no stop to speak of.
+    expect(await stopStaysUnsent(owner.db, list.id)).toBe(false)
+    expect(await stopStaysUnsent(owner.db, 'another-list')).toBe(false)
+    owner.transport.offline = true
+    expect((await unpublishList(owner, list.id)).ok).toBe(false)
+    // Saved here as stopped; friends with the link still open what the servers hold.
+    expect((await getSharedList(owner.db, list.id))?.status).toBe('unpublished')
+    expect(await stopStaysUnsent(owner.db, list.id)).toBe(true)
+    // "Try again" while the servers are still away changes nothing.
+    expect((await resendUnpublished(owner, list.id)).ok).toBe(false)
+    expect(await stopStaysUnsent(owner.db, list.id)).toBe(true)
+    owner.transport.offline = false
+    expect((await resendUnpublished(owner, list.id)).ok).toBe(true)
+    expect(await stopStaysUnsent(owner.db, list.id)).toBe(false)
+  })
+
+  it('is not said of a stop that went out at once', async () => {
+    const { owner, list } = await setup()
+    expect((await unpublishList(owner, list.id)).ok).toBe(true)
+    expect(await stopStaysUnsent(owner.db, list.id)).toBe(false)
   })
 })
 

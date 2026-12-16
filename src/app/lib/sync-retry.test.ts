@@ -58,6 +58,42 @@ describe('background sync retry', () => {
     expect(run).toHaveBeenCalledTimes(3)
   })
 
+  it('while someone is watching what waits, passes follow at a steady short delay, and the backoff carries on from where it was after', async () => {
+    const { target, doc } = fakeEnv()
+    const run = vi.fn(async () => ({ pending: true }))
+    const r = startSyncRetry(run, { baseMs: 8000, maxMs: 300_000, quickMs: 5000, target, doc })
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(8000)
+    await vi.advanceTimersByTimeAsync(16_000)
+    expect(run).toHaveBeenCalledTimes(3)
+    // The next pass is 32 s away. The page of the waiting link is opened 2 s into that.
+    await vi.advanceTimersByTimeAsync(2000)
+    const done = r.hurry()
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(run).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(run).toHaveBeenCalledTimes(4)
+    // And every 5 s after that, for as long as the page is open.
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(run).toHaveBeenCalledTimes(8)
+    // Two pages watching, one of them left: still at the short delay.
+    const other = r.hurry()
+    done()
+    done()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(run).toHaveBeenCalledTimes(9)
+    // Nobody watching: the wait that is under way ends, and the backoff goes on (the 32 s wait
+    // was the one cut short, so the next is 64 s).
+    other()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(run).toHaveBeenCalledTimes(10)
+    await vi.advanceTimersByTimeAsync(63_999)
+    expect(run).toHaveBeenCalledTimes(10)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(run).toHaveBeenCalledTimes(11)
+    r.stop()
+  })
+
   it('never runs two passes at once, and a nudge waits for the base delay', async () => {
     const { target, doc } = fakeEnv()
     let release: () => void = () => undefined

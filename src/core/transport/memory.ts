@@ -65,7 +65,7 @@ export class MemoryTransport implements Transport {
     return { ok, relays: [{ relay: this.name, ok, message: outcome }] }
   }
 
-  subscribe(filter: Filter, onEvent: (e: NostrEvent) => void, onEose?: (info: EoseInfo) => void): Unsubscribe {
+  subscribe(filter: Filter, onEvent: (e: NostrEvent) => void, onEose?: (info: EoseInfo) => void, onStored?: () => void): Unsubscribe {
     this.filterLog.push(structuredClone(filter))
     let active = true
     // Deliver asynchronously, like a socket would, so callers never re-enter.
@@ -81,6 +81,7 @@ export class MemoryTransport implements Transport {
       const stored = this.network.store.query(filter).reverse()
       for (const e of stored) onEvent(e)
       const oldest = stored.reduce<number | undefined>((m, e) => (m === undefined || e.created_at < m ? e.created_at : m), undefined)
+      if (stored.length > 0) onStored?.()
       onEose?.({ relaysReached: 1, relaysAnswered: 1, relaysTotal: 1, answers: [{ relay: this.name, ids: new Set(stored.map((e) => e.id)), ...(oldest !== undefined ? { oldest } : {}) }] })
     })
     const detach = this.offline ? () => undefined : this.network.attach(sub)

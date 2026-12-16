@@ -141,6 +141,43 @@ describe('NostrTransport against the mock relay', () => {
     }
   })
 
+  it('says once that a whole answer is here: when the first relay that holds something has sent it, before the others are done', async () => {
+    const empty = await startMockRelay()
+    const slow = await startMockRelay()
+    try {
+      // Only the first relay and the slow one hold the events.
+      await transport([relay.url, slow.url]).publish(event('slot-1', 1000))
+      slow.setLatency(600)
+      const all = transport([empty.url, relay.url, slow.url])
+      const order: string[] = []
+      const unsub = all.subscribe(
+        { kinds: [30078], '#t': ['topic-a'] },
+        () => order.push('event'),
+        () => order.push('eose'),
+        () => order.push('stored'),
+      )
+      await waitFor(() => order.includes('stored'))
+      // The relay with nothing answered too, and that was no answer of this kind; the slow one is still out.
+      expect(order).toEqual(['event', 'stored'])
+      await waitFor(() => order.includes('eose'), 3000)
+      expect(order).toEqual(['event', 'stored', 'eose'])
+      unsub()
+    } finally {
+      slow.setLatency(0)
+      await empty.close()
+      await slow.close()
+    }
+  })
+
+  it('says nothing of a whole answer when no relay holds anything', async () => {
+    const t = transport([relay.url])
+    const order: string[] = []
+    const unsub = t.subscribe({ '#d': ['nothing-here'] }, () => undefined, () => order.push('eose'), () => order.push('stored'))
+    await waitFor(() => order.includes('eose'))
+    expect(order).toEqual(['eose'])
+    unsub()
+  })
+
   it('tolerates a dead relay in the list', async () => {
     const t = transport([DEAD, relay.url])
     const e = event('slot', 1000)
@@ -281,6 +318,38 @@ describe('NostrTransport against the mock relay', () => {
       const later = Date.now()
       expect((await t.publish(e)).ok).toBe(true)
       expect(Date.now() - later).toBeGreaterThan(250)
+    } finally {
+      relay.setLatency(0)
+      t.close()
+      pool.destroy()
+    }
+  })
+
+  it('while the device says it is offline a send gives up at once, is still tried, and its late answer is taken', async () => {
+    const pool = new SimplePool({ enableReconnect: true })
+    let offline = false
+    const t = new NostrTransport([relay.url], { pool, publishTimeoutMs: 4000, lateAnswerMs: 8000, offline: () => offline, offlineTimeoutMs: 300 })
+    try {
+      expect((await t.publish(event('warm', 1000))).ok).toBe(true)
+      // The device says it is offline. It is wrong: the relay is there, and only slow.
+      offline = true
+      relay.setLatency(800)
+      const e = event('slot', 1005)
+      const began = Date.now()
+      const first = await t.publish(e)
+      expect(first.ok).toBe(false)
+      expect(first.relays[0]?.message).toBe('offline')
+      expect(Date.now() - began).toBeLessThan(700)
+      // The event went out all the same, and the next send of it hears the answer.
+      await waitFor(() => relay.events.some((x) => x.id === e.id), 3000)
+      await new Promise((resolve) => setTimeout(resolve, 900))
+      const again = Date.now()
+      expect((await t.publish(e)).ok).toBe(true)
+      expect(Date.now() - again).toBeLessThan(200)
+      // Back online, a send has its full time again.
+      offline = false
+      relay.setLatency(600)
+      expect((await t.publish(event('slot', 1006))).ok).toBe(true)
     } finally {
       relay.setLatency(0)
       t.close()

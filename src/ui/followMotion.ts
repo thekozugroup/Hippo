@@ -3,7 +3,7 @@
  * first screen loads, because only screens that load later use it. Import it by path.
  */
 import { useLayoutEffect, useRef, type RefObject } from 'react'
-import { aboveWindow, following, glideFrom, holdView, layoutTop, motionOff, ownAnchoring, places } from './motion.ts'
+import { browserAnchoring, following, glideFrom, givePageHold, heldBy, holdView, layoutTop, motionOff, ownAnchoring, places, takePageHold, useOwnAnchoring } from './motion.ts'
 
 /**
  * FLIP for a part of a page whose content changes with its state (a button that becomes a
@@ -17,47 +17,61 @@ import { aboveWindow, following, glideFrom, holdView, layoutTop, motionOff, ownA
  * elsewhere, text that wraps differently) moves nothing here. A part that is not laid out
  * (inside a closed section) has no places, and the next change does not glide.
  *
+ * A change that begins above the window moves nothing in view: the window goes with it
+ * (`heldBy`), and only what is seen to move glides. A page that gets shorter at its end keeps its length
+ * (`pageHold`), so the window is not pushed and what follows glides up as in the middle of a page.
+ *
  * `tail: false`: only the part's own children. For a part inside one that glides already (its
- * followers are that one's, and are moved once).
+ * followers are that one's, and are moved once; so is the window).
  */
 export function useFollowMotion(ref: RefObject<HTMLElement | null>, stage: unknown, { tail = true }: { tail?: boolean } = {}): void {
-  const last = useRef<{ stage: unknown; width: number; tops: WeakMap<Element, number> } | null>(null)
+  const last = useRef<{ stage: unknown; width: number; tops: WeakMap<Element, number>; tall: WeakMap<Element, number>; all: readonly Element[] } | null>(null)
+  const hold = useRef<ReturnType<typeof takePageHold> | null>(null)
+  // Before any part of the page reads a place in this commit (see `ownAnchoring`).
+  useOwnAnchoring()
   useLayoutEffect(() => {
     const el = ref.current
     if (!el || el.offsetParent === null) {
       last.current = null
+      browserAnchoring()
       return
     }
     const before = last.current
     const moving = before !== null && !Object.is(before.stage, stage) && before.width === window.innerWidth
-    if (moving) ownAnchoring()
-    const { next, kids, after } = places(el, tail)
-    last.current = { stage, width: window.innerWidth, tops: next }
-    if (!moving) return
-    // The whole part is above the window: what is in view is what follows it, and that stays.
-    if (aboveWindow(el)) {
-      for (const k of after) {
-        const was = before.tops.get(k)
-        const now = next.get(k)
-        if (was === undefined || now === undefined) continue
-        if (Math.abs(was - now) > 0.5) holdView(now - was)
-        break
-      }
+    if (tail) {
+      hold.current ??= takePageHold()
+      if (moving) hold.current.settle(true)
+      else hold.current.noteSoon()
+    }
+    const { next, tall, kids, after } = places(el, tail)
+    const all = [...kids, ...after]
+    last.current = { stage, width: window.innerWidth, tops: next, tall, all }
+    if (!moving) {
+      browserAnchoring()
       return
     }
+    const { held, from } = tail ? heldBy(before.all, all, (k) => before.tops.get(k), (k) => next.get(k), (k) => before.tall.get(k), el.getBoundingClientRect().top) : { held: 0, from: 0 }
+    if (Math.abs(held) > 0.5) holdView(held)
     if (motionOff()) return
     // In the order of the page. Something that was not there before (buttons that a share
     // brings) has no place to come from: it moves with what is above it, so it is never drawn at
     // rest while its neighbours glide over it. It reveals itself (`.motion-unfold`).
     let shift = 0
-    for (const k of [...kids, ...after]) {
+    for (const k of all.slice(from)) {
       const was = before.tops.get(k)
       const now = next.get(k)
       if (now === undefined) continue
-      if (was !== undefined) shift = was - now
+      if (was !== undefined) shift = was - now + held
       if (Math.abs(shift) > 0.5) glideFrom(k, shift)
     }
   })
+  useLayoutEffect(
+    () => () => {
+      if (hold.current) givePageHold()
+      hold.current = null
+    },
+    [],
+  )
 }
 
 /** Where what follows `el` on its sheet is laid out. */
@@ -68,17 +82,12 @@ function followerTops(el: HTMLElement): Map<HTMLElement, number> {
 }
 
 /**
- * For a part that has just come into the page, or is about to leave it (`Unfold`): what follows
- * it on its sheet glides between where it is with the part and where it is without, for as long
- * as the part takes and on the same curve: `--dur-page` coming in, `--dur-exit` going out.
- * Nothing is remembered between renders: both places are measured now, with the part taken out
- * for a moment (no frame is drawn in between). Returns how far the first of them moves, which
- * is the room the part takes.
+ * Where what follows `el` on its sheet is with the part and without it, measured now with the
+ * part taken out for a moment (no frame is drawn in between), and the room the part takes: how
+ * far the first of them moves.
  */
-export function glideFollowers(el: HTMLElement, direction: 'in' | 'out'): number {
-  ownAnchoring()
+function measureRoom(el: HTMLElement): { withIt: Map<HTMLElement, number>; without: Map<HTMLElement, number>; room: number | null } {
   const withIt = followerTops(el)
-  const box = el.getBoundingClientRect()
   // Measured without the part, the page is shorter for a moment. A window near the page's end
   // is past that end, and the browser moves it there at once: it is put back where it was.
   const scrolled = window.scrollY
@@ -97,6 +106,20 @@ export function glideFollowers(el: HTMLElement, direction: 'in' | 'out'): number
     room = there - bare
     break
   }
+  return { withIt, without, room }
+}
+
+/**
+ * For a part that has just come into the page, or is about to leave it (`Unfold`): what follows
+ * it on its sheet glides between where it is with the part and where it is without, for as long
+ * as the part takes and on the same curve: `--dur-page` coming in, `--dur-exit` going out.
+ * Nothing is remembered between renders: both places are measured now (`measureRoom`). Returns
+ * the room the part takes.
+ */
+export function glideFollowers(el: HTMLElement, direction: 'in' | 'out'): number {
+  ownAnchoring()
+  const box = el.getBoundingClientRect()
+  const { withIt, without, room } = measureRoom(el)
   // Its place is above the window (coming in), or all of it is (going out): what is in view is
   // what follows it, and that stays where it is.
   const unseen = box.height > 0 && (direction === 'in' ? box.top < 0 : box.bottom <= 0)
