@@ -20,9 +20,31 @@ test('feel: sharing and copying are each confirmed once, on the screen itself, a
   state.mo = { owner: u }
 
   await page.goto(baseUrl + '#/list/main')
+  await page.getByRole('button', { name: 'Share your wishlist' }).waitFor()
+  await page.waitForFunction(() => document.documentElement.dataset.booted !== undefined)
+  const stopWatching = await watchTop(page, '.list-editor__share + *')
+  // The servers take a moment to answer: until they have, the button is busy and nothing else is said.
+  await page.evaluate(() => {
+    window.__notReached = 0
+    const look = () => {
+      if (document.body.textContent.includes('could not reach the sync servers')) window.__notReached++
+      requestAnimationFrame(look)
+    }
+    look()
+  })
+  relay.setLatency(500)
   await page.getByRole('button', { name: 'Share your wishlist' }).click()
+  await page.locator('button[aria-busy="true"]', { hasText: 'Share your wishlist' }).waitFor()
   // The banner under the button says it was sent. No toast says it again; screen readers hear it.
-  await page.getByText('Sent. Friends with the link can see it.').waitFor()
+  await page.getByText('Sent. Friends with the link can see it.').waitFor({ timeout: 20000 })
+  relay.setLatency(0)
+  assert.equal(await page.evaluate(() => window.__notReached), 0, 'a send on its way is not called a failure')
+  // The link's box and the banner unfold where the button was, and never is the page told that
+  // the servers were not reached. What follows them glides down to make room: it does not jump.
+  await page.waitForTimeout(450)
+  const pushed = travel(await stopWatching())
+  assert.ok(pushed.whole > 100, `the link takes room (${pushed.whole}px)`)
+  assert.ok(pushed.step < pushed.whole / 2, `what follows glides down (largest step ${pushed.step}px of ${pushed.whole}px)`)
   const said = page.locator('[data-notify-quiet]')
   assert.match((await said.textContent()) ?? '', /^Shared\. Copy the link and send it\./)
   assert.equal(await page.locator('.toast-region:not(.toast-region--inline) .toast').filter({ hasText: 'Shared' }).count(), 0)
@@ -419,9 +441,65 @@ test('feel: a one-press claim moves the cards below into place, and the waiting 
   assert.deepEqual(await page.evaluate(() => window.__apart), [], 'the card and the line agree across a return from offline')
   // "Not sent yet. Hippo keeps trying." was never the line's reason: the gift went out as soon as it could.
   await page.locator('.giver-sending__line').waitFor({ state: 'detached', timeout: 6000 })
+
+  // Two lines that swap stay one solid surface: half way through, nothing behind shows through
+  // them. Staged on a copy of the region over a red band, with both animations held half way.
+  const clip = await page.evaluate(() => {
+    const band = document.createElement('div')
+    band.style.cssText = 'position:fixed;inset:auto 0 0 0;height:160px;background:rgb(255,0,0);z-index:39'
+    const copy = document.querySelector('.giver-sending').cloneNode(false)
+    copy.removeAttribute('role')
+    copy.setAttribute('aria-hidden', 'true')
+    const words = 'Not sent yet. Hippo keeps trying.'
+    copy.innerHTML = `<span class="giver-sending__line is-leaving is-swapped">${words}</span><span class="giver-sending__line is-swap">${words}</span>`
+    document.body.append(band, copy)
+    const held = copy.getAnimations({ subtree: true })
+    for (const a of held) {
+      a.pause()
+      a.currentTime = Number(a.effect.getComputedTiming().duration) / 2
+    }
+    const r = copy.firstElementChild.getBoundingClientRect()
+    return { held: held.length, x: Math.floor(r.left), y: Math.floor(r.top), width: Math.ceil(r.width), height: Math.ceil(r.height) }
+  })
+  assert.equal(clip.held, 2, 'both lines are held half way')
+  const { held: _held, ...box } = clip
+  // In the padding beside the words, and in the red band beside the line.
+  const inside = [10, Math.round(box.height / 2)]
+  const half = await pixels(u.context, await page.screenshot({ clip: box }), [inside])
+  await page.evaluate(() => {
+    for (const a of document.querySelector('.giver-sending[aria-hidden]').getAnimations({ subtree: true })) a.finish()
+  })
+  const whole = await pixels(u.context, await page.screenshot({ clip: box }), [inside])
+  const apart = Math.max(...half[0].map((v, i) => Math.abs(v - whole[0][i])))
+  assert.ok(apart <= 3, `half way through a swap the line is as solid as at rest (${half[0]} against ${whole[0]})`)
+  assert.ok(whole[0][1] > 100 || whole[0][0] < 150, `the line covers the red band behind it (${whole[0]})`)
   assertNoProblems(u.problems.filter((p) => !/WebSocket|ERR_CONNECTION|ERR_INTERNET_DISCONNECTED|connection/i.test(p)))
   await u.context.close()
 })
+
+/** The colours at some points of a screenshot ([x, y] in CSS pixels of the shot), as [r, g, b]. */
+async function pixels(context, png, points) {
+  const reader = await context.newPage()
+  try {
+    return await reader.evaluate(
+      async ({ data, points }) => {
+        const img = new Image()
+        img.src = `data:image/png;base64,${data}`
+        await img.decode()
+        const canvas = document.createElement('canvas')
+        canvas.width = img.width
+        canvas.height = img.height
+        const g = canvas.getContext('2d')
+        g.drawImage(img, 0, 0)
+        const scale = devicePixelRatio
+        return points.map(([x, y]) => [...g.getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data].slice(0, 3))
+      },
+      { data: png.toString('base64'), points },
+    )
+  } finally {
+    await reader.close()
+  }
+}
 
 test('feel: a list made after the wishlist is shared is with friends at once, and its page never says otherwise', async ({ browser, relay, baseUrl, state }) => {
   const { owner, link } = need(state, 'mo', 'feel: sharing and copying are each confirmed once')
@@ -464,4 +542,186 @@ test('feel: a list made after the wishlist is shared is with friends at once, an
   await note.waitFor({ state: 'detached', timeout: 45000 })
   await u.page.getByRole('button', { name: 'Graduation' }).waitFor({ timeout: 10000 })
   await u.context.close()
+})
+
+/**
+ * Records, every frame from now on, where `selector`'s first match is seen on the page (from the
+ * page's top, so scrolling does not count; null while it takes no room). `stop()` gives the samples.
+ */
+async function watchTop(page, selector) {
+  await page.evaluate((sel) => {
+    window.__tops = []
+    window.__watching = true
+    const look = () => {
+      if (!window.__watching) return
+      const el = document.querySelector(sel)
+      window.__tops.push(el && el.getClientRects().length > 0 ? Math.round((el.getBoundingClientRect().top + window.scrollY) * 10) / 10 : null)
+      requestAnimationFrame(look)
+    }
+    look()
+  }, selector)
+  return () =>
+    page.evaluate(() => {
+      window.__watching = false
+      return window.__tops
+    })
+}
+
+/** The largest change between two frames in a run of positions, and the change from first to last. */
+function travel(tops) {
+  const seen = tops.filter((t) => t !== null)
+  let step = 0
+  for (let i = 1; i < seen.length; i++) step = Math.max(step, Math.abs(seen[i] - seen[i - 1]))
+  return { step, whole: seen.at(-1) - seen[0] }
+}
+
+test('feel: a field that a chip opens unfolds, and what follows it glides to make room and back', async ({ baseUrl, state }) => {
+  const { owner } = need(state, 'mo')
+  const { page } = owner
+  await page.goto(baseUrl + '#/item/new')
+  const chip = page.getByRole('button', { name: 'New category' })
+  await chip.waitFor()
+  await page.waitForFunction(() => document.documentElement.dataset.booted !== undefined)
+  await chip.scrollIntoViewIfNeeded()
+  const field = page.locator('.item-form__newcat')
+  // Closed, the part the chip names is there and takes no room.
+  assert.equal(await field.count(), 1)
+  assert.equal(await field.isHidden(), true)
+
+  // Opening: "More details" is pushed down by the field, over the page's time and not in one frame.
+  let stop = await watchTop(page, '.item-more')
+  await chip.click()
+  await page.getByLabel('Category name').waitFor()
+  assert.deepEqual(await animationsOn(page, '.item-form__newcat'), ['motion-unfold'])
+  await page.waitForTimeout(450)
+  const down = travel(await stop())
+  assert.ok(down.whole > 60, `the field takes room (${down.whole}px)`)
+  assert.ok(down.step < down.whole / 2, `what follows glides down (largest step ${down.step}px of ${down.whole}px)`)
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('placeholder')), 'Kitchen')
+
+  // Closing: the field is wiped out while "More details" glides back up; then it is gone.
+  stop = await watchTop(page, '.item-more')
+  await chip.click()
+  assert.deepEqual(await animationsOn(page, '.item-form__newcat'), ['motion-fold'])
+  assert.equal(await field.getAttribute('inert'), '')
+  await page.waitForTimeout(450)
+  const up = travel(await stop())
+  assert.ok(Math.abs(up.whole + down.whole) < 1, `back where it was (${up.whole}px after ${down.whole}px)`)
+  assert.ok(up.step < down.whole / 2, `what follows glides up (largest step ${up.step}px of ${down.whole}px)`)
+  assert.equal(await field.isHidden(), true)
+  assert.equal(await page.getByLabel('Category name').count(), 0)
+
+  // With reduced motion both are immediate, and nothing is left half way.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await chip.click()
+  await page.getByLabel('Category name').waitFor()
+  await chip.click()
+  assert.equal(await field.isHidden(), true)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  assertNoProblems(owner.problems)
+})
+
+test('feel: in forced colours a segmented control keeps its edge and fills the chosen option', async ({ baseUrl, state }) => {
+  const { owner } = need(state, 'mo')
+  const { page } = owner
+  await page.goto(baseUrl + '#/item/new')
+  await page.locator('.segmented').first().waitFor()
+  await page.emulateMedia({ forcedColors: 'active' })
+  const read = () =>
+    page.evaluate(() => {
+      const box = document.querySelector('.segmented')
+      const fill = (el) => getComputedStyle(el).backgroundColor
+      const labels = [...box.querySelectorAll('.segmented__option')].map((o) => ({
+        checked: o.querySelector('input').checked,
+        fill: fill(o.querySelector('.segmented__label')),
+        ink: getComputedStyle(o.querySelector('.segmented__label')).color,
+      }))
+      const s = getComputedStyle(box)
+      return { edge: `${s.outlineStyle} ${s.outlineWidth}`, labels }
+    })
+  const seen = await read()
+  // Forced colours drop the shadow that draws the edge, so an outline draws it.
+  assert.equal(seen.edge, 'solid 1px')
+  const chosen = seen.labels.filter((l) => l.checked)
+  const rest = seen.labels.filter((l) => !l.checked)
+  assert.equal(chosen.length, 1)
+  assert.ok(rest.length >= 1)
+  // The chosen option differs by its fill and its text colour, not by weight alone.
+  for (const other of rest) {
+    assert.notEqual(chosen[0].fill, other.fill)
+    assert.notEqual(chosen[0].ink, other.ink)
+  }
+  await page.emulateMedia({ forcedColors: 'none' })
+  assert.equal((await read()).edge.startsWith('none'), true)
+  assertNoProblems(owner.problems)
+})
+
+test("feel: a list's name changes its letters only once it has left the sheet, on a phone and on a wide window", async ({ baseUrl, state }) => {
+  const { owner } = need(state, 'mo')
+  const { page } = owner
+  const names = ['Skiing', 'Pottery', 'Orchard', 'Violin']
+  for (const name of names) {
+    await page.goto(baseUrl + '#/list/new')
+    // The page of the list made before has a "List name" field too: wait for the form itself.
+    await page.getByRole('heading', { level: 1, name: 'New list' }).waitFor()
+    await page.getByRole('textbox', { name: 'List name' }).fill(name)
+    await page.getByRole('button', { name: 'Create list' }).click()
+    await page.getByRole('heading', { level: 1, name }).waitFor()
+  }
+  const size = page.viewportSize()
+  // Holds the move at its start and reads it: when the letters change, and where the name is then.
+  const held = (name) =>
+    page.evaluate(async (name) => {
+      const root = document.documentElement
+      const row = [...document.querySelectorAll('.list-row__title')].find((el) => el.textContent === name)
+      row.click()
+      const until = performance.now() + 3000
+      const part = (a, what) => a.effect.pseudoElement === `::view-transition-${what}(hippo-object)`
+      let all = []
+      while (performance.now() < until) {
+        all = document.getAnimations()
+        if (root.dataset.navObject !== undefined && all.some((a) => part(a, 'group'))) break
+        await new Promise((r) => requestAnimationFrame(r))
+      }
+      for (const a of all) a.pause()
+      const group = all.find((a) => part(a, 'group'))
+      const letters = all.find((a) => part(a, 'new'))
+      const page = all.find((a) => a.effect.pseudoElement === '::view-transition-new(hippo-page)')
+      if (!group || !letters || !page) return null
+      const change = letters.effect.getTiming().delay
+      const whole = group.effect.getTiming().duration
+      group.currentTime = change
+      const box = getComputedStyle(root, '::view-transition-group(hippo-object)')
+      const middle = new DOMMatrix(box.transform).m42 + parseFloat(box.height) / 2
+      const edge = document.querySelector('.screen:not(.screen--contained) > .screen__body .screen__sheet').getBoundingClientRect().top
+      const seen = { clear: root.style.getPropertyValue('--object-clear'), change, whole, pageWaits: page.effect.getTiming().delay, middle, edge }
+      group.currentTime = 0
+      for (const a of all) a.play()
+      return seen
+    }, name)
+  for (const [width, height] of [
+    [390, 844],
+    [1440, 900],
+  ]) {
+    await page.setViewportSize({ width, height })
+    for (const name of [names.at(-1), names[0]]) {
+      await page.goto(baseUrl + '#/lists')
+      await page.locator('.list-row__title', { hasText: name }).waitFor()
+      await page.waitForFunction(() => document.documentElement.dataset.booted !== undefined && document.documentElement.dataset.navDir === undefined)
+      await page.waitForTimeout(400)
+      const seen = await held(name)
+      const where = `${name} at ${width}`
+      assert.ok(seen, `${where}: the name travels`)
+      await page.getByRole('heading', { level: 1, name }).waitFor()
+      await page.waitForFunction(() => document.documentElement.dataset.navDir === undefined)
+      const clear = Number(seen.clear)
+      assert.ok(clear >= 0.3 && clear <= 0.6, `${where}: the letters change between 30% and 60% of the move (${seen.clear})`)
+      assert.ok(Math.abs(seen.change - clear * seen.whole) < 1, `${where}: the letters change when the name is clear (${seen.change} of ${seen.whole} ms, ${clear})`)
+      assert.ok(Math.abs(seen.pageWaits - seen.change) < 1, `${where}: the page under the name waits as long (${seen.pageWaits} ms)`)
+      // Unless the edge is so near the title that the change would come too late to finish.
+      if (clear < 0.6) assert.ok(seen.middle <= seen.edge + 1, `${where}: by then the name's middle is off the sheet (${seen.middle} against the edge at ${seen.edge})`)
+    }
+  }
+  await page.setViewportSize(size)
+  assertNoProblems(owner.problems)
 })

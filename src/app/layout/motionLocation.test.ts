@@ -182,6 +182,51 @@ describe('the list name that travels from its row to the page title', () => {
     expect(scale()).toBe('')
   })
 
+  it('tells the stylesheet when the name has left the sheet, from where its row was and where the sheet begins', async () => {
+    await fromLists()
+    const root = document.documentElement
+    root.style.setProperty('--ease-move', 'cubic-bezier(.3,0,0,1)')
+    const s = stage([{ id: 'abc', name: 'Birthday' }], 'Birthday')
+    const sheet = document.createElement('div')
+    sheet.className = 'screen__body'
+    sheet.innerHTML = '<div class="screen__sheet"></div>'
+    s.host.querySelector('.screen')!.append(sheet)
+    const at = (el: Element, top: number, height: number) =>
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({ height, width: 100, top, left: 0, right: 100, bottom: top + height, x: 0, y: top, toJSON: () => ({}) })
+    const clear = () => root.style.getPropertyValue('--object-clear')
+    const go = async () => {
+      s.tap(0)
+      navigate('/list/abc')
+      await Promise.resolve()
+      await Promise.resolve()
+      const seen = clear()
+      await settle()
+      await settle()
+      expect(clear()).toBe('')
+      navigate('/lists')
+      await settle()
+      await settle()
+      return seen
+    }
+    at(s.title!, 82, 36) // its middle is at 100
+    at(sheet.firstElementChild!, 150, 600)
+    // A row far down the list: the sheet's edge is 87.5% of the way, which the move's curve
+    // (fast at first) reaches after half its time.
+    at(s.rowTitle(0), 488, 24) // middle at 500
+    expect(await go()).toBe('0.507')
+    // A row right under the edge passes it early: never before the first 30%.
+    at(s.rowTitle(0), 155, 24) // middle at 167: the edge is 17 of the 67 to go
+    expect(await go()).toBe('0.3')
+    // The edge is almost at the title: the letters still change in time to finish with the move.
+    at(sheet.firstElementChild!, 101, 600)
+    at(s.rowTitle(0), 888, 24)
+    expect(await go()).toBe('0.6')
+    // Nothing to go by (the title is not above the sheet's edge): the stylesheet's own 30% holds.
+    at(sheet.firstElementChild!, 60, 600)
+    expect(await go()).toBe('')
+    root.style.removeProperty('--ease-move')
+  })
+
   it('gives the name to no title when the page shows another text', async () => {
     await fromLists()
     const s = stage([{ id: 'abc', name: 'Birthday' }], 'List')

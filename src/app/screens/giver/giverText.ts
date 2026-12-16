@@ -87,6 +87,15 @@ export const SENT_SHOWN_MS = 2400
 /** Said once when every gift that was reported as not sent yet has been sent after all. */
 export const SENT_NOTE = 'Sent.'
 
+/**
+ * What is said once the waiting gifts have gone out. `others`: how many did, when a gift in the
+ * same wait turned out not to count. Its own message has just said so by name, and a bare "Sent."
+ * beside that could be read as being about it; none when every gift of the wait went out.
+ */
+export function sentNote(others = 0): string {
+  return others === 0 ? SENT_NOTE : others === 1 ? 'Your other gift is sent.' : 'Your other gifts are sent.'
+}
+
 /** Today's date as YYYY-MM-DD on this device, to tell coming dates from past ones. */
 export function todayIso(d = new Date()): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`

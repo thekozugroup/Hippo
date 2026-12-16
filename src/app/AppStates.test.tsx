@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createCore, createItem, createSharedList, MemoryTransport, openDb, publishList, type Core } from '../core/index.ts'
 import { App } from './App.tsx'
 import { CoreProvider } from './core/CoreProvider.tsx'
@@ -32,6 +32,85 @@ describe('owner list editor sharing state', () => {
     expect(screen.queryByRole('button', { name: 'Copy link on its own' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
     await waitFor(() => expect(document.title).toBe('Your list - Hippo'))
+  })
+
+  /** A transport whose answer to a send takes until `answer()`, while `waits` is set. */
+  function slowTransport() {
+    return new (class extends MemoryTransport {
+      waits = false
+      answer: () => void = () => undefined
+      override async publish(...args: Parameters<MemoryTransport['publish']>) {
+        if (this.waits) await new Promise<void>((resolve) => (this.answer = resolve))
+        return super.publish(...args)
+      }
+    })()
+  }
+
+  /** Counts the renders in which the page said the servers could not be reached, however short. */
+  function watchNotReached() {
+    let times = 0
+    const look = () => {
+      if (document.body.textContent?.includes('Hippo could not reach the sync servers.')) times++
+    }
+    const watch = new MutationObserver(look)
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true })
+    return () => {
+      look()
+      watch.disconnect()
+      return times
+    }
+  }
+
+  it('says nothing of the sync servers while the first send is on its way: the button is busy until its answer', async () => {
+    const slow = slowTransport()
+    const core = testCore(slow)
+    const item = await createItem(core.db, { title: 'Kite' })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [item.id] })
+    window.location.hash = `#/list/${list.id}`
+    render(<App core={core} />)
+    const make = await screen.findByRole('button', { name: 'Make its own link' })
+    const notReached = watchNotReached()
+    slow.waits = true
+    fireEvent.click(make)
+    // Saved as shared on this device, and being sent: the page still shows the button, busy.
+    await waitFor(async () => expect((await core.db.sharedLists.get(list.id))?.status).toBe('published'))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Make its own link' })).toHaveAttribute('aria-busy', 'true')
+    slow.waits = false
+    slow.answer()
+    expect(await screen.findByRole('textbox', { name: 'Link on its own' })).toBeInTheDocument()
+    await waitFor(async () => expect((await core.db.sharedLists.get(list.id))?.linkPending).toBeUndefined())
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    // Not while it was sent, and not in the moment between the answer and the list being read again.
+    expect(notReached()).toBe(0)
+  })
+
+  it('says nothing of the sync servers while a new link is on its way either', async () => {
+    const slow = slowTransport()
+    const core = testCore(slow)
+    const item = await createItem(core.db, { title: 'Kite' })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [item.id] })
+    await publishList(core, list.id)
+    window.location.hash = `#/list/${list.id}`
+    render(<App core={core} />)
+    const box = await screen.findByRole('textbox', { name: 'Link on its own' })
+    const old = (box as HTMLInputElement).value
+    const notReached = watchNotReached()
+    slow.waits = true
+    fireEvent.click(screen.getByRole('button', { name: 'Make a new link' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Make a new link?' })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Make a new link' }))
+    // The new link is saved on this device and waits for a server (`linkPending`).
+    await waitFor(async () => expect((await core.db.sharedLists.get(list.id))?.linkPending).toBe(true))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    slow.waits = false
+    slow.answer()
+    await waitFor(async () => expect((await core.db.sharedLists.get(list.id))?.linkPending).toBeUndefined())
+    await waitFor(() => expect((screen.getByRole('textbox', { name: 'Link on its own' }) as HTMLInputElement).value).not.toBe(old))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(notReached()).toBe(0)
   })
 
   it('offers the link once a relay has the list', async () => {

@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import { render } from '@testing-library/react'
-import { useListMotion, useShiftMotion, type ListMotionOptions } from './motion.ts'
+import { useFollowMotion, useListMotion, useShiftMotion, type ListMotionOptions } from './motion.ts'
 
 /** jsdom has no layout: each element's place is what the test says it is. */
 const tops = new Map<string, number>()
@@ -378,5 +378,83 @@ describe('useShiftMotion', () => {
     rerender(<Part />)
     expect(moves).toEqual([])
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+  })
+})
+
+describe('useFollowMotion', () => {
+  /** A part of a sheet whose content a press changes, with something after it on the sheet. */
+  function Shared({ stage, link = false, closed = false }: { stage: string; link?: boolean; closed?: boolean }) {
+    const area = useRef<HTMLDivElement>(null)
+    useFollowMotion(area, stage)
+    return (
+      <div className="sheet">
+        <section id="share" hidden={closed}>
+          <div id="area" ref={area}>
+            {link ? <div id="link" /> : null}
+            <button id="act" />
+            <p id="note" />
+          </div>
+        </section>
+        <section id="wishes" />
+        <dialog id="closed" hidden />
+      </div>
+    )
+  }
+  // jsdom lays nothing out: a part counts as laid out unless it is inside something hidden.
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, 'offsetParent', 'get').mockImplementation(function (this: HTMLElement) {
+      return this === document.body || this.closest('[hidden]') ? null : document.body
+    })
+  })
+
+  it('on the render where the stage changes, the part\'s children and what follows it glide from where they were', () => {
+    tops.set('act', 0).set('note', 60).set('wishes', 200)
+    const { rerender } = render(<Shared stage="draft" />)
+    expect(moves).toEqual([])
+    // The press: the link's box comes first, and everything else is 120px further down.
+    tops.set('link', 0).set('act', 120).set('note', 180).set('wishes', 320)
+    rerender(<Shared stage="published" link />)
+    // The box is new (it unfolds on its own); a closed dialog has no place to glide from.
+    expect(moves).toEqual([
+      { id: 'act', from: 'translateY(-120px)' },
+      { id: 'note', from: 'translateY(-120px)' },
+      { id: 'wishes', from: 'translateY(-120px)' },
+    ])
+  })
+
+  it('a change that no press asked for (the stage is the same) moves nothing, and is where the next glide starts from', () => {
+    tops.set('act', 0).set('note', 60).set('wishes', 200)
+    const { rerender } = render(<Shared stage="published" />)
+    // A line came after a wait: the places are noted, nothing glides.
+    tops.set('note', 90).set('wishes', 230)
+    rerender(<Shared stage="published" />)
+    expect(moves).toEqual([])
+    tops.set('note', 60).set('wishes', 200)
+    rerender(<Shared stage="unpublished" />)
+    expect(moves).toEqual([
+      { id: 'note', from: 'translateY(30px)' },
+      { id: 'wishes', from: 'translateY(30px)' },
+    ])
+  })
+
+  it('does not glide a part that was not laid out (a closed section), after the window changed width, or with reduced motion', () => {
+    tops.set('act', 0).set('note', 60).set('wishes', 200)
+    const { rerender } = render(<Shared stage="draft" closed />)
+    tops.set('act', 120).set('note', 180).set('wishes', 320)
+    rerender(<Shared stage="published" />)
+    expect(moves).toEqual([])
+    const width = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width + 200 })
+    tops.set('act', 0).set('note', 60).set('wishes', 200)
+    rerender(<Shared stage="draft" />)
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+    expect(moves).toEqual([])
+    const real = window.matchMedia
+    window.matchMedia = ((q: string) => ({ matches: q.includes('reduce') })) as never
+    rerender(<Shared stage="draft" />)
+    tops.set('act', 120).set('note', 180).set('wishes', 320)
+    rerender(<Shared stage="published" />)
+    window.matchMedia = real
+    expect(moves).toEqual([])
   })
 })

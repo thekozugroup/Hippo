@@ -126,12 +126,34 @@ test('lists: a list shared from its page gives a working link to only its wishes
   assert.equal(await g.getByRole('group', { name: 'Lists' }).count(), 0)
   await axe(g, 'one list inside the wishlist')
 
+  // A gift made here, and the whole wishlist opened before the servers have answered (they take
+  // over a second): the other view finds the gift on its way, and says nothing of a wait, as the
+  // view it was made on would not. No "Not sent yet" on its card, no line, and no "Sent.".
+  await g.evaluate(() => {
+    window.__waits = []
+    const look = () => {
+      const said = [...document.querySelectorAll('.giver-line__pending, .giver-sending__line')].map((el) => el.textContent)
+      if (said.length > 0 && window.__waits.length < 5) window.__waits.push(said.join(' / '))
+      requestAnimationFrame(look)
+    }
+    look()
+  })
+  relay.setLatency(1200)
+  await g.getByRole('article', { name: 'Kite' }).getByRole('button', { name: "I'll get this" }).click()
+
   // "See the whole wishlist": every wish, and a chip per list.
   await g.getByRole('link', { name: 'See the whole wishlist' }).click()
   await g.waitForURL(/#\/g\/[0-9a-f]+$/)
   await h1(g, 'Wishlist').waitFor()
   await g.getByRole('article', { name: 'Teapot' }).waitFor()
   assert.equal(await articles(g).count(), 3)
+  // The gift is mine on this view too, and went out without a word about waiting.
+  await g.getByRole('article', { name: 'Kite' }).getByText("You're getting this").waitFor()
+  await g.waitForTimeout(3600)
+  assert.deepEqual(await g.evaluate(() => window.__waits), [], 'a gift on its way is not said to wait by the view opened after it')
+  relay.setLatency(0)
+  await g.getByRole('article', { name: 'Kite' }).getByRole('button', { name: 'Take back' }).click()
+  await g.getByRole('article', { name: 'Kite' }).getByRole('button', { name: "I'll get this" }).waitFor({ timeout: 20000 })
   const chips = g.getByRole('group', { name: 'Lists' })
   await chips.getByRole('button', { name: 'All wishes', pressed: true }).waitFor()
   await checkChips(chips)

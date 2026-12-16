@@ -125,7 +125,11 @@ interface SignedClaim {
 export interface GiverSessionOptions {
   /** Time to wait for relays before showing 'offline'. */
   eoseTimeoutMs?: number
-  /** Delay between reconnection attempts while offline. Retries of unsent claims never wait longer than this. */
+  /**
+   * The longest wait between attempts to reach the relays again while the list is not reached
+   * (the first ones come sooner, see `reconnectDelay`). Retries of unsent claims never wait
+   * longer than this either.
+   */
   retryMs?: number
   /** The first retry of an unsent claim; each later one waits twice as long, up to `CLAIM_RETRY_MAX_MS` (or `retryMs`, if that is shorter). */
   firstRetryMs?: number
@@ -143,6 +147,16 @@ const CLAIM_RETRY_MAX_MS = 5000
  */
 export function claimRetryDelay(attempt: number, firstMs: number, maxMs: number): number {
   return Math.min(maxMs, CLAIM_RETRY_MAX_MS, firstMs * 2 ** attempt)
+}
+
+/**
+ * How long to wait before attempt number `attempt` (from 0) to reach the relays again after a
+ * failed one: `firstMs`, doubling each time, up to `maxMs`. With a gift waiting to be sent
+ * (`waiting`) it is the gift's own pace (`claimRetryDelay`): the person is looking at "Not sent
+ * yet", whether the list was open when the relays went away or was opened while they were.
+ */
+export function reconnectDelay(attempt: number, firstMs: number, maxMs: number, waiting: boolean): number {
+  return waiting ? claimRetryDelay(attempt, firstMs, maxMs) : Math.min(maxMs, firstMs * 2 ** attempt)
 }
 
 /** Giver filter: owner events and all claims for the topic (PROTOCOL.md section 7). */
@@ -192,6 +206,10 @@ export class GiverListSession {
   /** Scheduled retries since my claims last all reached a relay (the first ones come sooner). */
   private retryAttempt = 0
   private retrying = false
+  /** Counts the attempts to reach the relays: only the latest one's outcome matters. */
+  private attempt = 0
+  /** Failed attempts to reach the relays since they last answered. */
+  private reconnects = 0
   private unwatchClock: (() => void) | null = null
   private unwatchOnline: (() => void) | null = null
   private judgedOffset: number | undefined
@@ -258,7 +276,7 @@ export class GiverListSession {
       if (!this.stopped) this.connect()
     })().catch((e: unknown) => {
       // The list stays open: it shows as not reached ("Try again", and a retry later) instead of loading forever.
-      if (!this.stopped) this.goOffline()
+      if (!this.stopped) this.notReached(0)
       throw e
     })
     return this.startPromise
@@ -302,10 +320,16 @@ export class GiverListSession {
 
   private connect(): void {
     this.unsubscribe?.()
+    const attempt = ++this.attempt
+    const began = Date.now()
     const remote: NostrEvent[] = []
     let eosed = false
+    // An attempt that another one has replaced ("Try again", a changed clock) says nothing more.
+    const failed = () => {
+      if (attempt === this.attempt) this.notReached(Date.now() - began)
+    }
     this.later(this.eoseTimeoutMs, () => {
-      if (!eosed) this.goOffline()
+      if (!eosed) failed()
     })
     this.unsubscribe = this.transport.subscribe(
       giverFilter(this.topic),
@@ -318,10 +342,11 @@ export class GiverListSession {
         eosed = true
         // A socket that opened but never answered is no answer: the list may well exist.
         if (info.relaysAnswered === 0) {
-          this.goOffline()
+          failed()
           return
         }
         this.connection = 'live'
+        this.reconnects = 0
         this.emit()
         void this.repairFrom(remote).catch(() => undefined)
       },
@@ -388,17 +413,46 @@ export class GiverListSession {
   retryNow(): void {
     if (this.stopped || !this.startPromise || this.connection === 'live') return
     this.connection = 'loading'
+    this.reconnects = 0
     this.emit()
     this.connect()
   }
 
-  private goOffline(): void {
+  /**
+   * An attempt to reach the relays got no answer; it took `spentMs` to find that out. The next
+   * one follows soon at first (relays that blinked are usually back within seconds), then every
+   * `retryMs`; with a gift waiting, at the gift's pace. The wait counts from when the failed
+   * attempt began, as it does for a gift's retries: one that waited seconds for an answer that
+   * never came is followed at once.
+   *
+   * Such a late failure says little about now (the relays may have come back while it waited),
+   * so the first one is not yet called "not reached": the attempt that follows at once gets
+   * `firstRetryMs` to answer before the list says so. A failure that comes quickly is said at once.
+   */
+  private notReached(spentMs: number): void {
     if (this.connection === 'live') return
+    const wait = Math.max(0, reconnectDelay(this.reconnects, this.firstRetryMs, this.retryMs, this.pending.size > 0) - spentMs)
+    this.reconnects++
+    if (wait > 0 || this.connection === 'offline') {
+      this.goOffline()
+      const failed = this.attempt
+      this.later(wait, () => {
+        // Unless "Try again" (or the browser coming back online) has asked meanwhile.
+        if (this.connection !== 'live' && failed === this.attempt) this.connect()
+      })
+      return
+    }
+    this.connect()
+    const attempt = this.attempt
+    this.later(this.firstRetryMs, () => {
+      if (attempt === this.attempt) this.goOffline()
+    })
+  }
+
+  private goOffline(): void {
+    if (this.connection !== 'loading') return
     this.connection = 'offline'
     this.emit()
-    this.later(this.retryMs, () => {
-      if (this.connection !== 'live') this.connect()
-    })
   }
 
   private receive(e: NostrEvent): void {

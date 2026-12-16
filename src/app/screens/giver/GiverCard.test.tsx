@@ -129,6 +129,22 @@ describe('giver wish card: my own gift', () => {
     expect(within(card).getByText('You are getting 1 of these')).toBeInTheDocument()
   })
 
+  it('some of a wish still to get: the card says how many, with or without a price', () => {
+    const plain = renderCard(item({ quantity: 3 }), [claim(OTHER, { quantity: 1 })])
+    expect(within(plain).getByText('2 of 3 still wanted')).toBeInTheDocument()
+    cleanup()
+    const withPrice = renderCard(item({ ...priced, quantity: 2, allowContributions: true }), [claim(OTHER, { quantity: 1 })])
+    expect(within(withPrice).getByText('1 of 2 still wanted')).toBeInTheDocument()
+  })
+
+  it('the rest paid for with money chipped in: "Covered", and no line says some are still wanted', () => {
+    const half = { kind: 'pledge' as const, amount: { amount: 20000, currency: 'USD' } }
+    const card = renderCard(item({ ...priced, quantity: 2, allowContributions: true }), [claim(ME, { quantity: 1 }), claim(OTHER, half)])
+    expect(within(card).getByText('Covered', { selector: '.status-pill' })).toBeInTheDocument()
+    expect(within(card).queryByText(/still wanted/)).toBeNull()
+    expect(card.querySelector('.giver-item__funding-line')?.textContent).toBe('100%Covered')
+  })
+
   it('one giver getting all of a wish wanted several times: the pill says it, with how many, and no line repeats it', () => {
     const theirs = renderCard(item({ quantity: 2 }), [claim(OTHER, { quantity: 2 })])
     expect(within(theirs).getByText('Someone is getting both', { selector: '.status-pill' })).toBeInTheDocument()
@@ -189,6 +205,25 @@ describe('giver wish card: my own gift', () => {
     act(() => vi.advanceTimersByTime(3000))
     expect(loading.result.current.claimIds).toEqual(['c', 'e'])
     loading.unmount()
+
+    // Unless the list was opened again right after the gift was made: it gets what is left of
+    // its moment, as it would have on the list it was made on. One made longer ago, or one
+    // nothing is known of, says it at once.
+    const age = (id: string) => (id === 'young' ? 1000 : id === 'old' ? 3000 : Infinity)
+    const again = renderHook(() => useNotSent(['young', 'old', 'unknown'], { age }))
+    expect(again.result.current.claimIds).toEqual(['old', 'unknown'])
+    act(() => vi.advanceTimersByTime(1999))
+    expect(again.result.current.claimIds).toEqual(['old', 'unknown'])
+    act(() => vi.advanceTimersByTime(1))
+    expect(again.result.current.claimIds).toEqual(['young', 'old', 'unknown'])
+    again.unmount()
+    // A gift made on the open list that nothing is known of gets the whole time all the same.
+    const later = renderHook(({ pending }: { pending: string[] }) => useNotSent(pending, { age }), { initialProps: { pending: [] as string[] } })
+    later.rerender({ pending: ['unknown'] })
+    expect(later.result.current.claimIds).toEqual([])
+    act(() => vi.advanceTimersByTime(3000))
+    expect(later.result.current.claimIds).toEqual(['unknown'])
+    later.unmount()
 
     // A gift whose action was told it is not sent says so at once: the send has been refused.
     const told = renderHook(({ pending, told }: { pending: string[]; told: string[] }) => useNotSent(pending, { told }), { initialProps: { pending: [] as string[], told: [] as string[] } })

@@ -262,6 +262,7 @@
   margin: 0;
   padding-inline: var(--sp-4);
   pointer-events: none;
+  isolation: isolate;
 }
 .giver-sending__line {
   grid-area: 1 / 1;
@@ -298,12 +299,22 @@
 }
 .giver-sending__line.is-leaving.is-swapped {
   animation-name: giver-sending-fade;
+  animation-timing-function: linear;
 }
 /* Its own keyframes, not the fade played backwards: a line that came by a swap and later leaves
    by one must start a new animation then, and a change of direction alone would not (the line
    would be gone in one frame). */
 .giver-sending__line.is-swap {
-  animation: giver-sending-in var(--dur-exit) var(--ease) backwards;
+  animation: giver-sending-in var(--dur-exit) linear backwards;
+}
+/* Two lines that swap are the same opaque surface. Laid over each other half way they would
+   cover only three quarters, and the page behind would show through the line for that moment.
+   They are added instead (the region is its own stacking context, so nothing else is part of the
+   sum): with one linear timing their cover adds up to one wherever both are, the surface stays
+   solid, and only the words change. */
+.giver-sending__line.is-swap,
+.giver-sending__line.is-leaving.is-swapped {
+  mix-blend-mode: plus-lighter;
 }
 @keyframes giver-sending-in {
   from {

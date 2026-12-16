@@ -104,6 +104,28 @@ function lineShare(el: HTMLElement): number {
   return size > 0 && height > 0 ? height / size : 0
 }
 
+/**
+ * The share of the move's time after which the name's middle has left the sheet (its edge is at
+ * `edge`) on the way from `from` to `to`, read off the move's own curve (`--ease-move`). Until
+ * then the name is over the sheet, in the row's dark letters (motion.css). Null: not known.
+ */
+function clearOfSheet(from: DOMRect, to: DOMRect, edge: number): number | null {
+  const curve = getComputedStyle(document.documentElement).getPropertyValue('--ease-move').match(/[\d.]+/g)?.map(Number)
+  const mid = (r: DOMRect) => r.top + r.height / 2
+  const share = (mid(from) - edge) / (mid(from) - mid(to))
+  if (curve?.length !== 4 || !(share > 0 && share < 1)) return null
+  const [x1, y1, x2, y2] = curve as [number, number, number, number]
+  const at = (a: number, b: number, s: number) => 3 * s * (1 - s) * ((1 - s) * a + s * b) + s * s * s
+  let lo = 0
+  let hi = 1
+  for (let i = 0; i < 16; i++) {
+    const s = (lo + hi) / 2
+    if (at(y1, y2, s) < share) lo = s
+    else hi = s
+  }
+  return at(x1, x2, lo)
+}
+
 function giveName(el: HTMLElement): void {
   el.style.setProperty('view-transition-name', OBJECT)
   named.add(el)
@@ -189,6 +211,7 @@ function commit(): void {
 /** No transition is on its way any more: the direction it was styled by goes too. */
 function clearDirection(): void {
   document.documentElement.style.removeProperty('--object-old-scale')
+  document.documentElement.style.removeProperty('--object-clear')
   delete document.documentElement.dataset.navObject
   delete document.documentElement.dataset.navDir
   delete document.documentElement.dataset.navScrolled
@@ -231,7 +254,9 @@ function render(shownBefore: string, to: string, dir: NavDirection): void {
   let objectTo: HTMLElement | null = null
   // Measured while the row is still on screen, for the size of its image (below).
   const fromShare = objectFrom ? lineShare(objectFrom) : 0
+  const fromBox = objectFrom?.getBoundingClientRect()
   root.style.removeProperty('--object-old-scale')
+  root.style.removeProperty('--object-clear')
   if (objectFrom) giveName(objectFrom)
 
   let updated = false
@@ -254,6 +279,12 @@ function render(shownBefore: string, to: string, dir: NavDirection): void {
         // the title's, so its image is enlarged by that ratio and the letters match (motion.css).
         const toShare = lineShare(title)
         if (fromShare > 0 && toShare > 0) root.style.setProperty('--object-old-scale', String(Math.round((fromShare / toShare) * 1000) / 1000))
+        // How long the name is over the sheet depends on how far down its row was and how tall
+        // the hero is (a wide window's is short): the letters change, and the page comes, once
+        // it has left the sheet. Never before the first 30% of the move, and in time to finish.
+        const sheet = document.querySelector('.screen:not(.screen--contained) > .screen__body .screen__sheet')
+        const clear = sheet && fromBox ? clearOfSheet(fromBox, title.getBoundingClientRect(), sheet.getBoundingClientRect().top) : null
+        if (clear !== null) root.style.setProperty('--object-clear', String(Math.round(Math.min(0.6, Math.max(0.3, clear)) * 1000) / 1000))
         // The page's content waits a moment, so the name is clear of it before it appears (motion.css).
         root.dataset.navObject = ''
       }

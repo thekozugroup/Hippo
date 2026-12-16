@@ -20,6 +20,7 @@ import {
   TextArea,
   TextField,
   TwoTone,
+  useFollowMotion,
 } from '../../../ui/index.ts'
 import {
   addWishToList,
@@ -419,6 +420,9 @@ function useEditorActions(list: SharedList, ensure?: () => Promise<SharedList>) 
   const [busy, setBusy] = useState<string | null>(null)
   const [summary, setSummaryState] = useState<SyncSummary | null>(null)
   const [feedbackKind, setFeedbackKind] = useState<FeedbackKind>('sent')
+  // What the last send said of a list's link. It is known before the list is read again from the
+  // device, so the page never shows the list as still waiting for a link a server just took.
+  const [linkSent, setLinkSent] = useState<{ id: string; ok: boolean } | null>(null)
   const setSummary = (s: SyncSummary, kind: FeedbackKind = 'sent') => {
     setSummaryState(s)
     setFeedbackKind(kind)
@@ -467,6 +471,7 @@ function useEditorActions(list: SharedList, ensure?: () => Promise<SharedList>) 
 
   const sharedNotice = (r: SyncReport, before = '') => {
     setSummary(summariseSync([r]))
+    setLinkSent({ id: r.listId, ok: r.ok })
     void requestPersistentStorage()
     if (!r.ok) nudgeSyncRetry()
     if (r.ok) {
@@ -483,6 +488,7 @@ function useEditorActions(list: SharedList, ensure?: () => Promise<SharedList>) 
     run('retry', async () => {
       const r = await syncList(core, target)
       setSummary(summariseSync([r]))
+      setLinkSent({ id: r.listId, ok: r.ok })
       if (r.ok) notify('Shared. Copy the link and send it.', { quiet: true })
       else {
         nudgeSyncRetry()
@@ -502,11 +508,12 @@ function useEditorActions(list: SharedList, ensure?: () => Promise<SharedList>) 
     run('rotate', async () => {
       const r = await rotateList(core, list.id)
       setSummary(summariseSync([r.published, r.unpublishedOld]), 'rotated')
+      setLinkSent({ id: r.published.listId, ok: r.published.ok })
       if (!r.published.ok || !r.unpublishedOld.ok) nudgeSyncRetry()
       notify(r.published.ok && r.unpublishedOld.ok ? 'New link ready. The old link no longer works.' : 'New link made. It works once it has synced.')
     })
 
-  return { busy, summary, feedbackKind, run, change, setWish, sharedNotice, retry, unpublish, rotate }
+  return { busy, summary, feedbackKind, linkSent, run, change, setWish, sharedNotice, retry, unpublish, rotate }
 }
 
 type Actions = ReturnType<typeof useEditorActions>
@@ -547,9 +554,12 @@ function LinkState({
   shareLabel,
   draftNote,
   onShare,
+  area,
 }: {
   list: SharedList
   actions: Actions
+  /** The part of the page this link's state is shown in: what comes after the state in it, and after it on the sheet, glides when the state changes. */
+  area: RefObject<HTMLElement | null>
   link: string
   title: string
   shareText?: string
@@ -564,17 +574,30 @@ function LinkState({
   const { busy } = actions
   // A change is usually sent within a moment: the line is for a wait, not for every change.
   const waiting = useHeld(list.syncPending === true && busy === null, SYNC_NOTE_MS)
-  if (list.status === 'draft' || list.status === 'unpublished') {
+  // The list is saved as shared before it has been sent. While that first send is under way the
+  // page stays as it was, with its button busy: "could not reach the sync servers" is only said
+  // once a send has failed, never of one that is on its way.
+  const [settled, setSettled] = useState(list.status)
+  if (busy !== 'publish' && settled !== list.status) setSettled(list.status)
+  const status = busy === 'publish' ? settled : list.status
+  // The same for a link that waits for a server (`linkPending`: a first send, or a new link). It
+  // is not called unreachable while "Make a new link" is being sent, and not in the moment after
+  // a server took it, when the answer is known and the list has not been read again yet.
+  const linkPending = list.linkPending === true && busy !== 'rotate' && !(actions.linkSent?.id === list.id && actions.linkSent.ok)
+  // What the press brought (the link's box in place of the button, the result under it:
+  // `SyncStatus`) unfolds; what follows glides to make room in step with it, and does not jump.
+  useFollowMotion(area, `${status} ${linkPending} ${resultShown(list, actions.summary)}`)
+  if (status === 'draft' || status === 'unpublished') {
     return (
       <>
-        <p className="app-note">{list.status === 'draft' ? draftNote : 'Sharing is stopped. People with the link see it is no longer shared.'}</p>
+        <p className="app-note">{status === 'draft' ? draftNote : 'Sharing is stopped. People with the link see it is no longer shared.'}</p>
         <Button variant="primary" fullWidth icon={<Send />} loading={busy === 'publish'} onClick={onShare}>
-          {list.status === 'draft' ? shareLabel : 'Share again'}
+          {status === 'draft' ? shareLabel : 'Share again'}
         </Button>
       </>
     )
   }
-  if (list.linkPending) {
+  if (linkPending) {
     return (
       <>
         <div className="app-banner app-banner--warn" role="status">
@@ -610,6 +633,11 @@ function LinkState({
   )
 }
 
+/** A "not sent yet" result goes away once the background retry has sent everything. */
+function resultShown(list: SharedList, summary: SyncSummary | null): summary is SyncSummary {
+  return summary !== null && !(summary.accepted === 0 && !summary.empty && !list.syncPending && !list.linkPending)
+}
+
 function SyncStatus({ list, actions }: { list: SharedList; actions: Actions }) {
   const { busy, summary, feedbackKind } = actions
   return (
@@ -619,8 +647,7 @@ function SyncStatus({ list, actions }: { list: SharedList; actions: Actions }) {
           Updating…
         </p>
       ) : null}
-      {/* A "not sent yet" result goes away once the background retry has sent everything. */}
-      {summary && !(summary.accepted === 0 && !summary.empty && !list.syncPending && !list.linkPending) ? <SyncFeedback summary={summary} kind={feedbackKind} /> : null}
+      {resultShown(list, summary) ? <SyncFeedback summary={summary} kind={feedbackKind} /> : null}
     </>
   )
 }
@@ -1018,6 +1045,7 @@ function ListEditor({ list }: { list: SharedList }) {
                 link={wishlistLinkFor(main, list.id)}
                 title={list.name}
                 entering={!openedAs.wishlist}
+                area={wishlistArea}
                 hint={opensList}
                 label="Link to this list"
                 testId="wishlist-link"
@@ -1066,6 +1094,7 @@ function ListEditor({ list }: { list: SharedList }) {
               link={buildShareLink(list, shareBaseUrl())}
               title={list.name}
               entering={!openedAs.own}
+              area={ownArea}
               hint="Anyone with this link can see the list and mark gifts."
               label="Link on its own"
               shareLabel="Make its own link"
@@ -1179,6 +1208,7 @@ function MainListEditor({ list, stored = true }: { list: SharedList; stored?: bo
           title="My wishlist"
           shareText="My wishlist"
           entering={!openedAs}
+          area={area}
           shareLabel="Share your wishlist"
           draftNote={
             onList.length === 0

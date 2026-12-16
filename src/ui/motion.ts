@@ -245,11 +245,76 @@ export function useShiftMotion(ref: RefObject<HTMLElement | null>, enabled = tru
     const before = last.current
     last.current = now
     if (!before || before.width !== now.width || Math.abs(before.top - now.top) <= 0.5 || motionOff()) return
-    // What is left of a glide still under way (the sixth number of its matrix) is where this one starts.
-    const midway = Number.parseFloat(getComputedStyle(el).transform.split(',')[5] ?? '') || 0
-    el.animate([{ transform: `translateY(${before.top - now.top + midway}px)` }, { transform: 'none' }], {
-      duration: durationToken('--dur-page', 280),
-      easing: easingToken('--ease-move', 'ease-out'),
-    })
+    glideFrom(el, before.top - now.top)
   })
+}
+
+/** Glides `el` to its place from `by` pixels off it, carrying on from a glide that is under way. */
+function glideFrom(el: HTMLElement, by: number): void {
+  // What is left of a glide still under way (the sixth number of its matrix) is where this one starts.
+  const midway = Number.parseFloat(getComputedStyle(el).transform.split(',')[5] ?? '') || 0
+  el.animate([{ transform: `translateY(${by + midway}px)` }, { transform: 'none' }], {
+    duration: durationToken('--dur-page', 280),
+    easing: easingToken('--ease-move', 'ease-out'),
+  })
+}
+
+/**
+ * FLIP for a part of a page whose content changes because of a press (a button that becomes a
+ * link's box, a result that appears under it): on the render where `stage` changes, the part's
+ * own children and what follows it on its sheet glide from where they were at the render before,
+ * in step with the content that unfolds (`.motion-unfold`, the same time and curve). On every
+ * other render the places are only noted: a change that was not asked for by the press (a line
+ * that comes after a wait, a section opened elsewhere) moves nothing here. A part that is not
+ * laid out (inside a closed section) has no places, and the next change does not glide.
+ */
+export function useFollowMotion(ref: RefObject<HTMLElement | null>, stage: unknown): void {
+  const last = useRef<{ stage: unknown; width: number; tops: WeakMap<Element, number> } | null>(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || el.offsetParent === null) {
+      last.current = null
+      return
+    }
+    const { next, kids, after } = places(el, true)
+    const before = last.current
+    last.current = { stage, width: window.innerWidth, tops: next }
+    if (!before || Object.is(before.stage, stage) || before.width !== window.innerWidth || motionOff()) return
+    for (const k of [...kids, ...after]) {
+      const was = before.tops.get(k)
+      const now = next.get(k)
+      if (was !== undefined && now !== undefined && Math.abs(was - now) > 0.5) glideFrom(k, was - now)
+    }
+  })
+}
+
+/** Where what follows `el` on its sheet is laid out. */
+function followerTops(el: HTMLElement): Map<HTMLElement, number> {
+  const tops = new Map<HTMLElement, number>()
+  for (const k of following(el)) if (k instanceof HTMLElement && (k.offsetWidth > 0 || k.offsetHeight > 0)) tops.set(k, layoutTop(k))
+  return tops
+}
+
+/**
+ * For a part that has just come into the page, or is about to leave it (`Unfold`): what follows
+ * it on its sheet glides between where it is with the part and where it is without. Nothing is
+ * remembered between renders: both places are measured now, with the part taken out for a
+ * moment (no frame is drawn in between). Returns how far the first of them moves, which is the
+ * room the part takes.
+ */
+export function glideFollowers(el: HTMLElement, direction: 'in' | 'out'): number {
+  const withIt = followerTops(el)
+  const display = el.style.display
+  el.style.display = 'none'
+  const without = followerTops(el)
+  el.style.display = display
+  let room: number | null = null
+  for (const [k, there] of withIt) {
+    const bare = without.get(k)
+    if (bare === undefined) continue
+    room ??= there - bare
+    if (Math.abs(there - bare) <= 0.5 || motionOff()) continue
+    glideFrom(k, direction === 'in' ? bare - there : there - bare)
+  }
+  return room ?? el.offsetHeight
 }

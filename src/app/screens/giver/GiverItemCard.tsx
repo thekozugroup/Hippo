@@ -99,7 +99,8 @@ export function GiverItemCard({ view, notSentClaimIds, onRequest, onMarkPurchase
         </div>
       </div>
 
-      {item.quantity > 1 && state.remainingQuantity > 0 && state.remainingQuantity < item.quantity ? (
+      {/* Not when money chipped in pays for the rest: the pill says "Covered", and nothing is still wanted. */}
+      {item.quantity > 1 && state.remainingQuantity > 0 && state.remainingQuantity < item.quantity && state.status !== 'funded' ? (
         <p className="giver-item__line">{`${state.remainingQuantity} of ${item.quantity} still wanted`}</p>
       ) : null}
 

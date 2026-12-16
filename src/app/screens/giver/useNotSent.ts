@@ -44,7 +44,16 @@ export interface NotSentOptions {
    * trying" beside that would read as if it might still win.
    */
   lost?: readonly string[]
+  /**
+   * How long ago, in ms, the person made or last changed a gift, where that is known
+   * (`sinceChanged`); `Infinity` where it is not. A gift found waiting when the list opens says
+   * so at once, unless this says its send began less than `LATE_SEND_MS` ago: then it gets the
+   * rest of that time, as it would have on the list it was made on.
+   */
+  age?: (claimId: string) => number
 }
+
+const unknown = (): number => Infinity
 
 /**
  * Which of my gifts are said to be not sent, on their cards and in the screen's line: one answer
@@ -52,8 +61,8 @@ export interface NotSentOptions {
  * `LATE_SEND_MS`. A send is usually answered sooner, also on a slow connection, and then nothing
  * is shown: no words that read as a failure and flash, and no card that grows by a line and
  * shrinks again. Three kinds of gift say it at once: one that was already waiting when the list
- * opened (`opened`), one whose action was told it is not sent (`told`), and any gift while the
- * browser is offline. A gift that does not count (`lost`) never says it.
+ * opened (`opened`; not one made less than `LATE_SEND_MS` before, `age`), one whose action was
+ * told it is not sent (`told`), and any gift while the browser is offline. A gift that does not count (`lost`) never says it.
  *
  * Going offline is said at once. Coming back is not: the gifts are sent in that moment, and
  * what is said stays as it is until they have gone out, or have still not after `LATE_SEND_MS`.
@@ -61,7 +70,7 @@ export interface NotSentOptions {
  * The list holds this, not each line: the words add a line to a card, so the change is a render
  * of the list, and the cards below glide to their new place (`useListMotion`).
  */
-export function useNotSent(pending: readonly string[], { opened = true, held = [], told = [], lost = [] }: NotSentOptions = {}): NotSent {
+export function useNotSent(pending: readonly string[], { opened = true, held = [], told = [], lost = [], age = unknown }: NotSentOptions = {}): NotSent {
   const browserOnline = useBrowserOnline()
   const [online, setOnline] = useState(browserOnline)
   if (!browserOnline && online) setOnline(false)
@@ -74,12 +83,16 @@ export function useNotSent(pending: readonly string[], { opened = true, held = [
     return () => clearTimeout(t)
   }, [browserOnline, online])
 
-  const [late, setLate] = useState<ReadonlySet<string>>(() => new Set(pending))
+  // A gift that is waiting when the list opens has waited long enough, unless it is known to
+  // have been made a moment ago (a list opened again right after a gift).
+  const old = (id: string) => age(id) >= LATE_SEND_MS
+  const [late, setLate] = useState<ReadonlySet<string>>(() => new Set(pending.filter(old)))
   // The screen is there a moment before what this device saved of the list (`opened`): the gifts
   // that come with it were waiting already, and say so from the first time the cards are seen.
   const [open, setOpen] = useState(opened)
   if (!open) {
-    if (pending.some((id) => !late.has(id))) setLate(new Set([...late, ...pending]))
+    const more = pending.filter((id) => !late.has(id) && old(id))
+    if (more.length > 0) setLate(new Set([...late, ...more]))
     if (opened) setOpen(true)
   }
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
@@ -96,12 +109,15 @@ export function useNotSent(pending: readonly string[], { opened = true, held = [
     }
     for (const id of waiting) {
       if (timers.current.has(id)) continue
+      // A gift made on this list a moment ago gets the whole time; one that came with a list
+      // opened again gets what is left of it.
+      const since = age(id)
       timers.current.set(
         id,
-        setTimeout(() => setLate((prev) => (prev.has(id) ? prev : new Set(prev).add(id))), LATE_SEND_MS),
+        setTimeout(() => setLate((prev) => (prev.has(id) ? prev : new Set(prev).add(id))), Number.isFinite(since) ? Math.max(0, LATE_SEND_MS - since) : LATE_SEND_MS),
       )
     }
-  }, [key])
+  }, [key, age])
   useEffect(() => {
     const all = timers.current
     return () => {

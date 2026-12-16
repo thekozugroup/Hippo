@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testClock, testDevice, waitFor, type TestDevice } from '../testing/fixtures.ts'
 import { MemoryNetwork } from '../transport/memory.ts'
 import type { NostrEvent } from '../transport/types.ts'
-import { addGuestListFromLink, claimRetryDelay, openGuestList, type GiverListSession, type GiverSessionOptions } from './giver-lists.ts'
+import { addGuestListFromLink, claimRetryDelay, openGuestList, reconnectDelay, type GiverListSession, type GiverSessionOptions } from './giver-lists.ts'
 import { buildShareLink, createSharedList, publishList } from './owner-lists.ts'
 import { createItem } from './wishlist.ts'
 
@@ -130,5 +130,74 @@ describe('GiverListSession: retrying unsent claims', () => {
     const { session } = await setup({ retryMs: 60_000 })
     session.stop()
     expect(remove).toHaveBeenCalledWith('online', expect.any(Function))
+  })
+})
+
+describe('GiverListSession: a list opened while the relays are away', () => {
+  /** A gift that could not be sent, the list closed, the relays gone, and the list opened again. */
+  async function reopened(options: GiverSessionOptions) {
+    const { device, session, itemId } = await setup({ retryMs: 60_000, firstRetryMs: 60_000 })
+    relaysDown(device)
+    const r = await session.claim(itemId, 1)
+    expect(r.result.ok).toBe(false)
+    session.stop()
+    vi.restoreAllMocks()
+    device.transport.offline = true
+    const again = await openGuestList(device, session.topic, options)
+    sessions.push(again)
+    const statuses: string[] = []
+    again.subscribe(() => {
+      const now = again.getSnapshot().status
+      if (statuses.at(-1) !== now) statuses.push(now)
+    })
+    await again.start()
+    expect(again.getSnapshot().pendingClaimIds).toEqual([r.claim.id])
+    return { device, session: again, statuses }
+  }
+
+  it('waits 2, 4 and 8 seconds, then `retryMs`; with a gift waiting, at the gift\'s pace', () => {
+    expect([0, 1, 2, 3, 4].map((n) => reconnectDelay(n, 2000, 15_000, false))).toEqual([2000, 4000, 8000, 15_000, 15_000])
+    expect([0, 1, 2, 3].map((n) => reconnectDelay(n, 2000, 15_000, true))).toEqual([0, 1, 2, 3].map((n) => claimRetryDelay(n, 2000, 15_000)))
+  })
+
+  it('sends the gift that waits soon after the relays are back, long before retryMs', async () => {
+    const { device, session } = await reopened({ eoseTimeoutMs: 100, retryMs: 60_000, firstRetryMs: 50 })
+    await waitFor(() => session.getSnapshot().status === 'offline', 1000)
+    device.transport.offline = false
+    await waitFor(() => session.getSnapshot().pendingClaimIds.length === 0, 1500)
+    expect(session.getSnapshot().status).toBe('live')
+  })
+
+  it('follows an attempt that failed late at once, and does not call the list unreachable when that one answers', async () => {
+    const { device, session, statuses } = await reopened({ eoseTimeoutMs: 150, retryMs: 60_000, firstRetryMs: 100 })
+    // The relays come back while the first attempt is still waiting for an answer that will not come.
+    await new Promise((r) => setTimeout(r, 60))
+    device.transport.offline = false
+    await waitFor(() => session.getSnapshot().pendingClaimIds.length === 0, 1500)
+    expect(statuses).not.toContain('offline')
+    expect(session.getSnapshot().status).toBe('live')
+  })
+
+  it('says so when that attempt has no answer either, a moment later', async () => {
+    const { session, statuses } = await reopened({ eoseTimeoutMs: 150, retryMs: 60_000, firstRetryMs: 60 })
+    await new Promise((r) => setTimeout(r, 120))
+    expect(statuses).not.toContain('offline')
+    await waitFor(() => session.getSnapshot().status === 'offline', 400)
+  })
+
+  it('says a failure that comes quickly at once, and tries again after the first wait', async () => {
+    const { device, session } = await setup({ retryMs: 60_000, firstRetryMs: 60_000 })
+    session.stop()
+    const subscribe = vi.spyOn(device.transport, 'subscribe').mockImplementation((_filter, _onEvent, onEose) => {
+      queueMicrotask(() => onEose?.({ relaysReached: 1, relaysAnswered: 0, relaysTotal: 1, answers: [] }))
+      return () => undefined
+    })
+    const again = await openGuestList(device, session.topic, { eoseTimeoutMs: 5000, retryMs: 60_000, firstRetryMs: 80 })
+    sessions.push(again)
+    await again.start()
+    await waitFor(() => again.getSnapshot().status === 'offline', 50)
+    expect(subscribe).toHaveBeenCalledTimes(1)
+    await waitFor(() => subscribe.mock.calls.length === 2, 400)
+    expect(again.getSnapshot().status).toBe('offline')
   })
 })

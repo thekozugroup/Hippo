@@ -10,9 +10,9 @@
 // A gift that stops counting, whenever that is learned, is said once by name, and never as "Sent.".
 
 import { useEffect, useState } from 'react'
-import type { ClaimActionResult, GiverListSession, OnLocalClaim } from '../../../core/index.ts'
+import type { ClaimActionResult, GiverListSession, GiverListView, OnLocalClaim } from '../../../core/index.ts'
 import { useNotify } from '../../core/notify.ts'
-import { claimResultMessage, isCounted, NOT_SENT_NOTE, outcomeProblem, SENT_NOTE } from './giverText.ts'
+import { claimResultMessage, isCounted, NOT_SENT_NOTE, outcomeProblem, sentNote } from './giverText.ts'
 
 /** One of my gifts on the list: whether other devices count it, and if not, why. */
 export interface MyGift {
@@ -21,11 +21,28 @@ export interface MyGift {
   lost: 'taken' | 'currency' | null
 }
 
-/** My gifts as the list shows them now. */
-export function myGifts(session: GiverListSession): MyGift[] {
-  return session.getSnapshot().items.flatMap((v) =>
+/** My gifts as the list shows them. */
+export function myGifts({ items }: Pick<GiverListView, 'items'>): MyGift[] {
+  return items.flatMap((v) =>
     v.state.rows.filter((r) => r.mine).map((r) => ({ id: r.claimId, title: v.item.title, lost: r.currencyMismatch ? ('currency' as const) : r.conflict ? ('taken' as const) : null })),
   )
+}
+
+/** Which of my gifts do not count: the one rule for the watch, the cards and the screen's line. */
+export function lostGiftIds(view: Pick<GiverListView, 'items'>): string[] {
+  return myGifts(view).flatMap((g) => (g.lost ? [g.id] : []))
+}
+
+// When the person last made or changed each gift, in this run of the app. A list that is opened
+// again (from another screen, or as another view of the same wishlist) finds the gift waiting
+// and cannot tell a send that began a second ago from one that has failed since yesterday; this
+// can. Nothing is removed: an old entry says "long ago", which is what no entry says too.
+const changedAt = new Map<string, number>()
+
+/** How long ago, in ms, the person made or last changed this gift; `Infinity` when not in this run of the app. */
+export function sinceChanged(claimId: string): number {
+  const at = changedAt.get(claimId)
+  return at === undefined ? Infinity : Math.max(0, Date.now() - at)
 }
 
 /**
@@ -40,8 +57,8 @@ export interface SentWatch {
   settle: (claimIds: readonly string[]) => void
   /** The giver is being told these gifts do not count. False when they were told already (say nothing more). */
   lost: (claimIds: readonly string[]) => boolean
-  /** Says "Sent." where the screen says it. */
-  saySent: () => void
+  /** Says "Sent." where the screen says it. `others`: how many gifts went out, when another gift of the same wait did not count (`sentNote`). */
+  saySent: (others?: number) => void
 }
 
 /** What the giver screen adds to a `SentWatch`, so "Sent." is only said when it is true. */
@@ -54,13 +71,15 @@ export interface SentWatchScreen {
   confirm?: () => Promise<unknown>
   /**
    * The gifts that have gone out and are not yet known to count (the read is under way): they
-   * are no longer waiting, and "Sent." is not said yet. None once the read is over, and a gift
-   * found not to count leaves them at once.
+   * are no longer waiting, and "Sent." is not said yet. None once the read is over (also while
+   * another gift still waits), and a gift found not to count leaves them at once.
    */
   hold?: (claimIds: readonly string[]) => void
   /**
-   * The gifts the watch knows are not sent (an action was told so, or the screen said so): the
-   * screen says it of each of them, so that "Sent." never follows a wait nobody was shown.
+   * The gifts the watch waits for (an action was told they are not sent, or the screen said so):
+   * the screen says it of each of them, so that "Sent." never follows a wait nobody was shown.
+   * A gift that does not count is never among them: the screen does not say it waits, and the
+   * watch does not wait for it.
    */
   waits?: (claimIds: readonly string[]) => void
   /** Takes "Sent." back: every gift it was said for has turned out not to count. */
@@ -77,7 +96,7 @@ export function createSentWatch(
   pending: () => readonly string[],
   notify: (message: string) => void,
   gifts: () => readonly MyGift[] = () => [],
-  saySent: () => void = () => notify(SENT_NOTE),
+  saySent: (others?: number) => void = (others) => notify(sentNote(others)),
   { confirm, hold = () => undefined, waits = () => undefined, unsay = () => undefined }: SentWatchScreen = {},
 ): SentWatch & { check: () => void } {
   const waiting = new Set<string>()
@@ -88,6 +107,8 @@ export function createSentWatch(
   let confirming = false
   // A gift went out after the read that is under way began: that read says nothing about it.
   let again = false
+  // A gift of this wait turned out not to count: "Sent." then says it is about the others.
+  let fell = false
   // Gifts seen counting, and gifts the giver has been told do not count.
   const counted = new Set<string>()
   const told = new Set<string>()
@@ -99,10 +120,20 @@ export function createSentWatch(
     holding = ids.length
     hold(ids)
   }
-  // A gift that does not count is not held: it was sent, and it lost, and its own message says
-  // so. Saying in the same moment that it is "not sent yet" would be false twice over.
+  // A gift that does not count is neither held nor waited for: it lost, and its own message
+  // says so. Saying in the same moment that it is "not sent yet" would be false twice over, and
+  // waiting for it would keep "Sent." from the gifts that did go out.
   const beaten = (id: string) => {
-    if (batch.delete(id) && confirming) holds([...batch])
+    if (batch.delete(id)) {
+      fell = true
+      if (confirming) holds([...batch])
+    }
+    if (!waiting.delete(id)) return
+    fell = true
+    waits([...waiting])
+    // It was the last one waited for, and the gifts that went out before it have been read
+    // again already (or are being): their "Sent." is due now.
+    if (!confirming) finish()
   }
   const read = (confirm: () => Promise<unknown>) => {
     confirming = true
@@ -114,21 +145,23 @@ export function createSentWatch(
   }
   const finish = () => {
     // Each gift gets a read that began after it went out: the one that just ended began before
-    // some of them did. The gifts stay held meanwhile. (With a gift still waiting, the read that
-    // follows once it has gone out is that read.)
-    if (again && waiting.size === 0 && batch.size > 0 && confirm) return read(confirm)
+    // some of them did. The gifts stay held meanwhile.
+    if (again && batch.size > 0 && confirm) return read(confirm)
     again = false
     confirming = false
     holds([])
-    // A gift that began to wait meanwhile joins these: "Sent." is said once, for all of them.
-    if (waiting.size > 0) return
+    // "Sent." is said once, for all of them: with a gift still waiting (one that began to wait
+    // meanwhile too), when that one has gone out and been read.
+    if (waiting.size > 0 || batch.size === 0) return
     // "Sent." is good news, and is not said for a gift that turned out not to count (its own
     // message says that).
     const lost = lostNow()
     const worth = [...batch].filter((id) => !lost.has(id))
+    const others = fell || worth.length < batch.size ? worth.length : 0
     batch.clear()
+    fell = false
     said = new Set(worth)
-    if (worth.length > 0) saySent()
+    if (worth.length > 0) saySent(others)
   }
   const cleared = (ids: Iterable<string>) => {
     let more = false
@@ -137,15 +170,19 @@ export function createSentWatch(
       batch.add(id)
       more = true
     }
-    if (more) waits([...waiting])
+    if (!more) return
+    waits([...waiting])
     // A gift that went out while the others are being read again is held with them, and the
     // list is read once more for it before "Sent." is said.
     if (confirming) {
-      if (!more) return
       again = true
       return holds([...batch])
     }
-    if (batch.size === 0 || waiting.size > 0) return
+    // The read begins when a gift has gone out, also while others still wait: until it is over
+    // the gift is held, so gifts that go out one after the other (as they do when the servers
+    // are back) keep what is said of them until "Sent." ends it for all in one moment. Where
+    // another gift goes on waiting for longer than the read takes, this one is let go then,
+    // known to count: it is not said to wait for as long as some other gift does.
     if (!confirm) return finish()
     read(confirm)
   }
@@ -162,10 +199,13 @@ export function createSentWatch(
   return {
     watch: (claimIds) => {
       const now = new Set(pending())
+      const lost = lostNow()
       let any = false
       let more = false
+      // A new wait: a gift that lost in an earlier one is not part of what is said of this one.
+      if (waiting.size === 0 && batch.size === 0) fell = false
       for (const id of claimIds) {
-        if (!now.has(id)) continue
+        if (!now.has(id) || lost.has(id)) continue
         more ||= !waiting.has(id)
         waiting.add(id)
         any = true
@@ -205,6 +245,8 @@ export function createSentWatch(
 export interface SentSaid {
   /** How many times "Sent." was said. */
   said: number
+  /** The last time: how many gifts it was said of, when another gift of the same wait did not count (`sentNote`); else none. */
+  others: number
   /** How many times it was taken back while it showed. */
   unsaid: number
   /**
@@ -235,15 +277,15 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export function useSentWatch(session: GiverListSession): [SentWatch, SentSaid] {
   // The app's notify is one function for the app's lifetime (NotifyProvider), so the watch can keep it.
   const notify = useNotify()
-  const [state, setState] = useState<SentSaid>({ said: 0, unsaid: 0, held: [], waiting: [] })
+  const [state, setState] = useState<SentSaid>({ said: 0, others: 0, unsaid: 0, held: [], waiting: [] })
   const [{ watch: sent, shown }] = useState(() => {
     // False once the screen has gone: nothing is read for a list nobody is looking at.
     let open = true
     const watch = createSentWatch(
       () => session.getSnapshot().pendingClaimIds,
       notify,
-      () => myGifts(session),
-      () => setState((s) => ({ ...s, said: s.said + 1 })),
+      () => myGifts(session.getSnapshot()),
+      (others = 0) => setState((s) => ({ ...s, said: s.said + 1, others })),
       {
         confirm: async () => {
           await pause(SETTLE_MS)
@@ -319,6 +361,7 @@ export function claimFeedback({ ok, title, offline, afterError, first, notify, s
   }
   return {
     local: ({ claim, outcome }) => {
+      changedAt.set(claim.id, Date.now())
       if (told !== null) return
       ids.push(claim.id)
       const problem = outcomeProblem(outcome, title)

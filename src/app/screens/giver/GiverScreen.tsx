@@ -30,11 +30,11 @@ import { formatEventWhen, plural, possessive } from '../../lib/format.ts'
 import { useCopied } from '../../lib/copied.ts'
 import { ClaimSheet, type SheetRequest } from './ClaimSheet.tsx'
 import { GiverItemCard, MyGiftLine } from './GiverItemCard.tsx'
-import { describeRow, itemHeadingId, orderHighlights, SENT_NOTE, SENT_SHOWN_MS, OWNER_HIDDEN_NOTE, requestItemId, todayIso } from './giverText.ts'
-import { useSentWatch } from './claimFeedback.ts'
+import { describeRow, itemHeadingId, orderHighlights, sentNote, SENT_SHOWN_MS, OWNER_HIDDEN_NOTE, requestItemId, todayIso } from './giverText.ts'
 import { useMarkPurchased } from './useMarkPurchased.ts'
 import { useClaimNow } from './useClaimNow.ts'
-import { useBrowserOnline, useNotSent } from './useNotSent.ts'
+import { useBrowserOnline } from './useNotSent.ts'
+import { useSending, type Sending } from './useSending.ts'
 import { myRow, takesBackAtOnce, useTakeBack } from './useTakeBack.ts'
 import { offersOpenInApp } from '../../pwa/open-in-app.ts'
 import { OpenInAppLink } from '../../pwa/OpenInAppLink.tsx'
@@ -88,7 +88,7 @@ type Leaving = Partial<Record<Line, { swapped: boolean }>>
 const LINES: Record<Line, string> = {
   waiting: 'Your gifts are not sent yet. Hippo keeps trying.',
   offline: 'You are offline. Your gifts are sent when you are back online.',
-  sent: SENT_NOTE,
+  sent: sentNote(),
 }
 
 /**
@@ -105,7 +105,20 @@ const LINES: Record<Line, string> = {
  * takes focus is never brought into view under it. Room once given stays for as long as the list
  * is open, so nothing moves when the line goes either.
  */
-export function SendingNote({ waiting, offline = false, sent = 0, unsent = 0 }: { waiting: boolean; offline?: boolean; sent?: number; unsent?: number }) {
+export function SendingNote({
+  waiting,
+  offline = false,
+  sent = 0,
+  others = 0,
+  unsent = 0,
+}: {
+  waiting: boolean
+  offline?: boolean
+  sent?: number
+  /** With `sent`: how many gifts went out, when another gift of the same wait did not count (`sentNote`). */
+  others?: number
+  unsent?: number
+}) {
   const line = useRef<HTMLSpanElement>(null)
   // Whether the waiting words were showing at the last render.
   const [seen, setSeen] = useState(false)
@@ -198,7 +211,7 @@ export function SendingNote({ waiting, offline = false, sent = 0, unsent = 0 }: 
             className={cx('giver-sending__line', kind === 'sent' && 'giver-sending__line--sent', out ? 'is-leaving' : was.swap ? 'is-swap' : 'motion-enter', out?.swapped && 'is-swapped')}
           >
             {kind === 'sent' ? <SuccessCheck ring /> : <CloudOff aria-hidden="true" />}
-            <span>{LINES[kind]}</span>
+            <span>{kind === 'sent' ? sentNote(others) : LINES[kind]}</span>
           </span>
         )
       })}
@@ -451,11 +464,14 @@ const SAID_MS = 3000
 function GiverList({
   session,
   view,
+  sending,
   dedicated,
   showAll,
 }: {
   session: GiverListSession
   view: GiverListView
+  /** What is known and said of my gifts being sent: the session's, so it outlasts a switch of view. */
+  sending: Sending
   /** One list inside a shared wishlist, opened from its own link: the dedicated view. */
   dedicated: string | undefined
   /** The way from the dedicated view to the whole wishlist: an address, or an action on the front page. */
@@ -467,7 +483,7 @@ function GiverList({
   const [request, setRequest] = useState<SheetRequest | null>(null)
   const [confirmForget, setConfirmForget] = useState(false)
   const [forgetting, setForgetting] = useState(false)
-  const [sent, sentSaid] = useSentWatch(session)
+  const { sent, said: sentSaid, notSent } = sending
   const markPurchased = useMarkPurchased(session, sent)
   // The button pressed is gone once the gift is mine (or someone else's), so focus goes to the wish.
   const claimNow = useClaimNow(session, sent, focusItem)
@@ -487,16 +503,8 @@ function GiverList({
   const [cardsView, setCardsView] = useState(view)
   if (!request && cardsView !== view) setCardsView(view)
   const cards = request ? cardsView : view
-  // What is said of gifts that are not sent goes by the list as it is now, also under a sheet:
-  // the cards and the screen's line say it together.
-  const lost = view.items.flatMap((v) => v.state.rows.filter((r) => r.mine && (r.conflict || r.currencyMismatch)).map((r) => r.claimId))
-  const notSent = useNotSent(view.pendingClaimIds, { opened: view.meta !== null, held: sentSaid.held, told: sentSaid.waiting, lost })
-  // A gift that is said to wait is watched from then on, however its action ends: when it has
-  // gone out, the line that said the wait says its end.
-  const saidToWait = notSent.claimIds
-  useEffect(() => {
-    if (saidToWait.length > 0) sent.watch(saidToWait)
-  }, [sent, saidToWait])
+  // What is said of gifts that are not sent (`sending`) goes by the list as it is now, also under
+  // a sheet: the cards and the screen's line say it together.
   // A card that grows by a line (a gift of mine, with its actions) moves everything under it: the
   // cards below and the rest of the page glide to their new place and do not jump.
   const cardList = useRef<HTMLDivElement>(null)
@@ -613,7 +621,7 @@ function GiverList({
 
       {view.status === 'offline' ? <ConnectionBanner hasList={meta !== null} onRetry={() => session.retryNow()} /> : null}
       {/* While the sync servers are not reached at all, the banner above says it already. */}
-      {meta && view.status !== 'unpublished' ? <SendingNote waiting={view.status !== 'offline' && notSent.claimIds.length > 0} offline={notSent.offline} sent={sentSaid.said} unsent={sentSaid.unsaid} /> : null}
+      {meta && view.status !== 'unpublished' ? <SendingNote waiting={view.status !== 'offline' && notSent.claimIds.length > 0} offline={notSent.offline} sent={sentSaid.said} others={sentSaid.others} unsent={sentSaid.unsaid} /> : null}
 
       {showIntro && meta && view.status !== 'unpublished' && !gone ? (
         <GiverIntro
@@ -729,6 +737,7 @@ function GiverList({
 
 function GiverReady({ session, highlight, routed }: { session: GiverListSession; highlight: string | undefined; routed: boolean }) {
   const view = useGiverView(session)
+  const sending = useSending(session, view)
   // On the front page there is no address of its own: "See the whole wishlist" switches in place,
   // and focus goes to the page's heading, as it would on a new page.
   const [whole, setWhole] = useState(false)
@@ -749,7 +758,7 @@ function GiverReady({ session, highlight, routed }: { session: GiverListSession;
           setWhole(true)
         },
       }
-  return <GiverList key={dedicated ?? ''} session={session} view={view} dedicated={dedicated} showAll={showAll} />
+  return <GiverList key={dedicated ?? ''} session={session} view={view} sending={sending} dedicated={dedicated} showAll={showAll} />
 }
 
 /**

@@ -1,5 +1,5 @@
 import { resolveItemState, type ClaimPayload, type ItemPayload, type ResolveClaim } from '../../../core/index.ts'
-import { claimResultMessage, coveredMessage, coveredPercent, describeRow, fundingProgress, orderHighlights, outcomeProblem, takeBackOf, takeBackQuestion, takenBack, unavailableMessage, todayIso } from './giverText.ts'
+import { claimResultMessage, coveredMessage, coveredPercent, describeRow, fundingProgress, orderHighlights, outcomeProblem, sentNote, takeBackOf, takeBackQuestion, takenBack, unavailableMessage, todayIso } from './giverText.ts'
 
 const T = Date.UTC(2026, 10, 1)
 const OTHER = 'b'.repeat(64)
@@ -250,5 +250,14 @@ describe('orderHighlights', () => {
 
   it('writes the local date as YYYY-MM-DD', () => {
     expect(todayIso(new Date(2026, 0, 5))).toBe('2026-01-05')
+  })
+})
+
+describe('what is said once waiting gifts have gone out', () => {
+  it('is "Sent." alone, unless a gift of the same wait did not count: then it says which gifts it is about', () => {
+    expect(sentNote()).toBe('Sent.')
+    expect(sentNote(0)).toBe('Sent.')
+    expect(sentNote(1)).toBe('Your other gift is sent.')
+    expect(sentNote(2)).toBe('Your other gifts are sent.')
   })
 })

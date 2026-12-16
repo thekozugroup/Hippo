@@ -14,6 +14,7 @@ import {
   Switch,
   TextArea,
   TextField,
+  Unfold,
   Thumb,
   TwoTone,
 } from '../../ui/index.ts'
@@ -842,29 +843,27 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
             New category
           </Chip>
         </div>
-        {newCatOpen ? (
-          <div className="item-form__newcat motion-unfold" id={newCatId}>
-            <TextField
-              ref={newCatField}
-              label="Category name"
-              value={newCat}
-              maxLength={LIMITS.categoryName}
-              placeholder="Kitchen"
-              onChange={(e) => setNewCat(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  void addCategory()
-                }
-              }}
-              {...(newCatError ? { error: newCatError } : {})}
-            />
-            {/* A short label leaves the room to the field on a narrow phone; the full name is for screen readers. */}
-            <Button variant="secondary" size="md" icon={<Plus />} loading={addingCat} aria-label="Add category" onClick={() => void addCategory()}>
-              Add
-            </Button>
-          </div>
-        ) : null}
+        <Unfold open={newCatOpen} className="item-form__newcat" id={newCatId}>
+          <TextField
+            ref={newCatField}
+            label="Category name"
+            value={newCat}
+            maxLength={LIMITS.categoryName}
+            placeholder="Kitchen"
+            onChange={(e) => setNewCat(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                void addCategory()
+              }
+            }}
+            {...(newCatError ? { error: newCatError } : {})}
+          />
+          {/* A short label leaves the room to the field on a narrow phone; the full name is for screen readers. */}
+          <Button variant="secondary" size="md" icon={<Plus />} loading={addingCat} aria-label="Add category" onClick={() => void addCategory()}>
+            Add
+          </Button>
+      </Unfold>
       </fieldset>
 
       <details
