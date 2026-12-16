@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type Dispatch, type FormEvent, type SetStateAction } from 'react'
-import { Archive, ArchiveRestore, ChevronDown, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ClipboardEvent, type Dispatch, type FormEvent, type SetStateAction } from 'react'
+import { Archive, ArchiveRestore, ChevronDown, Plus, Trash2, X } from 'lucide-react'
 import { useLocation } from 'wouter'
 import {
   BottomSheet,
@@ -509,6 +509,15 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
   const [newCatOpen, setNewCatOpen] = useState(false)
   const newCatChip = useRef<HTMLButtonElement>(null)
   const newCatField = useRef<HTMLInputElement>(null)
+  const newCatId = useId()
+  // Focus follows the part that opened or closed, once it is on the page: into the field when it
+  // opens, and back to the chip when a category has been added and the field is gone.
+  const newCatAdded = useRef(false)
+  useEffect(() => {
+    if (newCatOpen) newCatField.current?.focus()
+    else if (newCatAdded.current) newCatChip.current?.focus()
+    newCatAdded.current = false
+  }, [newCatOpen])
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [busy, setBusy] = useState<'archive' | 'delete' | null>(null)
 
@@ -573,9 +582,9 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
       setF((prev) => ({ ...prev, categoryIds: prev.categoryIds.includes(cat.id) ? prev.categoryIds : [...prev.categoryIds, cat.id] }))
       setNewCat('')
       setNewCatError(undefined)
+      // The field goes; focus returns to the chip that opened it (the effect above).
+      newCatAdded.current = true
       setNewCatOpen(false)
-      // The field is gone; focus goes back to the chip that opened it.
-      queueMicrotask(() => newCatChip.current?.focus())
       notify(`${cat.name} added and selected`)
     } catch (e) {
       setNewCatError(isHippoError(e, 'invalid-input') ? `Use up to ${LIMITS.categoryName} characters.` : 'Could not add this category.')
@@ -819,24 +828,24 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
           })}
           <Chip
             ref={newCatChip}
-            avatar={<Plus size={16} />}
+            // Open, the chip looks chosen and its plus becomes a cross: a press closes the field again.
+            className={newCatOpen ? 'is-selected' : undefined}
+            avatar={newCatOpen ? <X size={16} /> : <Plus size={16} />}
             aria-expanded={newCatOpen}
-            aria-controls="item-new-category"
+            aria-controls={newCatId}
             onClick={() => {
-              const open = !newCatOpen
-              setNewCatOpen(open)
-              if (open) queueMicrotask(() => newCatField.current?.focus())
-              else setNewCatError(undefined)
+              setNewCatOpen(!newCatOpen)
+              if (newCatOpen) setNewCatError(undefined)
             }}
           >
             New category
           </Chip>
         </div>
         {newCatOpen ? (
-          <div className="item-form__newcat motion-unfold" id="item-new-category">
+          <div className="item-form__newcat motion-unfold" id={newCatId}>
             <TextField
               ref={newCatField}
-              label="New category"
+              label="Category name"
               value={newCat}
               maxLength={LIMITS.categoryName}
               placeholder="Kitchen"
@@ -849,8 +858,9 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
               }}
               {...(newCatError ? { error: newCatError } : {})}
             />
-            <Button variant="secondary" size="md" icon={<Plus />} loading={addingCat} onClick={() => void addCategory()}>
-              Add category
+            {/* A short label leaves the room to the field on a narrow phone; the full name is for screen readers. */}
+            <Button variant="secondary" size="md" icon={<Plus />} loading={addingCat} aria-label="Add category" onClick={() => void addCategory()}>
+              Add
             </Button>
           </div>
         ) : null}

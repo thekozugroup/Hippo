@@ -86,7 +86,15 @@
   font-variant-numeric: tabular-nums;
 }
 .giver-item__status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-inline);
+  max-width: 100%;
   margin-block-start: var(--sp-1);
+}
+/* The check that confirms a gift is mine, in the colour of things done. */
+.giver-item__check {
+  color: var(--success);
 }
 
 .giver-item__line,
@@ -140,6 +148,8 @@
 .giver-line__actions {
   display: flex;
   flex-wrap: wrap;
+  /* Room between targets, so a press never lands on the neighbour. */
+  gap: var(--sp-2);
   /* Ghost buttons line their text up with the card edge. */
   margin-inline: calc(-1 * var(--sp-3));
 }
@@ -203,6 +213,21 @@
 }
 .giver-item__link svg {
   flex: none;
+}
+
+/* Gifts waiting for the sync servers: one quiet line. Empty, it stays in place as a live region
+   but takes no room (out of the flow, so the stack's gap is not doubled). */
+.giver-sending:empty {
+  position: absolute;
+}
+.giver-sending__line {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: flex-start;
+}
+.giver-sending__line svg {
+  flex: none;
+  margin-block-start: var(--sp-1);
 }
 
 /* Footer: one fact and one quiet action. */

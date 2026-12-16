@@ -146,7 +146,8 @@ export function HomeScreen() {
           tasks={checklist}
           wishes={count}
           lists={lists ?? []}
-          settled={account !== undefined}
+          // Every task's state has loaded: the account, the wishlist's own sharing, and who owns this site.
+          settled={account !== undefined && main !== undefined && siteRole !== undefined}
           install={{ guide, installed: installedHere, ...(here?.androidApp ? { openHref: openInAppLink(HOME_ROUTE) } : {}) }}
         /> : empty ? <HowItWorks /> : null}
 

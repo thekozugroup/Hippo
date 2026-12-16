@@ -94,6 +94,19 @@ const LIST_PAGE = /^\/list\/(?!new$|main$)[^/]+$/
 let lastTap: { link: HTMLAnchorElement; at: number } | null = null
 /** Titles seen on the way to a page, shown there until the page has loaded its own. */
 const titles = new Map<string, string>()
+/** The elements that carry the shared name now. A name may be on one element at a time, or the browser drops the transition. */
+const named = new Set<HTMLElement>()
+
+function giveName(el: HTMLElement): void {
+  el.style.setProperty('view-transition-name', OBJECT)
+  named.add(el)
+}
+
+function takeName(el: HTMLElement | null): void {
+  if (!el) return
+  el.style.removeProperty('view-transition-name')
+  named.delete(el)
+}
 
 function noteTap(e: MouseEvent): void {
   const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>('a[href^="#/list/"]') : null
@@ -168,6 +181,7 @@ function commit(): void {
 
 /** No transition is on its way any more: the direction it was styled by goes too. */
 function clearDirection(): void {
+  delete document.documentElement.dataset.navObject
   delete document.documentElement.dataset.navDir
   delete document.documentElement.dataset.navScrolled
   delete document.documentElement.dataset.navCovered
@@ -202,9 +216,12 @@ function render(shownBefore: string, to: string, dir: NavDirection): void {
   if (sheetCoversHeadline()) root.dataset.navCovered = ''
   else delete root.dataset.navCovered
 
+  // A transition this one overtakes may still hold the shared name: it gives it up first.
+  for (const el of [...named]) takeName(el)
+  delete root.dataset.navObject
   const objectFrom = objectSource(to, dir)
   let objectTo: HTMLElement | null = null
-  if (objectFrom) objectFrom.style.viewTransitionName = OBJECT
+  if (objectFrom) giveName(objectFrom)
 
   let updated = false
   const update = async () => {
@@ -217,19 +234,21 @@ function render(shownBefore: string, to: string, dir: NavDirection): void {
     flushSync(commit)
     if (objectFrom) {
       // The row may still be in the document (the page did not change after all): it gives the name up.
-      objectFrom.style.removeProperty('view-transition-name')
+      takeName(objectFrom)
       const title = document.querySelector<HTMLElement>('.screen:not(.screen--contained) .app-hero__title')
       if (title && title.textContent === objectFrom.textContent) {
-        title.style.viewTransitionName = OBJECT
+        giveName(title)
         objectTo = title
+        // The page's content waits a moment, so the name is clear of it before it appears (motion.css).
+        root.dataset.navObject = ''
       }
     }
   }
   const transition = document.startViewTransition(update)
   running = transition
   const settle = () => {
-    objectFrom?.style.removeProperty('view-transition-name')
-    objectTo?.style.removeProperty('view-transition-name')
+    takeName(objectFrom)
+    takeName(objectTo)
     if (running === transition) running = null
     if (my !== token) return
     clearDirection()

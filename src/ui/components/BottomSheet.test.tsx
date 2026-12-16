@@ -183,6 +183,49 @@ describe('BottomSheet', () => {
       expect(reduced.onClose).not.toHaveBeenCalled()
     })
 
+    it('does not count an old flick: a fast pull, a rest, then letting go leaves the sheet open', async () => {
+      media(false, false)
+      const { dialog, head, onClose } = await openSheet()
+      // 60px in 20 ms is a flick; three seconds of holding still is not.
+      pull(head, 60, false, 10)
+      at(head, 'pointerUp', 160, 3000)
+      expect(onClose).not.toHaveBeenCalled()
+      expect(dialog).toHaveAttribute('open')
+      expect(dialog).toHaveAttribute('data-settling')
+    })
+
+    it('a sheet closed by the app during a pull ignores the rest of that gesture', async () => {
+      media(false, false)
+      const { dialog, head, onClose } = await openSheet()
+      const release = vi.fn()
+      head.releasePointerCapture = release
+      pull(head, 60, false)
+      expect(dialog).toHaveAttribute('data-dragging')
+      // Escape closes it while the finger is still down.
+      fireEvent(dialog, new Event('cancel', { cancelable: true }))
+      expect(onClose).toHaveBeenCalledTimes(1)
+      expect(dialog).not.toHaveAttribute('open')
+      expect(release).toHaveBeenCalledWith(1)
+      expect(dialog.style.transform).toBe('')
+      at(head, 'pointerMove', 300, 100)
+      at(head, 'pointerUp', 300, 100)
+      expect(dialog.style.transform).toBe('')
+      expect(dialog).not.toHaveAttribute('data-dragging')
+      expect(dialog).not.toHaveAttribute('data-settling')
+      expect(onClose).toHaveBeenCalledTimes(1)
+    })
+
+    it('losing the pointer (the browser takes the gesture) springs the sheet back without closing', async () => {
+      media(false, false)
+      const { dialog, head, onClose } = await openSheet()
+      pull(head, 300, false)
+      const ev = createEvent.lostPointerCapture(head, { pointerId: 1, isPrimary: true, clientY: 400 })
+      fireEvent(head, ev)
+      expect(onClose).not.toHaveBeenCalled()
+      expect(dialog.style.transform).toBe('')
+      expect(dialog).toHaveAttribute('data-settling')
+    })
+
     it('a cancelled gesture never closes the sheet', async () => {
       media(false, false)
       const { dialog, head, onClose } = await openSheet()

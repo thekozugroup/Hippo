@@ -26,6 +26,13 @@
 :root[data-booted] .success-check__pulse {
   animation: success-pulse var(--dur-confirm) var(--ease) calc(var(--dur-press)) both;
 }
+/* Started while its screen was still arriving: it plays once the screen is there. */
+:root[data-booted] .success-check--late .success-check__mark {
+  animation-delay: var(--dur-page);
+}
+:root[data-booted] .success-check--late .success-check__pulse {
+  animation-delay: calc(var(--dur-page) + var(--dur-press));
+}
 :root[data-booted] .icon-swap:not([data-swapped]) .success-check *,
 :root[data-booted] .success-check--still * {
   animation: none;

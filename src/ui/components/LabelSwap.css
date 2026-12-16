@@ -1,0 +1,22 @@
+/* One label turning into another without the button changing width (DESIGN.md 2a): opacity only. */
+.label-swap {
+  display: inline-grid;
+  /* Both labels start at the same place, so the gap to an icon before them never changes. */
+  justify-items: start;
+}
+
+.label-swap__label {
+  grid-area: 1 / 1;
+  transition: opacity var(--dur) var(--ease);
+}
+
+/* The label that is not showing keeps its room and is out of reach of selection and find-in-page
+   once it has faded. What leaves goes a little faster than what arrives, like the icon beside it. */
+.label-swap:not([data-swapped]) > :last-child,
+.label-swap[data-swapped] > :first-child {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--dur-exit) var(--ease),
+    visibility 0s linear var(--dur-exit);
+}

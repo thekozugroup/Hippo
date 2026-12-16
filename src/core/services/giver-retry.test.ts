@@ -1,0 +1,95 @@
+// @vitest-environment node
+// Retrying my unsent claims: soon after a failed send, and at once when the browser is back online.
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { testClock, testDevice, waitFor, type TestDevice } from '../testing/fixtures.ts'
+import { MemoryNetwork } from '../transport/memory.ts'
+import type { NostrEvent } from '../transport/types.ts'
+import { addGuestListFromLink, openGuestList, type GiverListSession, type GiverSessionOptions } from './giver-lists.ts'
+import { buildShareLink, createSharedList, publishList } from './owner-lists.ts'
+import { createItem } from './wishlist.ts'
+
+const BASE = 'https://hippo.example/app/'
+const sessions: GiverListSession[] = []
+afterEach(() => {
+  for (const s of sessions.splice(0)) s.stop()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+async function setup(options: GiverSessionOptions) {
+  const network = new MemoryNetwork()
+  const clock = testClock()
+  const owner = testDevice(network, clock, 'owner')
+  const lamp = await createItem(owner.db, { title: 'Lamp' }, clock.now())
+  const list = await createSharedList(owner, { name: 'Birthday', itemIds: [lamp.id] })
+  expect((await publishList(owner, list.id)).ok).toBe(true)
+  const device = testDevice(network, clock, 'giver')
+  const guest = await addGuestListFromLink(device, buildShareLink(list, BASE))
+  const session = await openGuestList(device, guest.topic, { eoseTimeoutMs: 200, ...options })
+  sessions.push(session)
+  await session.start()
+  await waitFor(() => session.getSnapshot().status === 'live' && session.getSnapshot().items.length === 1)
+  return { device, session, itemId: session.getSnapshot().items[0]!.item.id }
+}
+
+/** The relays refuse my claims until `back()` is called (the session stays live). */
+function relaysDown(device: TestDevice) {
+  const original = device.transport.publish.bind(device.transport)
+  let down = true
+  const publish = vi.spyOn(device.transport, 'publish').mockImplementation(async (event: NostrEvent) => {
+    if (down) return { ok: false, relays: [{ relay: 'r', ok: false, message: 'down' }] }
+    return original(event)
+  })
+  return {
+    publish,
+    back: () => {
+      down = false
+    },
+  }
+}
+
+describe('GiverListSession: retrying unsent claims', () => {
+  it('retries soon after a failed send, long before retryMs', async () => {
+    const { device, session, itemId } = await setup({ retryMs: 60_000, firstRetryMs: 50 })
+    const { back } = relaysDown(device)
+    const r = await session.claim(itemId, 1)
+    expect(r.result.ok).toBe(false)
+    expect(session.getSnapshot().pendingClaimIds).toEqual([r.claim.id])
+    back()
+    await waitFor(() => session.getSnapshot().pendingClaimIds.length === 0, 2000)
+  })
+
+  it('backs off between retries while the relays stay down', async () => {
+    const { device, session, itemId } = await setup({ retryMs: 60_000, firstRetryMs: 40 })
+    const { publish } = relaysDown(device)
+    await session.claim(itemId, 1)
+    // The first send, then retries after about 40, 80 and 160 ms: a handful, not a flood.
+    await new Promise((r) => setTimeout(r, 400))
+    const sends = publish.mock.calls.length
+    expect(sends).toBeGreaterThanOrEqual(3)
+    expect(sends).toBeLessThanOrEqual(6)
+  })
+
+  it('sends what waits at once when the browser is back online', async () => {
+    const events = new EventTarget()
+    vi.stubGlobal('addEventListener', events.addEventListener.bind(events))
+    vi.stubGlobal('removeEventListener', events.removeEventListener.bind(events))
+    const { device, session, itemId } = await setup({ retryMs: 60_000, firstRetryMs: 60_000 })
+    const { back } = relaysDown(device)
+    const r = await session.claim(itemId, 1)
+    expect(session.getSnapshot().pendingClaimIds).toEqual([r.claim.id])
+    back()
+    events.dispatchEvent(new Event('online'))
+    await waitFor(() => session.getSnapshot().pendingClaimIds.length === 0, 1000)
+  })
+
+  it('stops listening for the browser coming online when the session stops', async () => {
+    const events = new EventTarget()
+    const remove = vi.fn(events.removeEventListener.bind(events))
+    vi.stubGlobal('addEventListener', events.addEventListener.bind(events))
+    vi.stubGlobal('removeEventListener', remove)
+    const { session } = await setup({ retryMs: 60_000 })
+    session.stop()
+    expect(remove).toHaveBeenCalledWith('online', expect.any(Function))
+  })
+})

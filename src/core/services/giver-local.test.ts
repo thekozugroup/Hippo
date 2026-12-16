@@ -57,6 +57,10 @@ const pending = (p: Promise<unknown>) => {
 
 const tick = () => new Promise((r) => setTimeout(r, 20))
 
+/** My claim on the only wish of the list, as the screen sees it. */
+const mine = (session: GiverListSession, claimId: string) =>
+  session.getSnapshot().items[0]!.state.rows.find((r) => r.claimId === claimId)
+
 describe('GiverListSession claim onLocal', () => {
   it('fires once with the local outcome before the transport publish resolves', async () => {
     const { device, session, itemId } = await setup()
@@ -129,6 +133,115 @@ describe('GiverListSession claim onLocal', () => {
     await session.withdraw(first.claim.id, onWithdrawn)
     expect(onWithdrawn).toHaveBeenCalledOnce()
     expect(onWithdrawn.mock.calls[0]![0]).toMatchObject({ claim: { id: first.claim.id, status: 'withdrawn' }, outcome: { kind: 'counted' } })
+  })
+})
+
+describe('GiverListSession: a second change while the first is being sent', () => {
+  it('is saved and answered at once, and the first answer still says the gift was counted', async () => {
+    const { device, session, itemId } = await setup()
+    const { release, publish } = gatePublish(device)
+    const onClaimed = vi.fn<OnLocalClaim>()
+    const first = session.claim(itemId, 1, onClaimed)
+    const firstSettled = pending(first)
+    await waitFor(() => onClaimed.mock.calls.length > 0)
+    const claimId = onClaimed.mock.calls[0]![0].claim.id
+
+    // The first send is still held. Marking the gift as bought does not wait for it.
+    const onBought = vi.fn<OnLocalClaim>()
+    const second = session.markPurchased(claimId, true, onBought)
+    await waitFor(() => onBought.mock.calls.length > 0)
+    expect(firstSettled()).toBe(false)
+    expect(onBought.mock.calls[0]![0]).toMatchObject({ claim: { id: claimId, status: 'purchased' }, outcome: { kind: 'counted' } })
+    expect(mine(session, claimId)?.status).toBe('purchased')
+
+    release()
+    const [a, b] = await Promise.all([first, second])
+    expect(publish).toHaveBeenCalledTimes(2)
+    // The first version was replaced while on its way: that is not a rejection.
+    expect(a.outcome.kind).toBe('counted')
+    expect(b.outcome.kind).toBe('counted')
+    expect(a.result.ok).toBe(true)
+    expect(b.result.ok).toBe(true)
+    // The later version is the one that stands, and nothing is left waiting.
+    expect(mine(session, claimId)?.status).toBe('purchased')
+    expect(session.getSnapshot().pendingClaimIds).toEqual([])
+    const [sentFirst, sentSecond] = publish.mock.calls.map((c) => c[0])
+    expect(sentSecond!.created_at).toBeGreaterThan(sentFirst!.created_at)
+  })
+})
+
+describe('GiverListSession: the first version fails to send while a later one goes out', () => {
+  /** What the session still counts as waiting to be sent (its retries run for as long as this is not empty). */
+  const waiting = (session: GiverListSession) => (session as unknown as { pending: Set<string>; unsent: Set<string> })
+
+  it('leaves nothing waiting and nothing to retry once the later version is sent', async () => {
+    const { device, session, itemId } = await setup()
+    const original = device.transport.publish.bind(device.transport)
+    let releaseFirst!: () => void
+    const firstHeld = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    let calls = 0
+    const publish = vi.spyOn(device.transport, 'publish').mockImplementation(async (event: NostrEvent) => {
+      calls += 1
+      if (calls > 1) return original(event)
+      await firstHeld
+      return { ok: false, relays: [{ relay: 'r', ok: false, message: 'down' }] }
+    })
+    const onClaimed = vi.fn<OnLocalClaim>()
+    const first = session.claim(itemId, 1, onClaimed)
+    await waitFor(() => onClaimed.mock.calls.length > 0)
+    const claimId = onClaimed.mock.calls[0]![0].claim.id
+    const second = await session.markPurchased(claimId, true)
+    expect(second.result.ok).toBe(true)
+    releaseFirst()
+    const a = await first
+    // The first send failed, but its claim went out as the later version: it was counted, and nothing waits.
+    expect(a.result.ok).toBe(false)
+    expect(a.outcome.kind).toBe('counted')
+    expect(session.getSnapshot().pendingClaimIds).toEqual([])
+    expect(waiting(session).pending.size).toBe(0)
+    expect(waiting(session).unsent.size).toBe(0)
+    // No retry follows (retries here come every 100 ms).
+    const sent = publish.mock.calls.length
+    await new Promise((r) => setTimeout(r, 350))
+    expect(publish.mock.calls.length).toBe(sent)
+    expect(mine(session, claimId)?.status).toBe('purchased')
+  })
+
+  it('a later version that fails after the first was accepted is sent again as it is, with its first date', async () => {
+    const { device, session, itemId } = await setup()
+    const original = device.transport.publish.bind(device.transport)
+    let releaseFirst!: () => void
+    const firstHeld = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    let calls = 0
+    const publish = vi.spyOn(device.transport, 'publish').mockImplementation(async (event: NostrEvent) => {
+      calls += 1
+      if (calls === 1) {
+        await firstHeld
+        return original(event)
+      }
+      // The later version cannot be sent the first time; retries go through.
+      if (calls === 2) return { ok: false, relays: [{ relay: 'r', ok: false, message: 'down' }] }
+      return original(event)
+    })
+    const onClaimed = vi.fn<OnLocalClaim>()
+    const first = session.claim(itemId, 1, onClaimed)
+    await waitFor(() => onClaimed.mock.calls.length > 0)
+    const made = onClaimed.mock.calls[0]![0].claim
+    const second = await session.markPurchased(made.id, true)
+    expect(second.result.ok).toBe(false)
+    releaseFirst()
+    expect((await first).result.ok).toBe(true)
+    // The claim's slot has reached a relay: the later version is an edit, not a first send.
+    expect(waiting(session).unsent.size).toBe(0)
+    await waitFor(() => session.getSnapshot().pendingClaimIds.length === 0)
+    const resent = publish.mock.calls.at(-1)![0]
+    expect(resent.id).toBe(publish.mock.calls[1]![0].id)
+    expect(mine(session, made.id)?.status).toBe('purchased')
+    expect(waiting(session).pending.size).toBe(0)
   })
 })
 

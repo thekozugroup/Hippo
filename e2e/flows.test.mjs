@@ -69,7 +69,7 @@ export async function addItem(page, baseUrl, { title, price, qty, love, contrib,
   if (newCategory) {
     // The field for a new category opens from its chip.
     await page.getByRole('button', { name: 'New category' }).click()
-    await page.getByRole('textbox', { name: 'New category' }).fill(newCategory)
+    await page.getByRole('textbox', { name: 'Category name' }).fill(newCategory)
     await page.getByRole('button', { name: 'Add category', exact: true }).click()
     await page.getByRole('button', { name: newCategory, pressed: true }).waitFor()
   }
@@ -118,8 +118,9 @@ test('add categories and items; filter and sort the wishlist', async ({ baseUrl,
   await addItem(page, baseUrl, { title: 'Wool socks', price: '18', qty: 3 })
   await addItem(page, baseUrl, { title: 'Board game night', price: '45.50' })
 
-  // Category management (FR-3) from the wishlist.
-  await page.getByRole('button', { name: 'Edit categories' }).click()
+  // Category management (FR-3) from the wishlist: with categories made, it is in "Sort and filter".
+  await page.getByRole('button', { name: 'Sort and filter' }).click()
+  await page.getByRole('dialog', { name: 'Sort and filter' }).getByRole('button', { name: 'Edit categories' }).click()
   const sheet = page.getByRole('dialog', { name: 'Categories' })
   await sheet.getByRole('textbox', { name: 'New category' }).fill('Games')
   await sheet.getByRole('button', { name: 'Add category', exact: true }).click()
@@ -138,8 +139,11 @@ test('add categories and items; filter and sort the wishlist', async ({ baseUrl,
   await page.getByRole('button', { name: 'Sort and filter' }).click()
   const viewSheet = page.getByRole('dialog', { name: 'Sort and filter' })
   await viewSheet.getByRole('combobox', { name: 'Sort' }).selectOption('price-asc')
-  await viewSheet.getByRole('button', { name: 'Done' }).click()
+  // The list is behind the sheet: the button that closes it says how many wishes the choices leave.
+  await viewSheet.getByRole('button', { name: 'Show 3 wishes' }).click()
   await viewSheet.waitFor({ state: 'hidden' })
+  // The changed order shows as a chip beside the categories.
+  await page.getByRole('button', { name: 'Remove sort: Price: low to high' }).waitFor()
   await page.waitForFunction(() => document.querySelector('.list-row__title')?.textContent === 'Wool socks')
   assert.deepEqual(await rows.allTextContents(), ['Wool socks', 'Board game night', 'Espresso machine'])
   assertNoProblems(problems)

@@ -10,6 +10,7 @@ import {
   EmptyState,
   IconButton,
   IconSwap,
+  LabelSwap,
   LinkButton,
   SectionHeader,
   SegmentedControl,
@@ -50,6 +51,7 @@ import { useCore } from '../../core/context.ts'
 import { useCategories, useItems, useListPlaceInWishlist, useMainList, useSharedList } from '../../core/data.ts'
 import { nudgeSyncRetry } from '../../core/core.ts'
 import { useNotify } from '../../core/notify.ts'
+import { useCopied } from '../../lib/copied.ts'
 import { requestPersistentStorage } from '../../core/storage.ts'
 import { AppScreen } from '../../layout/AppScreen.tsx'
 import { shareBaseUrl } from '../../lib/site-address.ts'
@@ -311,19 +313,15 @@ function ShareLinkBox({
 }) {
   const notify = useNotify()
   const canShare = canShareSheet()
-  const [copied, setCopied] = useState(0)
+  const [copied, markCopied] = useCopied()
   const inputId = `${testId}-input`
-  useEffect(() => {
-    if (!copied) return
-    const id = window.setTimeout(() => setCopied(0), 2000)
-    return () => window.clearTimeout(id)
-  }, [copied])
 
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(link)
-      setCopied((n) => n + 1)
-      notify('Link copied. Send it to your friends.')
+      markCopied()
+      // The button itself turns into a check; the words are for screen readers.
+      notify('Link copied. Send it to your friends.', { quiet: true })
     } catch {
       document.querySelector<HTMLInputElement>(`#${inputId}`)?.select()
       notify('Select the link and copy it.')
@@ -351,7 +349,7 @@ function ShareLinkBox({
           // The visible text leads the name; "Copied" stands alone while it shows.
           aria-label={copied ? undefined : buttonName('Copy', label)}
         >
-          {copied ? 'Copied' : 'Copy link'}
+          <LabelSwap from="Copy link" to="Copied" swapped={copied > 0} />
         </Button>
         {canShare ? (
           <Button variant="secondary" size="md" fullWidth icon={<Share2 />} onClick={() => void share()} aria-label={buttonName('Share', label)}>
@@ -461,7 +459,13 @@ function useEditorActions(list: SharedList, ensure?: () => Promise<SharedList>) 
     setSummary(summariseSync([r]))
     void requestPersistentStorage()
     if (!r.ok) nudgeSyncRetry()
-    const text = r.ok ? 'Shared. Copy the link and send it.' : 'Not shared yet. Hippo keeps trying.'
+    if (r.ok) {
+      // The banner that opens under the button says it was sent; the toast does not say it again.
+      if (before) notify(before)
+      notify('Shared. Copy the link and send it.', { quiet: true })
+      return
+    }
+    const text = 'Not shared yet. Hippo keeps trying.'
     notify(before ? `${before} ${text}` : text)
   }
 
@@ -469,7 +473,7 @@ function useEditorActions(list: SharedList, ensure?: () => Promise<SharedList>) 
     run('retry', async () => {
       const r = await syncList(core, target)
       setSummary(summariseSync([r]))
-      if (r.ok) notify('Shared. Copy the link and send it.')
+      if (r.ok) notify('Shared. Copy the link and send it.', { quiet: true })
       else {
         nudgeSyncRetry()
         notify('Still not shared. Hippo keeps trying.')

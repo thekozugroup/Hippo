@@ -8,14 +8,29 @@
   flex: 1;
   min-width: 0;
   margin-inline-end: 0;
-  padding-inline-end: var(--sp-5);
-  /* Chips fade out before the control instead of being cut by it. */
-  -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--sp-5));
-  mask-image: linear-gradient(to left, transparent, #000 var(--sp-5));
+  padding-inline-end: var(--sp-8);
+  /* Chips fade out before the control instead of being cut by it: a long, soft edge, so the next
+     chip reads as "more this way" and not as a clipped shape. */
+  -webkit-mask-image: linear-gradient(to left, transparent var(--sp-1), #000 var(--sp-8));
+  mask-image: linear-gradient(to left, transparent var(--sp-1), #000 var(--sp-8));
 }
 .wishlist-bar > .app-chips:dir(rtl) {
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--sp-5));
-  mask-image: linear-gradient(to right, transparent, #000 var(--sp-5));
+  -webkit-mask-image: linear-gradient(to right, transparent var(--sp-1), #000 var(--sp-8));
+  mask-image: linear-gradient(to right, transparent var(--sp-1), #000 var(--sp-8));
+}
+/* Two sets of chips in the one row: the choices that are on, then the categories. */
+.wishlist-bar__group {
+  display: flex;
+  gap: var(--sp-2);
+}
+.wishlist-bar__group > * {
+  flex: none;
+}
+/* A choice that is on and comes off with a press: an outline with a cross, unlike a category
+   (filled) and unlike the selected category (blue), so the row never reads as two selections. */
+.chip.wishlist-choice {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text) 45%, transparent);
 }
 .wishlist-view {
   position: relative;
@@ -100,5 +115,10 @@
     overflow: visible;
     -webkit-mask-image: none;
     mask-image: none;
+  }
+  .wishlist-bar > .app-chips > .wishlist-bar__group {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    min-width: 0;
   }
 }

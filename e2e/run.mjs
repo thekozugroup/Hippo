@@ -21,6 +21,7 @@ import './combined.test.mjs'
 import './owner.test.mjs'
 import './scroll.test.mjs'
 import './highlights.test.mjs'
+import './motion.test.mjs'
 
 if (!existsSync(ROOT + 'dist/index.html')) {
   console.error('dist/ is missing: run `npm run build` first (npm run test:e2e does this).')

@@ -1,5 +1,5 @@
 import { resolveItemState, type ClaimPayload, type ItemPayload, type ResolveClaim } from '../../../core/index.ts'
-import { claimResultMessage, coveredPercent, fundingProgress, localResultMessage, OFFLINE_SAVED_NOTE, orderHighlights, todayIso } from './giverText.ts'
+import { claimResultMessage, coveredPercent, fundingProgress, localResultMessage, offlineSavedMessage, orderHighlights, unavailableMessage, todayIso } from './giverText.ts'
 
 const T = Date.UTC(2026, 10, 1)
 const OTHER = 'b'.repeat(64)
@@ -103,7 +103,8 @@ describe('claimResultMessage', () => {
       'Someone else got there first, so yours does not count. You can take it back.',
     )
     expect(claimResultMessage([{ claim, result: ok, outcome: { kind: 'rejected', reason: 'future' } }], 'Thank you!')).toBe("Others cannot see this: fix this device's clock and try again.")
-    expect(claimResultMessage([{ claim, result: { ok: false, relays: [] }, outcome: { kind: 'counted' } }], 'Thank you!')).toBe(OFFLINE_SAVED_NOTE)
+    // Sending is said apart from what the action means, so a slow answer never takes back the success.
+    expect(claimResultMessage([{ claim, result: { ok: false, relays: [] }, outcome: { kind: 'counted' } }], 'Thank you!')).toBe('Thank you!')
   })
 })
 
@@ -124,10 +125,22 @@ describe('localResultMessage', () => {
     expect(localResultMessage({ kind: 'not-counted', reason: 'unavailable' }, 'Thank you!', true)).toBe('This wish is no longer on the list, so it does not count.')
   })
 
-  it('returns the offline note when offline, whatever the outcome', () => {
-    expect(localResultMessage({ kind: 'counted' }, 'Thank you!', false)).toBe(OFFLINE_SAVED_NOTE)
-    expect(localResultMessage({ kind: 'rejected', reason: 'future' }, 'Thank you!', false)).toBe(OFFLINE_SAVED_NOTE)
-    expect(localResultMessage({ kind: 'not-counted', reason: 'taken' }, 'Thank you!', false)).toBe(OFFLINE_SAVED_NOTE)
+  it('offline: success says it is saved here and sent later; a problem is still said as it is', () => {
+    expect(localResultMessage({ kind: 'counted' }, 'You are getting Socks.', false)).toBe('You are getting Socks. Saved on this device and sent when you are back online.')
+    expect(offlineSavedMessage('You are getting Socks.')).toBe('You are getting Socks. Saved on this device and sent when you are back online.')
+    expect(localResultMessage({ kind: 'rejected', reason: 'future' }, 'Thank you!', false)).toBe("Others cannot see this: fix this device's clock and try again.")
+    expect(localResultMessage({ kind: 'not-counted', reason: 'taken' }, 'Thank you!', false)).toBe('Someone else got there first, so yours does not count. You can take it back.')
+  })
+})
+
+describe('unavailableMessage', () => {
+  const view = (remainingQuantity: number, pledgeCount = 0) =>
+    ({ item: { title: 'Desk lamp' }, state: { remainingQuantity, pledgeCount } }) as unknown as Parameters<typeof unavailableMessage>[2]
+  it('names what changed and points to the other wishes', () => {
+    expect(unavailableMessage('Desk lamp', 'claim', view(0))).toBe('Someone else is getting Desk lamp. Pick another wish.')
+    expect(unavailableMessage('Desk lamp', 'claim', view(1))).toBe('Someone else got some of Desk lamp. 1 still wanted.')
+    expect(unavailableMessage('Desk lamp', 'cover', view(0, 2))).toBe('Desk lamp is already covered. Pick another wish.')
+    expect(unavailableMessage('Desk lamp', 'pledge', undefined)).toBe('Desk lamp is no longer on the list. Pick another wish.')
   })
 })
 

@@ -34,9 +34,14 @@
   gap: var(--sp-3);
   align-items: flex-start;
 }
+/* The field takes the room; the button keeps its own width beside it. Under large text, where the
+   field would fall below 10rem, the button moves to a line of its own. */
 .item-form__newcat > :first-child {
-  flex: 1 1 6rem;
+  flex: 1 1 10rem;
   min-width: 0;
+}
+.item-form__newcat > .btn {
+  flex: none;
 }
 .item-form__newcat > .btn {
   /* Beside the field: lined up with the 56px field's middle. Under it (large text): on its own line. */

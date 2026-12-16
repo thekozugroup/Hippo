@@ -1,0 +1,184 @@
+import type { ClaimActionResult, ClaimOutcome, ClaimPayload } from '../../../core/index.ts'
+import { claimFeedback, createSentWatch } from './claimFeedback.ts'
+import { SENT_NOTE } from './giverText.ts'
+
+const OK = 'You are getting Wool socks.'
+const claim: ClaimPayload = { v: 1, id: 'c1', itemId: 'i1', kind: 'full', status: 'reserved', createdAt: 1, updatedAt: 1 }
+const counted: ClaimOutcome = { kind: 'counted' }
+const taken: ClaimOutcome = { kind: 'not-counted', reason: 'taken' }
+const TAKEN = 'Someone else got there first, so yours does not count. You can take it back.'
+
+function result(ok: boolean, outcome: ClaimOutcome = counted, c: ClaimPayload = claim): ClaimActionResult {
+  return { claim: c, result: { ok, relays: [{ relay: 'r', ok }] }, outcome }
+}
+
+/** A screen's worth of feedback: every message shown, in order, and a sent watch over `pending`. */
+function harness(options: { online?: boolean; afterError?: string } = {}) {
+  const shown: string[] = []
+  const firsts: { message: string; counted: boolean }[] = []
+  let pending: string[] = []
+  const watch = createSentWatch(
+    () => pending,
+    (m) => shown.push(m),
+  )
+  const fb = claimFeedback({
+    ok: OK,
+    ...(options.afterError ? { afterError: options.afterError } : {}),
+    online: () => options.online ?? true,
+    sent: watch,
+    notify: (m) => shown.push(m),
+    first: (message, c) => {
+      firsts.push({ message, counted: c })
+      shown.push(message)
+    },
+  })
+  return {
+    fb,
+    shown,
+    firsts,
+    watch,
+    setPending: (ids: string[]) => {
+      pending = ids
+      watch.check()
+    },
+  }
+}
+
+describe('claimFeedback: one message unless something changed', () => {
+  it('says the success once when the local and the final judgement agree', () => {
+    const h = harness()
+    h.fb.local({ claim, outcome: counted })
+    h.fb.finish([result(true)])
+    expect(h.shown).toEqual([OK])
+    expect(h.firsts).toEqual([{ message: OK, counted: true }])
+  })
+
+  it('adds a second message only when the final judgement differs', () => {
+    const h = harness()
+    h.fb.local({ claim, outcome: counted })
+    h.fb.finish([result(true, taken)])
+    expect(h.shown).toEqual([OK, TAKEN])
+  })
+
+  it('a problem found here is said first and not repeated', () => {
+    const h = harness()
+    h.fb.local({ claim, outcome: taken })
+    h.fb.finish([result(true, taken)])
+    expect(h.shown).toEqual([TAKEN])
+    expect(h.firsts[0]!.counted).toBe(false)
+  })
+})
+
+describe('claimFeedback: sending', () => {
+  it('online, the send fails: the success stands with no second message (the screen shows what waits), then "Sent." once', () => {
+    const h = harness()
+    h.setPending(['c1'])
+    h.fb.local({ claim, outcome: counted })
+    h.fb.finish([result(false)])
+    expect(h.shown).toEqual([OK])
+    h.setPending(['c1'])
+    h.setPending([])
+    h.setPending([])
+    expect(h.shown).toEqual([OK, SENT_NOTE])
+  })
+
+  it('offline: says it is saved here and sent later, then "Sent." once when it goes out', () => {
+    const h = harness({ online: false })
+    h.setPending(['c1'])
+    h.fb.local({ claim, outcome: counted })
+    expect(h.shown).toEqual([`${OK} Saved on this device and sent when you are back online.`])
+    // The send fails: nothing new to say, it was already said.
+    h.fb.finish([result(false)])
+    expect(h.shown).toHaveLength(1)
+    h.setPending([])
+    expect(h.shown.at(-1)).toBe(SENT_NOTE)
+    expect(h.shown.filter((m) => m === SENT_NOTE)).toHaveLength(1)
+  })
+
+  it('offline, but the send went through after all: "Sent." exactly once, whichever comes first', () => {
+    // The session reports the claim sent before the action's own answer arrives.
+    const a = harness({ online: false })
+    a.setPending(['c1'])
+    a.fb.local({ claim, outcome: counted })
+    a.setPending([])
+    a.fb.finish([result(true)])
+    expect(a.shown.filter((m) => m === SENT_NOTE)).toHaveLength(1)
+    // The action's answer comes first.
+    const b = harness({ online: false })
+    b.setPending(['c1'])
+    b.fb.local({ claim, outcome: counted })
+    b.fb.finish([result(true)])
+    b.setPending([])
+    expect(b.shown.filter((m) => m === SENT_NOTE)).toHaveLength(1)
+    expect(b.shown).toHaveLength(2)
+  })
+
+  it('a failed send that went out meanwhile (a retry) is not reported as not sent', () => {
+    const h = harness()
+    h.setPending([])
+    h.fb.local({ claim, outcome: counted })
+    h.fb.finish([result(false)])
+    expect(h.shown).toEqual([OK])
+  })
+
+  it('"Sent." waits until every gift reported as not sent has gone out', () => {
+    const other: ClaimPayload = { ...claim, id: 'c2' }
+    const shown: string[] = []
+    let pending = ['c1', 'c2']
+    const watch = createSentWatch(
+      () => pending,
+      (m) => shown.push(m),
+    )
+    expect(watch.watch(['c1'])).toBe(true)
+    expect(watch.watch([other.id])).toBe(true)
+    pending = ['c2']
+    watch.check()
+    expect(shown).toEqual([])
+    pending = []
+    watch.check()
+    watch.check()
+    expect(shown).toEqual([SENT_NOTE])
+  })
+})
+
+describe('claimFeedback: errors', () => {
+  it('before anything was said, the caller shows the error', () => {
+    const h = harness()
+    expect(h.fb.failed(new Error('x'))).toBe(false)
+    expect(h.shown).toEqual([])
+  })
+
+  it('after the success was said, no error contradicts it', () => {
+    const h = harness()
+    h.fb.local({ claim, outcome: counted })
+    expect(h.fb.failed(new Error('storage'))).toBe(true)
+    expect(h.shown).toEqual([OK])
+  })
+
+  it('after the first message, says only what did not happen when there is such a thing', () => {
+    const h = harness({ afterError: 'Your earlier gifts still show your old name. Please try again.' })
+    h.fb.saved()
+    expect(h.fb.failed(new Error('storage'))).toBe(true)
+    expect(h.shown).toEqual([OK, 'Your earlier gifts still show your old name. Please try again.'])
+  })
+})
+
+describe('claimFeedback: an action judged only at the end (a nickname)', () => {
+  it('says the saved message once, and "Sent." once republishing has gone through after failing', () => {
+    const h = harness()
+    h.setPending(['c1'])
+    h.fb.saved()
+    h.fb.finish([result(false)])
+    expect(h.shown).toEqual([OK])
+    h.setPending([])
+    expect(h.shown).toEqual([OK, SENT_NOTE])
+  })
+
+  it('says nothing more when there was nothing to send', () => {
+    const h = harness()
+    h.fb.saved()
+    h.fb.finish([])
+    expect(h.shown).toEqual([OK])
+  })
+})
+

@@ -5,15 +5,9 @@ import { markSeen, type SharedList } from '../../core/index.ts'
 import { useCore } from '../core/context.ts'
 import { CHECKLIST_WISHES, type ChecklistTask } from '../core/onboarding.ts'
 import { installTaskName, type InstallGuide } from '../pwa/guide.ts'
+import { seen } from './setup-seen.ts'
 
 const InstallSheet = lazy(() => import('../pwa/InstallSheet.tsx'))
-
-/**
- * Tasks already seen as done in this visit to the app. A task is confirmed once, when it is first
- * found done after that (it was finished on another screen): Home is opened many times, and a tick
- * that plays on every visit would say nothing. Null until the checklist first shows.
- */
-const seen: { done: Set<string> | null } = { done: null }
 
 /**
  * "Get set up" on Home after first-run setup: tasks that track real state (Hippo installed where
@@ -39,20 +33,21 @@ export function SetupChecklist({
   // null until first opened, so the sheet's code loads on first use and then stays mounted (focus returns to the row on close).
   const [sheet, setSheet] = useState<boolean | null>(null)
   const done = tasks.filter((t) => t.done).length
-  // Ticks that play nothing: what was already seen as done (null until the tasks' state is known,
-  // and until then every tick is still, so a state that is still loading never reads as news).
-  const [quiet, setQuiet] = useState<Set<string> | null>(null)
+  // The ticks that play: tasks found done now that this visit to the app has seen undone. Kept for
+  // as long as the checklist is on screen, so a tick that has started is never cut short. Nothing
+  // counts while the tasks' state is still loading: a state that arrives late is not news.
+  const [plays, setPlays] = useState<ReadonlySet<string>>(() => new Set())
   const doneKey = tasks.filter((t) => t.done).map((t) => t.id).join(' ')
-  if (settled && quiet === null) {
-    const ids = doneKey ? doneKey.split(' ') : []
-    const before = seen.done
-    setQuiet(new Set(before ? ids.filter((id) => before.has(id)) : ids))
+  const openKey = tasks.filter((t) => !t.done).map((t) => t.id).join(' ')
+  if (settled) {
+    const fresh = (doneKey ? doneKey.split(' ') : []).filter((id) => seen.open.has(id) && !plays.has(id))
+    if (fresh.length > 0) setPlays(new Set([...plays, ...fresh]))
   }
   useEffect(() => {
     if (!settled) return
-    seen.done ??= new Set()
-    for (const id of doneKey ? doneKey.split(' ') : []) seen.done.add(id)
-  }, [doneKey, settled])
+    for (const id of openKey ? openKey.split(' ') : []) seen.open.add(id)
+    for (const id of doneKey ? doneKey.split(' ') : []) seen.open.delete(id)
+  }, [doneKey, openKey, settled])
   const draft = lists.find((l) => l.status !== 'published')
   const text: Record<ChecklistTask['id'], { title: string; secondary?: string; href?: string }> = {
     install: install?.openHref
@@ -83,7 +78,7 @@ export function SetupChecklist({
               {...(t.done ? {} : d.href ? { href: d.href } : { onClick: () => setSheet(true) })}
               leading={
                 <span className={t.done ? 'setup-task__icon is-done' : 'setup-task__icon'} aria-hidden="true">
-                  {t.done ? <SuccessCheck ring still={quiet === null || quiet.has(t.id)} /> : <Circle />}
+                  {t.done ? <SuccessCheck ring still={!plays.has(t.id)} /> : <Circle />}
                 </span>
               }
               title={

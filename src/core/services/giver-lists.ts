@@ -117,8 +117,10 @@ export type OnLocalClaim = (local: { claim: ClaimPayload; outcome: ClaimOutcome 
 export interface GiverSessionOptions {
   /** Time to wait for relays before showing 'offline'. */
   eoseTimeoutMs?: number
-  /** Delay between reconnection attempts while offline. */
+  /** Delay between reconnection attempts while offline, and the longest wait between retries of unsent claims. */
   retryMs?: number
+  /** The first retry of an unsent claim; each later one waits twice as long, up to `retryMs`. */
+  firstRetryMs?: number
 }
 
 /** Giver filter: owner events and all claims for the topic (PROTOCOL.md section 7). */
@@ -143,6 +145,7 @@ export class GiverListSession {
   private readonly unsent = new Set<string>()
   private readonly eoseTimeoutMs: number
   private readonly retryMs: number
+  private readonly firstRetryMs: number
   private connection: 'loading' | 'live' | 'offline' = 'loading'
   private unsubscribe: Unsubscribe | null = null
   private timers = new Set<ReturnType<typeof setTimeout>>()
@@ -151,7 +154,11 @@ export class GiverListSession {
   private stopped = false
   private startPromise: Promise<void> | null = null
   private retryScheduled = false
+  /** Scheduled retries since my claims last all reached a relay (the first ones come sooner). */
+  private retryAttempt = 0
+  private retrying = false
   private unwatchClock: (() => void) | null = null
+  private unwatchOnline: (() => void) | null = null
   private judgedOffset: number | undefined
 
   constructor(deps: CoreDeps, guest: GuestList, options: GiverSessionOptions = {}) {
@@ -171,6 +178,7 @@ export class GiverListSession {
     this.transport = deps.transports(guest.relays)
     this.eoseTimeoutMs = options.eoseTimeoutMs ?? 8000
     this.retryMs = options.retryMs ?? 15000
+    this.firstRetryMs = options.firstRetryMs ?? 2000
     this.snapshot = this.buildView()
   }
 
@@ -192,6 +200,7 @@ export class GiverListSession {
       await this.deps.clockSync?.ready().catch(() => undefined)
       if (this.stopped) return
       this.watchClock()
+      this.watchOnline()
       const now = this.deps.now()
       const rows = []
       for (const r of await getCachedEvents(this.deps.db, this.topic)) {
@@ -219,6 +228,8 @@ export class GiverListSession {
     this.stopped = true
     this.unwatchClock?.()
     this.unwatchClock = null
+    this.unwatchOnline?.()
+    this.unwatchOnline = null
     this.unsubscribe?.()
     this.unsubscribe = null
     for (const t of this.timers) clearTimeout(t)
@@ -278,22 +289,55 @@ export class GiverListSession {
   }
 
   /**
-   * While some of my claims have not reached a relay, retries them every
-   * `retryMs` for as long as the list is open (in addition to the retry on
-   * reconnecting).
+   * While some of my claims have not reached a relay, retries them for as long as the list is
+   * open (in addition to the retry on reconnecting): soon at first, since a sync server that
+   * blinked is usually back within seconds, then every `retryMs`.
    */
   private scheduleRetry(): void {
     if (this.retryScheduled || this.stopped) return
     this.retryScheduled = true
-    this.later(this.retryMs, () => {
+    const delay = Math.min(this.retryMs, this.firstRetryMs * 2 ** this.retryAttempt)
+    this.retryAttempt++
+    this.later(delay, () => {
       this.retryScheduled = false
-      if (this.pending.size === 0) return
-      void this.repair()
-        .catch(() => undefined)
-        .finally(() => {
-          if (this.pending.size > 0) this.scheduleRetry()
-        })
+      if (this.pending.size === 0) {
+        this.retryAttempt = 0
+        return
+      }
+      this.retryPending()
     })
+  }
+
+  /** Sends my claims that no relay has accepted yet, unless that is already going on. */
+  private retryPending(): void {
+    if (this.retrying || this.stopped) return
+    this.retrying = true
+    void this.repair()
+      .catch(() => undefined)
+      .finally(() => {
+        this.retrying = false
+        if (this.pending.size === 0) this.retryAttempt = 0
+        else this.scheduleRetry()
+      })
+  }
+
+  /**
+   * When the browser reports it is back online, what waits is sent at once instead of at the
+   * next retry: a list that was never reached connects again, and my unsent claims go out.
+   */
+  private watchOnline(): void {
+    const target = globalThis as { addEventListener?: (type: string, fn: () => void) => void; removeEventListener?: (type: string, fn: () => void) => void }
+    if (typeof target.addEventListener !== 'function') return
+    const onOnline = () => {
+      if (this.stopped) return
+      if (this.connection === 'offline') this.retryNow()
+      else if (this.pending.size > 0) {
+        this.retryAttempt = 0
+        this.retryPending()
+      }
+    }
+    target.addEventListener('online', onOnline)
+    this.unwatchOnline = () => target.removeEventListener?.('online', onOnline)
   }
 
   /** "Try again": asks the relays again now instead of waiting for the next retry. */
@@ -440,39 +484,60 @@ export class GiverListSession {
    * slot no relay has accepted yet; edits of such a claim stay `unsent`.
    */
   private async publishClaim(payload: ClaimPayload, fresh = false, onLocal?: OnLocalClaim): Promise<ClaimActionResult> {
-    return serialize(`${this.deps.db.name}:claim:${payload.id}`, async () => {
-      const d = claimSlot(this.topic, payload.id)
+    const key = `${this.deps.db.name}:claim:${payload.id}`
+    const d = claimSlot(this.topic, payload.id)
+    // One version of a claim is signed and saved at a time, so each gets a later `created_at`
+    // than the one before. Sending is not part of that turn: a second change to the same claim
+    // (bought, straight after getting it) is saved and answered while the first is still on its way.
+    const { event, local } = await serialize(key, async () => {
       const prev = await getCachedEvent(this.deps.db, this.topic, d)
       const current = this.state.get(d)
       const previousCreatedAt = Math.max(prev?.event.created_at ?? -1, current?.event.created_at ?? -1)
-      const event = buildClaimEvent(payload, this.keys.claimsKey, {
+      const signed = buildClaimEvent(payload, this.keys.claimsKey, {
         topic: this.topic,
         secretKey: this.guest.guestSecretKey,
         createdAt: nextCreatedAt(this.deps.now(), previousCreatedAt < 0 ? undefined : previousCreatedAt),
       })
       const unsent = fresh || prev?.unsent === true || (current !== undefined && this.unsent.has(current.event.id))
-      await cacheIfNewer(this.deps.db, this.topic, d, event, { pending: true, unsent })
-      this.pending.add(event.id)
-      if (unsent) this.unsent.add(event.id)
-      this.state.ingest(event)
+      await cacheIfNewer(this.deps.db, this.topic, d, signed, { pending: true, unsent })
+      this.pending.add(signed.id)
+      if (unsent) this.unsent.add(signed.id)
+      this.state.ingest(signed)
       this.rememberTitles()
       this.emit()
-      try {
-        onLocal?.({ claim: payload, outcome: this.judge(event, payload) })
-      } catch {
-        // A failing listener never stops the claim from being sent.
-      }
-      const result = await this.transport.publish(event)
-      if (result.ok) {
-        this.pending.delete(event.id)
-        this.unsent.delete(event.id)
-        await cacheIfNewer(this.deps.db, this.topic, d, event)
-        this.emit()
-      } else {
-        this.scheduleRetry()
-      }
-      return { claim: payload, result, outcome: this.judge(event, payload) }
+      return { event: signed, local: this.judge(signed, payload) }
     })
+    try {
+      onLocal?.({ claim: payload, outcome: local })
+    } catch {
+      // A failing listener never stops the claim from being sent.
+    }
+    const result = await this.transport.publish(event)
+    const current = this.state.get(d)
+    if (current?.event.id !== event.id) {
+      // A later version of this claim took this one's place while it was being sent. This one is
+      // finished whatever the relays said: nothing waits for it and nothing retries it (the later
+      // version has its own send). Judged again it would read as out of date, which says nothing
+      // about the action, so what held when it was saved stands.
+      this.pending.delete(event.id)
+      this.unsent.delete(event.id)
+      if (result.ok && current && this.unsent.delete(current.event.id)) {
+        // The slot has reached a relay with its first date, so the later version is an edit and
+        // not a first send: a retry sends it as it is, without a new date.
+        await cacheIfNewer(this.deps.db, this.topic, d, current.event, { pending: this.pending.has(current.event.id) })
+      }
+      this.emit()
+      return { claim: payload, result, outcome: local }
+    }
+    if (result.ok) {
+      this.pending.delete(event.id)
+      this.unsent.delete(event.id)
+      await cacheIfNewer(this.deps.db, this.topic, d, event)
+      this.emit()
+    } else {
+      this.scheduleRetry()
+    }
+    return { claim: payload, result, outcome: this.judge(event, payload) }
   }
 
   /**

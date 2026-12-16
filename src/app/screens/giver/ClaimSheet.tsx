@@ -1,9 +1,10 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { BottomSheet, Button, Checkbox, MoneyField, TextField, Thumb } from '../../../ui/index.ts'
-import { LIMITS, type ClaimActionResult, type ClaimRow, type GiverItemView, type GiverListSession, type OnLocalClaim } from '../../../core/index.ts'
+import { isHippoError, LIMITS, type ClaimRow, type GiverItemView, type GiverListSession } from '../../../core/index.ts'
 import { useNotify } from '../../core/notify.ts'
 import { moneyInputValue, moneyText, parseMoneyInput, priceExample, safeUrl } from '../../lib/format.ts'
-import { actionErrorMessage, claimResultMessage, isCounted, localResultMessage } from './giverText.ts'
+import { actionErrorMessage, unavailableMessage } from './giverText.ts'
+import { claimFeedback, type ClaimFeedback, type ClaimFeedbackOptions, type SentWatch } from './claimFeedback.ts'
 import { haptic } from '../../native/index.ts'
 
 export type SheetRequest =
@@ -31,6 +32,9 @@ function sheetTitle(r: SheetRequest): string {
   }
 }
 
+/** What taking a gift back does, in the sheet and in the message after it (one tense in both). */
+const OPEN_AGAIN = 'Others will see it as open again.'
+
 function sheetDescription(r: SheetRequest): string {
   switch (r.mode) {
     case 'claim':
@@ -39,13 +43,13 @@ function sheetDescription(r: SheetRequest): string {
     case 'edit':
       return r.view.item.title
     case 'withdraw':
-      return `${r.title}. Others will see it as open again.`
+      return `${r.title}. ${OPEN_AGAIN}`
     case 'nickname':
       return 'Friends with the link see it next to your gifts.'
   }
 }
 
-function Body({ request, session, onDone }: { request: SheetRequest; session: GiverListSession; onDone: (succeeded: boolean) => void }) {
+function Body({ request, session, sent, onDone }: { request: SheetRequest; session: GiverListSession; sent: SentWatch; onDone: (succeeded: boolean) => void }) {
   const notify = useNotify()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>()
@@ -62,34 +66,29 @@ function Body({ request, session, onDone }: { request: SheetRequest; session: Gi
   const [nickname, setNickname] = useState(request.mode === 'nickname' ? (request.current ?? '') : '')
   const [applyExisting, setApplyExisting] = useState(true)
 
-  // A gift marked (Android app only): a light tap once other devices will count it.
+  // A gift marked (Android app only): a light tap as soon as this device judges that other devices will count it.
   const counts = request.mode === 'claim' || request.mode === 'pledge' || request.mode === 'cover'
-  // What the giver was told when the action was saved and judged on this device. From then on
-  // the sheet is closed and sending goes on behind it, so nobody waits on a slow sync server.
-  const told = useRef<string | null>(null)
-  const tell = (message: string, counted: boolean) => {
-    told.current = message
-    onDone(true)
-    notify(message)
-    if (counts && counted) haptic('confirm')
-  }
-  const local =
-    (ok: string): OnLocalClaim =>
-    ({ outcome }) => {
-      const offline = typeof navigator !== 'undefined' && navigator.onLine === false
-      tell(localResultMessage(outcome, ok, !offline), !offline && outcome.kind === 'counted')
-    }
-  // Sending has ended. Say so only when it changes what the giver was told.
-  const finish = (results: ClaimActionResult[], ok: string) => {
-    const message = claimResultMessage(results, ok)
-    if (told.current === null) tell(message, isCounted(results))
-    else if (message !== told.current) notify(message)
-  }
+  // What the giver is told, and when (claimFeedback.ts). The first message closes the sheet: the
+  // action is saved and judged on this device, and sending goes on behind it, so nobody waits on
+  // a slow sync server.
+  const feedback = (ok: string, more: Partial<Pick<ClaimFeedbackOptions, 'offline' | 'afterError'>> = {}): ClaimFeedback =>
+    claimFeedback({
+      ok,
+      ...more,
+      notify,
+      sent,
+      first: (message, counted) => {
+        onDone(true)
+        notify(message)
+        if (counts && counted) haptic('confirm')
+      },
+    })
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (busy) return
     setError(undefined)
+    let fb: ClaimFeedback | null = null
     try {
       setBusy(true)
       const title = view?.item.title ?? ''
@@ -100,8 +99,8 @@ function Body({ request, session, onDone }: { request: SheetRequest; session: Gi
             setError(`Choose a number from 1 to ${maxQty}.`)
             break
           }
-          const ok = `You are getting ${title}.`
-          finish([await session.claim(request.view.item.id, q, local(ok))], ok)
+          fb = feedback(`You are getting ${title}.`)
+          fb.finish([await session.claim(request.view.item.id, q, fb.local)])
           break
         }
         case 'pledge': {
@@ -111,13 +110,13 @@ function Body({ request, session, onDone }: { request: SheetRequest; session: Gi
             setError(`Enter an amount like ${priceExample(price.currency)}.`)
             break
           }
-          const ok = `You chipped in ${moneyText(m)}.`
-          finish([await session.pledge(request.view.item.id, m.amount, local(ok))], ok)
+          fb = feedback(`You chipped in ${moneyText(m)}.`)
+          fb.finish([await session.pledge(request.view.item.id, m.amount, fb.local)])
           break
         }
         case 'cover': {
-          const ok = `${title} is now covered.`
-          finish([await session.coverTheRest(request.view.item.id, local(ok))], ok)
+          fb = feedback(`${title} is now covered.`)
+          fb.finish([await session.coverTheRest(request.view.item.id, fb.local)])
           break
         }
         case 'edit': {
@@ -127,7 +126,8 @@ function Body({ request, session, onDone }: { request: SheetRequest; session: Gi
               setError(`Choose a number from 1 to ${maxQty}.`)
               break
             }
-            finish([await session.updateClaim(request.row.claimId, { quantity: q }, local('Updated.'))], 'Updated.')
+            fb = feedback('Updated.')
+            fb.finish([await session.updateClaim(request.row.claimId, { quantity: q }, fb.local)])
           } else {
             const currency = request.row.amount?.currency ?? price?.currency
             const m = currency ? parseMoneyInput(amount, currency) : undefined
@@ -139,27 +139,37 @@ function Body({ request, session, onDone }: { request: SheetRequest; session: Gi
               setError(`Contributions are closed: you can only lower yours (up to ${moneyText(pledgeCap)}).`)
               break
             }
-            const ok = `Updated to ${moneyText(m)}.`
-            finish([await session.updateClaim(request.row.claimId, { amount: m.amount }, local(ok))], ok)
+            fb = feedback(`Updated to ${moneyText(m)}.`)
+            fb.finish([await session.updateClaim(request.row.claimId, { amount: m.amount }, fb.local)])
           }
           break
         }
         case 'withdraw': {
-          const ok = 'Taken back. Others see it as open again.'
-          finish([await session.withdraw(request.claimId, local(ok))], ok)
+          fb = feedback(`Taken back. ${OPEN_AGAIN}`, { offline: 'Taken back on this device. Others will see it as open again once you are back online.' })
+          fb.finish([await session.withdraw(request.claimId, fb.local)])
           break
         }
         case 'nickname': {
           const n = nickname.trim()
-          const ok = n ? `Friends now see you as ${n}.` : 'Friends now see you as Someone.'
-          finish(await session.setNickname(n || undefined, { applyToExisting: applyExisting, onSaved: () => tell(ok, false) }), ok)
+          const f = (fb = feedback(n ? `Friends now see you as ${n}.` : 'Friends now see you as Someone.', {
+            afterError: 'Your earlier gifts still show your old name. Please try again.',
+          }))
+          f.finish(await session.setNickname(n || undefined, { applyToExisting: applyExisting, onSaved: f.saved }))
           break
         }
       }
     } catch (err) {
-      // Once the sheet has closed there is no form to show the problem in.
-      if (told.current === null) setError(actionErrorMessage(err))
-      else notify(actionErrorMessage(err))
+      if (fb?.failed(err)) return
+      if (view && isHippoError(err, 'item-unavailable') && (request.mode === 'claim' || request.mode === 'pledge' || request.mode === 'cover')) {
+        // Someone else got there first, or the wish left the list. The form cannot help any more:
+        // close it, so the card behind shows what is true now, and say what changed.
+        const now = session.getSnapshot().items.find((v) => v.item.id === view.item.id)
+        onDone(true)
+        notify(unavailableMessage(view.item.title, request.mode, now))
+        return
+      }
+      // Nothing was said yet, so the problem is shown in the form.
+      setError(actionErrorMessage(err))
     } finally {
       setBusy(false)
     }
@@ -266,11 +276,13 @@ function Body({ request, session, onDone }: { request: SheetRequest; session: Gi
 export interface ClaimSheetProps {
   request: SheetRequest | null
   session: GiverListSession
-  /** `succeeded` is true when the action was saved (the caller moves focus to the wish's card). */
+  /** Says "Sent." once gifts reported as not sent have gone out; it outlives the sheet. */
+  sent: SentWatch
+  /** `succeeded` is true when the action was saved or the wish is no longer open (the caller moves focus to the wish's card). */
   onClose: (succeeded: boolean) => void
 }
 
-export function ClaimSheet({ request, session, onClose }: ClaimSheetProps) {
+export function ClaimSheet({ request, session, sent, onClose }: ClaimSheetProps) {
   // Keep the last request so the title stays put while the sheet closes;
   // `n` remounts the form for every new request.
   const [track, setTrack] = useState<{ current: SheetRequest | null; shown: SheetRequest | null; n: number }>({ current: request, shown: request, n: 0 })
@@ -286,7 +298,7 @@ export function ClaimSheet({ request, session, onClose }: ClaimSheetProps) {
       // The wish's picture comes along from its card, so it is plain which wish the sheet is about.
       {...(shown && 'view' in shown ? { media: <Thumb name={shown.view.item.title} src={safeUrl(shown.view.item.imageUrl)} size="md" /> } : {})}
     >
-      {shown ? <Body key={track.n} request={shown} session={session} onDone={onClose} /> : null}
+      {shown ? <Body key={track.n} request={shown} session={session} sent={sent} onDone={onClose} /> : null}
     </BottomSheet>
   )
 }

@@ -52,7 +52,8 @@ test('fixes: after "Share list" with the keyboard, focus is on Copy link and the
     await page.waitForTimeout(100)
   }
   assert.ok(trail.every((t) => t.includes('Copy link')), trail.join(' | '))
-  await page.getByRole('status').filter({ hasText: 'Shared. Copy the link and send it.' }).first().waitFor()
+  // The banner under the button says the list was sent (no toast repeats it).
+  await page.getByText('Sent. Friends with the link can see it.').first().waitFor()
   state.fx.link = await page.getByRole('textbox', { name: 'Link on its own' }).inputValue()
   assertNoProblems(problems)
 })

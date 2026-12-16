@@ -256,6 +256,8 @@
   --hairline: light-dark(color-mix(in srgb, var(--slate-900) 9%, transparent), color-mix(in srgb, var(--slate-50) 10%, transparent));
   --control-border: light-dark(var(--slate-500), var(--slate-500)); /* 3:1 non-text boundary on surface and surface-2 */
   --accent: light-dark(var(--blue-600), var(--blue-300));
+  /* Accent text on a hover fill: the fill darkens the ground, so the text darkens with it (4.5:1 or better on every surface). */
+  --accent-strong: light-dark(var(--blue-700), var(--blue-300));
   --on-accent: light-dark(var(--white), var(--slate-950));
   --danger: light-dark(var(--rose-700), var(--rose-300));
   --success: light-dark(var(--emerald-700), var(--emerald-300));

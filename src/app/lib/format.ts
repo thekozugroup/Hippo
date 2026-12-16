@@ -1,12 +1,21 @@
 // Small pure helpers shared by the screens.
 
 import { currencyDigits, isSafeHttpUrl, parsePrice } from '../../core/index.ts'
-import type { Importance, Money, PublishResult, SharedList, SyncReport } from '../../core/index.ts'
+import type { Importance, ItemSort, Money, PublishResult, SharedList, SyncReport } from '../../core/index.ts'
 
 export const IMPORTANCE_LABEL: Record<Importance, string> = {
   nice: 'Nice to have',
   want: 'Want',
   love: 'Would love',
+}
+
+/** The orders a wishlist can be shown in, in the order they are offered. The first is the one the screen opens with. */
+export const SORT_LABEL: Record<ItemSort, string> = {
+  importance: 'Most wanted first',
+  newest: 'Newest first',
+  oldest: 'Oldest first',
+  'price-asc': 'Price: low to high',
+  'price-desc': 'Price: high to low',
 }
 
 export function importanceLevel(i: Importance): 1 | 2 | 3 {

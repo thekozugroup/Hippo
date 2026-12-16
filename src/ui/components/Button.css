@@ -164,13 +164,16 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* The spinner stands still, and it still waits: a quick action never shows it. The wait is a
+     delay, not movement, so it keeps its length here (base.css shortens every other animation). */
   .btn__spinner {
-    animation: none;
+    animation: btn-wait var(--delay-busy) step-end !important;
     border-top-color: color-mix(in srgb, currentColor 30%, transparent);
     border-inline-end-color: currentColor;
   }
+  /* The icon gives way to the spinner at the same moment, without the shrink and blur. */
   .btn__icon > :not(.btn__spinner) {
-    transition: none;
+    transform: none;
     filter: none;
   }
 }

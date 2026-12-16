@@ -110,7 +110,7 @@ export default function LinkScreen() {
         </p>
       ) : null}
       {state.kind === 'ready' || state.kind === 'saving' ? (
-        <section className="app-stack motion-unfold" aria-labelledby="link-ready">
+        <section className="app-stack motion-reveal" aria-labelledby="link-ready">
           <h2 id="link-ready" className="app-section-title">
             {signs ? 'Ready to sign in' : 'Ready to bring in'}
           </h2>

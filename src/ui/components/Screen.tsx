@@ -97,6 +97,17 @@ export function Screen({
   ...rest
 }: ScreenProps) {
   const { top, pinned } = usePinnedHero(!contained)
+  // Parts outside the screen (the app's messages) make room for the floating action. A flag on the
+  // root says it is there, so their styles need no `:has()` over the whole document.
+  const floating = Boolean(nav && fab) && !contained
+  useLayoutEffect(() => {
+    if (!floating) return
+    const root = document.documentElement
+    root.dataset.fab = ''
+    return () => {
+      delete root.dataset.fab
+    }
+  }, [floating])
   return (
     <div
       {...rest}

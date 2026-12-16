@@ -70,4 +70,11 @@
     border: 1px solid ButtonText;
     color: ButtonText;
   }
+  /* The gradient is dropped in this mode. The floating action still needs a face of its own, or
+     the content under it shows through. */
+  .icon-btn--primary {
+    background: ButtonFace;
+    border-width: 2px;
+    box-shadow: none;
+  }
 }

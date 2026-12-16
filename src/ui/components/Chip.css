@@ -49,6 +49,14 @@
   line-height: 1;
 }
 
+.chip__trailing {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  /* Closer to the label than two labels are to each other, and nearer the chip's edge. */
+  margin-inline: calc(-1 * var(--sp-1)) calc(-1 * var(--sp-2));
+}
+
 .chip--neutral {
   background: var(--surface-2);
   color: var(--text);

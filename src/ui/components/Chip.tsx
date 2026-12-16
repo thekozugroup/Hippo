@@ -7,6 +7,8 @@ interface ChipCommon {
   children: ReactNode
   /** Avatar or emoji shown before the label (decorative). */
   avatar?: ReactNode
+  /** Small icon after the label (decorative), for a chip whose press takes its choice off. */
+  trailing?: ReactNode
   /** `frost` sits on the hero, `neutral` on the sheet. */
   tone?: 'frost' | 'neutral'
 }
@@ -20,7 +22,7 @@ export type ChipProps = ChipCommon &
 
 /** Pill chip: static label, link, button, or selectable filter. Native props and `ref` reach the element. */
 export function Chip(props: ChipProps) {
-  const { children, avatar, tone = 'neutral', className, ...rest } = props
+  const { children, avatar, trailing, tone = 'neutral', className, ...rest } = props
   const interactive = Boolean(rest.href || rest.onClick || (!rest.href && rest.selected !== undefined))
   const cls = cx(
     'chip',
@@ -38,6 +40,11 @@ export function Chip(props: ChipProps) {
         </span>
       ) : null}
       <span className="chip__label">{children}</span>
+      {trailing ? (
+        <span className="chip__trailing" aria-hidden="true">
+          {trailing}
+        </span>
+      ) : null}
     </>
   )
   if (rest.href !== undefined) {

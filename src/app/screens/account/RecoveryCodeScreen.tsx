@@ -5,12 +5,13 @@
 import { useEffect, useState } from 'react'
 import { Copy, FileDown } from 'lucide-react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Button, IconSwap, SuccessCheck } from '../../../ui/index.ts'
+import { Button, IconSwap, LabelSwap, SuccessCheck } from '../../../ui/index.ts'
 import { accountSecret, accountSummary, ensureAccount, isAccountError, markRecoveryCodeSaved } from '../../../core/account/service.ts'
 import { recoveryWords } from '../../../core/account/recovery-code.ts'
 import { getRecoverySavedAt } from '../../../core/account/state.ts'
 import { useCore } from '../../core/context.ts'
 import { useNotify } from '../../core/notify.ts'
+import { useCopied } from '../../lib/copied.ts'
 import { startAccountSync } from '../../core/account.ts'
 import { AppScreen } from '../../layout/AppScreen.tsx'
 import { isNativeApp } from '../../native/platform.ts'
@@ -34,7 +35,7 @@ export default function RecoveryCodeScreen() {
   const notify = useNotify()
   const [words, setWords] = useState<string[] | null>(null)
   const [error, setError] = useState<string | undefined>()
-  const [copied, setCopied] = useState(false)
+  const [copied, markCopied] = useCopied()
   const [saving, setSaving] = useState(false)
   // The sentence about sending is true only while this device syncs.
   const syncing = useLiveQuery(async () => (await accountSummary(core.db)).phase === 'on', [core])
@@ -60,9 +61,9 @@ export default function RecoveryCodeScreen() {
     if (!words) return
     try {
       await navigator.clipboard.writeText(words.join(' '))
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 2000)
-      notify('Recovery code copied. Paste it somewhere private.')
+      markCopied()
+      // The button itself turns into a check; the words are for screen readers.
+      notify('Recovery code copied. Paste it somewhere private.', { quiet: true })
     } catch {
       notify('Copy did not work. Write the words down.')
     }
@@ -102,7 +103,7 @@ export default function RecoveryCodeScreen() {
       ) : null}
 
       {words ? (
-        <section className="app-stack motion-unfold" aria-labelledby="code-words">
+        <section className="app-stack motion-reveal" aria-labelledby="code-words">
           <h2 id="code-words" className="app-section-title">
             13 words, in this order
           </h2>
@@ -117,8 +118,8 @@ export default function RecoveryCodeScreen() {
             ))}
           </ol>
           <div className="app-row app-row--fill">
-            <Button variant="secondary" size="md" fullWidth icon={<IconSwap from={<Copy />} to={<SuccessCheck />} swapped={copied} />} onClick={() => void copy()}>
-              {copied ? 'Copied' : 'Copy code'}
+            <Button variant="secondary" size="md" fullWidth icon={<IconSwap from={<Copy />} to={<SuccessCheck key={copied} />} swapped={copied > 0} />} onClick={() => void copy()}>
+              <LabelSwap from="Copy code" to="Copied" swapped={copied > 0} />
             </Button>
             {isNativeApp() ? null : (
               <Button variant="secondary" size="md" fullWidth icon={<FileDown />} onClick={() => saveTextFile(RECOVERY_FILE_NAME, recoveryFileText(words, builtSiteAddress()))}>

@@ -20,6 +20,10 @@
   .icon-btn--ghost:not(:disabled):hover {
     background: var(--overlay-hover);
   }
+  /* A ghost button's blue label keeps its contrast on the hover fill. */
+  .btn--ghost:not(:disabled):hover {
+    color: var(--accent-strong);
+  }
   .btn--danger:not(:disabled):not([aria-disabled='true']):hover {
     background: color-mix(in srgb, var(--danger) 14%, var(--surface));
   }

@@ -37,9 +37,13 @@ const AWAY_SPEED = 0.5
 const FLICK_MIN = 24
 /** Movement under this many pixels is a tap, not a drag. */
 const DRAG_START = 4
+/** A finger that has rested this long (milliseconds) before letting go is not flicking, however fast it moved earlier. */
+const FLICK_REST = 80
 
 interface Drag {
   id: number
+  /** The header that holds the pointer. */
+  el: HTMLElement
   startY: number
   lastY: number
   lastT: number
@@ -62,6 +66,18 @@ function clearDrag(dialog: HTMLDialogElement) {
   delete dialog.dataset.dragging
   dialog.style.removeProperty('transform')
   dialog.style.removeProperty('--sheet-scrim')
+}
+
+/** Ends a pull that is still under way when the sheet closes, so later moves of that finger do nothing. */
+function dropDrag(drag: { current: Drag | null }) {
+  const d = drag.current
+  drag.current = null
+  if (!d) return
+  try {
+    if (typeof d.el.releasePointerCapture === 'function') d.el.releasePointerCapture(d.id)
+  } catch {
+    // The pointer is already gone.
+  }
 }
 
 /** Lets a dragged sheet spring back to its place. */
@@ -107,6 +123,7 @@ export function BottomSheet({ open, onClose, title, description, media, children
       if (typeof dialog.close === 'function') dialog.close()
       else dialog.removeAttribute('open')
       // A sheet dragged away leaves from where the finger let go of it.
+      dropDrag(drag)
       clearDrag(dialog)
       returnTo.current?.focus()
       returnTo.current = null
@@ -130,6 +147,8 @@ export function BottomSheet({ open, onClose, title, description, media, children
       return
     }
     if (openRef.current) {
+      dropDrag(drag)
+      if (dialogRef.current) clearDrag(dialogRef.current)
       returnTo.current?.focus()
       returnTo.current = null
       onClose()
@@ -157,7 +176,16 @@ export function BottomSheet({ open, onClose, title, description, media, children
     const dialog = dialogRef.current
     if (!dialog || !e.isPrimary || e.button !== 0 || !canDrag()) return
     if (e.target instanceof Element && e.target.closest('button, a')) return
-    drag.current = { id: e.pointerId, startY: e.clientY, lastY: e.clientY, lastT: e.timeStamp, speed: 0, height: dialog.offsetHeight, moved: false }
+    drag.current = {
+      id: e.pointerId,
+      el: e.currentTarget,
+      startY: e.clientY,
+      lastY: e.clientY,
+      lastT: e.timeStamp,
+      speed: 0,
+      height: dialog.offsetHeight,
+      moved: false,
+    }
     if (typeof e.currentTarget.setPointerCapture === 'function') e.currentTarget.setPointerCapture(e.pointerId)
   }
   const handleHeadMove = (e: PointerEvent<HTMLElement>) => {
@@ -185,7 +213,8 @@ export function BottomSheet({ open, onClose, title, description, media, children
     if (!dialog || !d.moved) return
     delete dialog.dataset.dragging
     const dy = e.clientY - d.startY
-    if (!cancelled && dy > 0 && (dy > Math.min(d.height * AWAY_SHARE, AWAY_MAX) || (dy > FLICK_MIN && d.speed > AWAY_SPEED))) {
+    const speed = e.timeStamp - d.lastT > FLICK_REST ? 0 : d.speed
+    if (!cancelled && dy > 0 && (dy > Math.min(d.height * AWAY_SHARE, AWAY_MAX) || (dy > FLICK_MIN && speed > AWAY_SPEED))) {
       // The sheet keeps its place until the owner closes it (the effect above), then leaves from there.
       onClose()
       window.setTimeout(() => {
@@ -215,6 +244,7 @@ export function BottomSheet({ open, onClose, title, description, media, children
           onPointerMove={handleHeadMove}
           onPointerUp={(e) => handleHeadUp(e, false)}
           onPointerCancel={(e) => handleHeadUp(e, true)}
+          onLostPointerCapture={(e) => handleHeadUp(e, true)}
         >
           <span className="bottom-sheet__grab" aria-hidden="true" />
           {media ? (

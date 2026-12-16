@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ExternalLink, TriangleAlert } from 'lucide-react'
-import { Button, DotProgress, ImportanceMark, MoneyText, StatusPill, Thumb } from '../../../ui/index.ts'
+import { Button, DotProgress, ImportanceMark, MoneyText, StatusPill, SuccessCheck, Thumb } from '../../../ui/index.ts'
 import type { ClaimRow, GiverItemView } from '../../../core/index.ts'
 import { importanceLevel, safeUrl } from '../../lib/format.ts'
 import type { SheetRequest } from './ClaimSheet.tsx'
@@ -35,6 +35,15 @@ export function MyGiftLine({ text, pending, entering, children }: { text: string
   )
 }
 
+/**
+ * The check beside a pill that says the gift is mine. Whether it plays is decided once, when it
+ * mounts (a new pill mounts it again), so a later snapshot never cuts the drawing short or replays it.
+ */
+function MineCheck({ play }: { play: boolean }) {
+  const [still] = useState(!play)
+  return <SuccessCheck ring still={still} className="giver-item__check" />
+}
+
 /** A giver's card for one wish: what it is, how much, whether it is still open, then the action. */
 export function GiverItemCard({ view, pendingClaimIds, onRequest, onMarkPurchased }: GiverItemCardProps) {
   const { item, state } = view
@@ -57,6 +66,13 @@ export function GiverItemCard({ view, pendingClaimIds, onRequest, onMarkPurchase
   // What was on the card when it first showed; anything that changes after that enters with a
   // little motion, so a claim is seen to land (the dots fill in DotProgress).
   const [initial] = useState(() => ({ label: status?.label, mine: new Set(myRows.map((r) => r.claimId)) }))
+  // My claims whose check has played in this visit: it draws once when a claim lands, not again
+  // when the same gift is marked bought or not, and never for a gift that was there on open.
+  const [played] = useState(() => new Set<string>())
+  const playCheck = status?.mine !== undefined && !initial.mine.has(status.mine) && !played.has(status.mine)
+  useEffect(() => {
+    if (status?.mine !== undefined) played.add(status.mine)
+  }, [status?.mine, played])
 
   return (
     <article className="giver-item" aria-labelledby={titleId}>
@@ -76,7 +92,10 @@ export function GiverItemCard({ view, pendingClaimIds, onRequest, onMarkPurchase
             <ImportanceMark level={importanceLevel(item.importance)} />
           </p>
           {status ? (
-            <StatusPill key={status.label} status={status.status} label={status.label} className={status.label === initial.label ? 'giver-item__status' : 'giver-item__status motion-enter'} />
+            <span key={status.label} className={status.label === initial.label ? 'giver-item__status' : 'giver-item__status motion-enter'}>
+              {status.mine !== undefined ? <MineCheck play={playCheck} /> : null}
+              <StatusPill status={status.status} label={status.label} />
+            </span>
           ) : null}
         </div>
       </div>

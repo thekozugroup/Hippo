@@ -2,7 +2,7 @@
 // view. Vocabulary: "wish" (an entry on a list), "I'll get this" / "getting
 // this" (a full claim), "chip in" (a partial contribution), "bought".
 
-import { isHippoError, type ClaimActionResult, type ClaimOutcome, type ClaimRow, type GiverHighlight, type ItemPayload, type ItemState } from '../../../core/index.ts'
+import { isHippoError, type ClaimActionResult, type ClaimOutcome, type ClaimRow, type GiverHighlight, type GiverItemView, type ItemPayload, type ItemState } from '../../../core/index.ts'
 import type { Status } from '../../../ui/index.ts'
 import { moneyText } from '../../lib/format.ts'
 import type { SheetRequest } from './ClaimSheet.tsx'
@@ -10,7 +10,16 @@ import type { SheetRequest } from './ClaimSheet.tsx'
 /** Shown wherever the app talks about what the list owner can see. Hiding is done by the app, not by encryption (PRD 4.5). */
 export const OWNER_HIDDEN_NOTE = 'The list owner does not see who is getting what. Friends with the link do.'
 
-export const OFFLINE_SAVED_NOTE = 'Saved on this device. Hippo keeps trying to send it.'
+/** Said once when a gift the giver was told is saved has not reached any sync server yet. */
+export const NOT_SENT_NOTE = 'Not sent yet. Hippo keeps trying.'
+
+/** Said once when every gift that was reported as not sent yet has been sent after all. */
+export const SENT_NOTE = 'Sent.'
+
+/** The first message for an action saved while the browser is offline: what holds, and when it goes out. */
+export function offlineSavedMessage(success: string): string {
+  return `${success} Saved on this device and sent when you are back online.`
+}
 
 /** Today's date as YYYY-MM-DD on this device, to tell coming dates from past ones. */
 export function todayIso(d = new Date()): string {
@@ -41,7 +50,7 @@ export function isCounted(results: readonly ClaimActionResult[]): boolean {
 }
 
 /** What went wrong with one action as other devices will see it, or nothing when it counts. */
-function outcomeProblem(outcome: ClaimOutcome): string | undefined {
+export function outcomeProblem(outcome: ClaimOutcome): string | undefined {
   if (outcome.kind === 'rejected') {
     return outcome.reason === 'future'
       ? "Others cannot see this: fix this device's clock and try again."
@@ -55,8 +64,12 @@ function outcomeProblem(outcome: ClaimOutcome): string | undefined {
   return undefined
 }
 
+/**
+ * What an action means once it has been judged, leaving sending aside: the first problem, or
+ * `success`. Whether it was sent is said separately (`NOT_SENT_NOTE`, `SENT_NOTE`), so a late
+ * answer from the sync servers never takes back what the giver was told.
+ */
 export function claimResultMessage(results: readonly ClaimActionResult[], success: string): string {
-  if (results.some((r) => !r.result.ok)) return OFFLINE_SAVED_NOTE
   for (const { outcome } of results) {
     const problem = outcomeProblem(outcome)
     if (problem) return problem
@@ -66,11 +79,11 @@ export function claimResultMessage(results: readonly ClaimActionResult[], succes
 
 /**
  * What to tell a giver the moment a claim action is saved and judged on this device, before any
- * sync server has answered. `online` false means the browser already knows it cannot send.
+ * sync server has answered. `online` false means the browser already knows it cannot send: a
+ * problem is still said as it is (it holds on this device), and success says it is sent later.
  */
 export function localResultMessage(outcome: ClaimOutcome, success: string, online = true): string {
-  if (!online) return OFFLINE_SAVED_NOTE
-  return outcomeProblem(outcome) ?? success
+  return outcomeProblem(outcome) ?? (online ? success : offlineSavedMessage(success))
 }
 
 export function whoName(row: Pick<ClaimRow, 'mine' | 'nickname'>): string {
@@ -91,6 +104,8 @@ export function describeRow(row: ClaimRow): string {
 export interface PillState {
   status: Status
   label: string
+  /** The claim of mine the pill is about ("You're getting this", "You bought this"). */
+  mine?: string
 }
 
 /**
@@ -111,10 +126,10 @@ export function giverStatus(item: ItemPayload, state: ItemState): PillState | nu
     case 'funded':
       return { status: 'funded', label: 'Covered' }
     case 'purchased':
-      return { status: 'purchased', label: one ? `${whoName(one)} bought ${these}` : 'Bought' }
+      return { status: 'purchased', label: one ? `${whoName(one)} bought ${these}` : 'Bought', ...(one?.mine ? { mine: one.claimId } : {}) }
     case 'claimed':
       if (!one) return { status: 'claimed', label: 'All taken care of' }
-      return { status: 'claimed', label: one.mine ? `You're getting ${these}` : `${whoName(one)} is getting ${these}` }
+      return one.mine ? { status: 'claimed', label: `You're getting ${these}`, mine: one.claimId } : { status: 'claimed', label: `${whoName(one)} is getting ${these}` }
   }
 }
 
@@ -173,7 +188,7 @@ export function fundingProgress(item: ItemPayload, state: ItemState): Funding | 
 }
 
 export function actionErrorMessage(e: unknown): string {
-  if (isHippoError(e, 'item-unavailable')) return 'Someone just took this, or it left the list. See what is still open.'
+  if (isHippoError(e, 'item-unavailable')) return 'Someone else got this first, or it left the list. Pick another wish.'
   if (isHippoError(e, 'contributions-disabled')) return 'This wish takes no new contributions. You can lower yours or take it back.'
   if (isHippoError(e, 'list-unpublished')) return 'This list is no longer shared.'
   if (isHippoError(e, 'not-my-claim')) return 'You can only change your own gifts.'
@@ -182,6 +197,20 @@ export function actionErrorMessage(e: unknown): string {
     return 'That amount or number does not work.'
   }
   return 'Something went wrong. Please try again.'
+}
+
+/**
+ * After a new gift was refused because the wish is no longer open (someone else got there first,
+ * or it left the list): what changed, from the session's view of the wish now (undefined when it
+ * is no longer on the list). The sheet closes, so the card behind shows the same.
+ */
+export function unavailableMessage(title: string, mode: 'claim' | 'pledge' | 'cover', now: GiverItemView | undefined): string {
+  if (!now) return `${title} is no longer on the list. Pick another wish.`
+  if (mode === 'claim' && now.state.pledgeCount === 0) {
+    const left = now.state.remainingQuantity
+    return left > 0 ? `Someone else got some of ${title}. ${left} still wanted.` : `Someone else is getting ${title}. Pick another wish.`
+  }
+  return `${title} is already covered. Pick another wish.`
 }
 
 /** The wish a request is about, so focus can return to its card when the sheet closes. */

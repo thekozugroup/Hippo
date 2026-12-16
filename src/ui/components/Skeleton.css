@@ -5,9 +5,11 @@
   display: block;
   max-width: 100%;
   background: var(--surface-3);
+  /* Hidden for the wait, then it fades in (no pop), and the pulse starts from full once it is there. */
   animation:
-    skeleton-pulse 1400ms ease-in-out infinite,
-    skeleton-wait var(--delay-busy) step-end;
+    skeleton-pulse 1400ms ease-in-out calc(var(--delay-busy) + var(--dur)) infinite,
+    skeleton-wait var(--delay-busy) step-end,
+    skeleton-in var(--dur) var(--ease) var(--delay-busy) backwards;
 }
 .skeleton--pill { border-radius: var(--r-pill); }
 .skeleton--tile { border-radius: var(--r-tile); }
@@ -20,6 +22,12 @@
   }
 }
 
+@keyframes skeleton-in {
+  from {
+    opacity: 0;
+  }
+}
+
 @keyframes skeleton-pulse {
   50% {
     opacity: 0.55;
@@ -27,8 +35,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* No pulse, but the wait stays: a load that ends within it shows no placeholder at all. */
   .skeleton {
-    animation: none;
+    animation: skeleton-wait var(--delay-busy) step-end !important;
   }
 }
 

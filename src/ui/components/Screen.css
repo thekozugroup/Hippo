@@ -136,12 +136,13 @@
   position: relative;
 }
 
-/* The main action floats above the navigation at the inline end: in thumb reach while the page
-   scrolls (the hero's own actions are behind the sheet by then). */
+/* The main action floats above the navigation: in thumb reach while the page scrolls (the hero's
+   own actions are behind the sheet by then). It sits at the inline start, over the column that
+   holds the rows' pictures, so it never covers a title or a price. */
 .screen__fab {
   --nav-h: calc(var(--h-md) + 2 * var(--sp-2));
   position: absolute;
-  inset-inline-end: var(--gutter, var(--sp-4));
+  inset-inline-start: var(--gutter, var(--sp-4));
   inset-block-end: calc(var(--sp-3) + var(--inset-bottom) + var(--nav-h) + var(--sp-3));
 }
 .screen__fab > * {

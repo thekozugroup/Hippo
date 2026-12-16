@@ -6,10 +6,11 @@
 
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Copy, Send, Share2, X } from 'lucide-react'
-import { Button, IconSwap, LinkButton, SuccessCheck, TextField } from '../../../ui/index.ts'
+import { Button, IconSwap, LabelSwap, LinkButton, SuccessCheck, TextField } from '../../../ui/index.ts'
 import { cancelTransfer, watchTransfer, type Core, type OutgoingState, type OutgoingTransfer } from '../../../core/index.ts'
 import { useCore } from '../../core/context.ts'
 import { useNotify } from '../../core/notify.ts'
+import { useCopied } from '../../lib/copied.ts'
 import { makeDeviceLink } from './device-link.ts'
 import { AppScreen } from '../../layout/AppScreen.tsx'
 import { shareBaseUrl } from '../../lib/site-address.ts'
@@ -64,8 +65,10 @@ export default function AddDeviceScreen() {
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState<string | undefined>()
   const [now, setNow] = useState(() => core.now())
-  const [copied, setCopied] = useState(false)
+  const [copied, markCopied] = useCopied()
   const [cancelling, setCancelling] = useState(false)
+  // The link opens from the button only when it was made in this visit; one made earlier is simply there.
+  const [made, setMade] = useState(false)
 
   useEffect(() => {
     if (s?.phase !== 'waiting') return undefined
@@ -81,6 +84,7 @@ export default function AddDeviceScreen() {
 
   const make = async () => {
     if (busy) return
+    setMade(true)
     setBusy(true)
     setError(undefined)
     setProgress(0)
@@ -97,9 +101,9 @@ export default function AddDeviceScreen() {
     if (!s) return
     try {
       await navigator.clipboard.writeText(s.transfer.url)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 2000)
-      notify('Link copied. Open it on your other device.')
+      markCopied()
+      // The button itself turns into a check; the words are for screen readers.
+      notify('Link copied. Open it on your other device.', { quiet: true })
     } catch {
       document.querySelector<HTMLInputElement>('#device-link')?.select()
       notify('Select the link and copy it.')
@@ -147,7 +151,7 @@ export default function AddDeviceScreen() {
       </p>
 
       {waiting && s ? (
-        <section className="app-stack motion-unfold" aria-labelledby="add-link">
+        <section className={made ? 'app-stack motion-unfold' : 'app-stack'} aria-labelledby="add-link">
           <h2 id="add-link" className="app-section-title">
             Your link
           </h2>
@@ -165,8 +169,8 @@ export default function AddDeviceScreen() {
             {timeLeftText(s.transfer.expiresAtMs - now)}
           </p>
           <div className="app-row app-row--fill">
-            <Button variant="primary" size="md" fullWidth icon={<IconSwap from={<Copy />} to={<SuccessCheck />} swapped={copied} />} onClick={() => void copy()}>
-              {copied ? 'Copied' : 'Copy link'}
+            <Button variant="primary" size="md" fullWidth icon={<IconSwap from={<Copy />} to={<SuccessCheck key={copied} />} swapped={copied > 0} />} onClick={() => void copy()}>
+              <LabelSwap from="Copy link" to="Copied" swapped={copied > 0} />
             </Button>
             {canShareSheet() ? (
               <Button variant="secondary" size="md" fullWidth icon={<Share2 />} onClick={() => void share()}>

@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
-import { historyIndex, navigate, returnTo, useMotionLocation, useRouteEpoch } from './motionLocation.ts'
+import { historyIndex, navigate, rememberedTitle, returnTo, useMotionLocation, useRouteEpoch } from './motionLocation.ts'
 
 // jsdom has no View Transitions; record what the router asks for instead.
 const dirs: string[] = []
@@ -109,5 +109,120 @@ describe('router history and transitions', () => {
     await waitForHash('#/wishlist')
     await vi.waitFor(() => expect(historyIndex()).toBe(before + 1))
     expect(dirs.at(-1)).toBe('back')
+  })
+})
+
+describe('the list name that travels from its row to the page title', () => {
+  const NAME = 'view-transition-name'
+  const holders = () => [...document.querySelectorAll<HTMLElement>('*')].filter((el) => el.style.getPropertyValue(NAME) === 'hippo-object')
+
+  /** A Lists row, and a page title that is already in the document when the new screen is committed. */
+  function stage(rows: Array<{ id: string; name: string }>, pageTitle?: string) {
+    const host = document.createElement('div')
+    host.innerHTML =
+      rows.map((r) => `<a href="#/list/${r.id}"><span class="list-row__title">${r.name}</span></a>`).join('') +
+      (pageTitle === undefined ? '' : `<div class="screen"><h1 class="app-hero__title">${pageTitle}</h1></div>`)
+    document.body.append(host)
+    const links = [...host.querySelectorAll<HTMLAnchorElement>('a')]
+    const tap = (i: number) => links[i]!.querySelector('span')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    // The links are not followed here: the test navigates itself, as the app's link handler does.
+    host.addEventListener('click', (e) => e.preventDefault())
+    return { host, tap, rowTitle: (i: number) => links[i]!.querySelector<HTMLElement>('span')!, title: host.querySelector<HTMLElement>('.app-hero__title') }
+  }
+  afterEach(() => {
+    document.body.replaceChildren()
+    vi.restoreAllMocks()
+  })
+
+  async function fromLists() {
+    navigate('/lists', { replace: true })
+    await settle()
+    await settle()
+  }
+
+  it('names the tapped row, hands the name to the matching title, and leaves nothing behind', async () => {
+    await fromLists()
+    const s = stage([{ id: 'abc', name: 'Birthday' }], 'Birthday')
+    s.tap(0)
+    navigate('/list/abc')
+    // Captured as the old state: the row holds the name.
+    expect(holders()).toEqual([s.rowTitle(0)])
+    expect(rememberedTitle('/list/abc')).toBe('Birthday')
+    await Promise.resolve()
+    await Promise.resolve()
+    // Captured as the new state: the title holds it, and the page is told to wait for it.
+    expect(holders()).toEqual([s.title])
+    expect(document.documentElement.dataset.navObject).toBe('')
+    await settle()
+    await settle()
+    expect(holders()).toEqual([])
+    expect(document.documentElement.dataset.navObject).toBeUndefined()
+    expect(document.documentElement.dataset.navDir).toBeUndefined()
+  })
+
+  it('gives the name to no title when the page shows another text', async () => {
+    await fromLists()
+    const s = stage([{ id: 'abc', name: 'Birthday' }], 'List')
+    s.tap(0)
+    navigate('/list/abc')
+    expect(holders()).toEqual([s.rowTitle(0)])
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(holders()).toEqual([])
+    expect(document.documentElement.dataset.navObject).toBeUndefined()
+  })
+
+  it('does not apply on the way back, to the new-list form, to the whole wishlist, or to a tap made long ago', async () => {
+    await fromLists()
+    const s = stage([
+      { id: 'abc', name: 'Birthday' },
+      { id: 'new', name: 'New list' },
+      { id: 'main', name: 'Wishlist' },
+    ])
+    s.tap(1)
+    navigate('/list/new')
+    expect(holders()).toEqual([])
+    await settle()
+    await fromLists()
+    s.tap(2)
+    navigate('/list/main')
+    expect(holders()).toEqual([])
+    await settle()
+    await fromLists()
+    // A tap on one row, then a navigation to another list: not this row's name.
+    s.tap(0)
+    navigate('/list/zzz')
+    expect(holders()).toEqual([])
+    await settle()
+    await fromLists()
+    const now = Date.now()
+    s.tap(0)
+    vi.spyOn(Date, 'now').mockReturnValue(now + 5000)
+    navigate('/list/abc')
+    expect(holders()).toEqual([])
+    await settle()
+    vi.restoreAllMocks()
+    // Back to the Lists screen from the page: the rows are not there when the old state is captured.
+    s.tap(0)
+    window.history.back()
+    await waitForHash('#/lists')
+    expect(holders()).toEqual([])
+  })
+
+  it('a second tap that overtakes the first leaves one holder of the name, never two', async () => {
+    await fromLists()
+    const s = stage([
+      { id: 'abc', name: 'Birthday' },
+      { id: 'def', name: 'Wedding' },
+    ])
+    s.tap(0)
+    navigate('/list/abc')
+    expect(holders()).toEqual([s.rowTitle(0)])
+    s.tap(1)
+    navigate('/list/def')
+    expect(holders()).toEqual([s.rowTitle(1)])
+    await settle()
+    await settle()
+    expect(holders()).toEqual([])
   })
 })

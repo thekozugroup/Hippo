@@ -123,6 +123,49 @@ describe('giver wish card: one surface, exceptions only', () => {
   })
 })
 
+describe('giver wish card: the check when a gift becomes mine', () => {
+  const check = (root: HTMLElement) => {
+    const el = root.querySelector('.success-check')
+    return el === null ? 'none' : el.classList.contains('success-check--still') ? 'still' : 'plays'
+  }
+  const cardFor = (it: ItemPayload, claims: ResolveClaim[]) => (
+    <GiverItemCard view={{ item: it, state: resolveItemState(it, claims, { myPubkey: ME }) }} pendingClaimIds={[]} onRequest={() => undefined} onMarkPurchased={() => undefined} />
+  )
+
+  it('stands still for a gift that was mine when the card first showed', () => {
+    const it2 = item()
+    const { container } = render(cardFor(it2, [claim(ME, { quantity: 1 })]))
+    expect(check(container)).toBe('still')
+  })
+
+  it('draws once for a gift made in this visit, and not again on later updates', () => {
+    const it2 = item()
+    const mineNow = claim(ME, { quantity: 1 })
+    const { container, rerender } = render(cardFor(it2, []))
+    expect(check(container)).toBe('none')
+    rerender(cardFor(it2, [mineNow]))
+    expect(check(container)).toBe('plays')
+    const drawn = container.querySelector('.success-check')
+    // A later snapshot with the same state keeps the same check, still drawing (not cut short).
+    rerender(cardFor(it2, [{ ...mineNow }]))
+    expect(container.querySelector('.success-check')).toBe(drawn)
+    expect(check(container)).toBe('plays')
+    // Marked bought, then not: the pill changes, the check does not play again.
+    rerender(cardFor(it2, [{ ...mineNow, payload: { ...mineNow.payload, status: 'purchased' } }]))
+    expect(screen.getByText('You bought this', { selector: '.status-pill' })).toBeInTheDocument()
+    expect(check(container)).toBe('still')
+    rerender(cardFor(it2, [mineNow]))
+    expect(check(container)).toBe('still')
+  })
+
+  it('shows no check for someone else\'s gift', () => {
+    const { container } = render(cardFor(item(), []))
+    expect(check(container)).toBe('none')
+    render(cardFor(item({ id: '2'.repeat(32), title: 'Kite' }), [claim(OTHER, { quantity: 1, itemId: '2'.repeat(32) })]))
+    expect(document.querySelectorAll('.success-check')).toHaveLength(0)
+  })
+})
+
 function viewWith(status: GiverListView['status'], title?: string): GiverListView {
   const c: ClaimPayload = { v: 1, id: '9'.repeat(32), itemId: '1'.repeat(32), kind: 'full', quantity: 1, status: 'reserved', createdAt: T, updatedAt: T }
   return {

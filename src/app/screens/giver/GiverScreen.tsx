@@ -23,12 +23,14 @@ import { AppScreen } from '../../layout/AppScreen.tsx'
 import { ScreenMessage } from '../../layout/ScreenMessage.tsx'
 import { shareBaseUrl } from '../../lib/site-address.ts'
 import { SiteReachNote } from '../../lib/SiteReach.tsx'
-import { canShareSheet, haptic, isNativeApp, shareSheet } from '../../native/index.ts'
+import { canShareSheet, isNativeApp, shareSheet } from '../../native/index.ts'
 import { canAddToCalendar, downloadCalendarEvent } from '../../lib/calendar.ts'
 import { formatEventWhen, plural, possessive } from '../../lib/format.ts'
 import { ClaimSheet, type SheetRequest } from './ClaimSheet.tsx'
 import { GiverItemCard, MyGiftLine } from './GiverItemCard.tsx'
-import { actionErrorMessage, claimResultMessage, describeRow, isCounted, itemHeadingId, localResultMessage, orderHighlights, OWNER_HIDDEN_NOTE, requestItemId, todayIso } from './giverText.ts'
+import { describeRow, itemHeadingId, orderHighlights, OWNER_HIDDEN_NOTE, requestItemId, todayIso } from './giverText.ts'
+import { useSentWatch } from './claimFeedback.ts'
+import { useMarkPurchased } from './useMarkPurchased.ts'
 import { offersOpenInApp } from '../../pwa/open-in-app.ts'
 import { OpenInAppLink } from '../../pwa/OpenInAppLink.tsx'
 import { installGuideFor, readInstallEnv } from '../../pwa/guide.ts'
@@ -83,6 +85,36 @@ function ConnectionBanner({ hasList, onRetry }: { hasList: boolean; onRetry: () 
         </Button>
       </div>
     </Banner>
+  )
+}
+
+/** How long my gifts may wait for the sync servers before the screen says so. A send usually takes
+ * a moment longer than the busy delay (--delay-busy), so this waits longer: sends that end sooner show nothing. */
+const LATE_SEND_MS = 2000
+
+/**
+ * A quiet line while some of my gifts have waited a while for the sync servers (the cards say
+ * which, "Not sent yet"). It is one polite live region that stays in place, so it is announced
+ * when it appears, once, and not for every gift.
+ */
+export function SendingNote({ waiting }: { waiting: boolean }) {
+  const online = useBrowserOnline()
+  const [late, setLate] = useState(false)
+  if (!waiting && late) setLate(false)
+  useEffect(() => {
+    if (!waiting) return
+    const t = setTimeout(() => setLate(true), LATE_SEND_MS)
+    return () => clearTimeout(t)
+  }, [waiting])
+  return (
+    <p className="app-note giver-sending" role="status">
+      {waiting && late ? (
+        <span className="giver-sending__line motion-enter">
+          <CloudOff aria-hidden="true" size={16} />
+          {online ? 'Your gifts are not sent yet. Hippo keeps trying.' : 'You are offline. Your gifts are sent when you are back online.'}
+        </span>
+      ) : null}
+    </p>
   )
 }
 
@@ -329,7 +361,8 @@ function GiverList({
   const [request, setRequest] = useState<SheetRequest | null>(null)
   const [confirmForget, setConfirmForget] = useState(false)
   const [forgetting, setForgetting] = useState(false)
-  const [marking, setMarking] = useState<string | null>(null)
+  const sent = useSentWatch(session)
+  const { mark: markPurchased } = useMarkPurchased(session, sent)
   const [showIntro, dismissIntro] = useGiverIntro()
   const place = useGiverPlace()
   // While a sheet covers the cards, they keep showing what was there; the change (dots filling,
@@ -361,7 +394,8 @@ function GiverList({
   const focusAfter = useRef<{ itemId: string | undefined } | null>(null)
   const closeSheet = (succeeded: boolean) => {
     // The button that opened the sheet may be gone (for example "I'll get this" after getting it), so focus the wish itself.
-    if (succeeded) focusAfter.current = { itemId: request ? requestItemId(request) : undefined }
+    // A nickname is about no wish: the sheet returns focus to the chip that opened it.
+    if (succeeded && request?.mode !== 'nickname') focusAfter.current = { itemId: request ? requestItemId(request) : undefined }
     setRequest(null)
   }
   // Runs after the sheet has closed and returned focus (child effects run first), so this has the last word.
@@ -370,33 +404,6 @@ function GiverList({
     focusItem(focusAfter.current.itemId)
     focusAfter.current = null
   }, [request])
-
-  const markPurchased = async (row: ClaimRow, purchased: boolean) => {
-    if (marking) return
-    setMarking(row.claimId)
-    try {
-      // Told as soon as it is saved and judged on this device; sending goes on behind it.
-      const ok = purchased ? 'Marked as bought.' : 'Marked as not bought yet.'
-      let told: string | null = null
-      const tell = (message: string, counted: boolean) => {
-        told = message
-        setMarking(null)
-        notify(message)
-        if (purchased && counted) haptic('confirm')
-      }
-      const r = await session.markPurchased(row.claimId, purchased, ({ outcome }) => {
-        const offline = typeof navigator !== 'undefined' && navigator.onLine === false
-        tell(localResultMessage(outcome, ok, !offline), !offline && outcome.kind === 'counted')
-      })
-      const message = claimResultMessage([r], ok)
-      if (told === null) tell(message, isCounted([r]))
-      else if (message !== told) notify(message)
-    } catch (e) {
-      notify(actionErrorMessage(e))
-    } finally {
-      setMarking(null)
-    }
-  }
 
   const forget = async () => {
     if (forgetting) return
@@ -459,6 +466,8 @@ function GiverList({
       ) : null}
 
       {view.status === 'offline' ? <ConnectionBanner hasList={meta !== null} onRetry={() => session.retryNow()} /> : null}
+      {/* While the sync servers are not reached at all, the banner above says it already. */}
+      {meta && view.status !== 'unpublished' ? <SendingNote waiting={view.status !== 'offline' && view.pendingClaimIds.length > 0} /> : null}
 
       {showIntro && meta && view.status !== 'unpublished' && !gone ? (
         <GiverIntro
@@ -546,7 +555,7 @@ function GiverList({
         {place.footer}
       </section>
 
-      <ClaimSheet request={request} session={session} onClose={closeSheet} />
+      <ClaimSheet request={request} session={session} sent={sent} onClose={closeSheet} />
       <BottomSheet
         open={confirmForget}
         onClose={() => setConfirmForget(false)}
