@@ -110,7 +110,7 @@ function lineShare(el: HTMLElement): number {
  * then the name is over the sheet, in the row's dark letters (motion.css). Null: not known.
  */
 function clearOfSheet(from: DOMRect, to: DOMRect, edge: number): number | null {
-  const curve = getComputedStyle(document.documentElement).getPropertyValue('--ease-move').match(/[\d.]+/g)?.map(Number)
+  const curve = getComputedStyle(document.documentElement).getPropertyValue('--ease-move').match(/-?[\d.]+/g)?.map(Number)
   const mid = (r: DOMRect) => r.top + r.height / 2
   const share = (mid(from) - edge) / (mid(from) - mid(to))
   if (curve?.length !== 4 || !(share > 0 && share < 1)) return null

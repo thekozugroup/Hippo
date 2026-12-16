@@ -69,6 +69,10 @@
     color: HighlightText;
     font-weight: 700;
   }
+  /* The chosen label keeps its own colours (above), so its focus ring is given a system colour by hand. */
+  .segmented__input:focus-visible + .segmented__label {
+    outline-color: CanvasText;
+  }
 }
 
 /* When the options do not fit side by side (large text, narrow screens), they stack. The query is

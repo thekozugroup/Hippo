@@ -205,6 +205,11 @@
   animation-delay: calc(var(--dur-sheet) * var(--object-clear, 0.3));
   animation-duration: calc(var(--dur-sheet) * (1 - var(--object-clear, 0.3)));
 }
+/* The page that leaves takes that first part to go (never less than its usual exit), so where the
+   name is over the sheet for longer (a wide window) the sheet is not left empty under it. */
+:root[data-nav-object][data-nav-dir='forward']::view-transition-old(hippo-page) {
+  animation-duration: max(var(--dur-exit), calc(var(--dur-sheet) * var(--object-clear, 0.3)));
+}
 /* The page's old title is where the new page's back arrow comes: it is gone in that same first
    part of the move, and the arrow (with the rest of the new page's headline) comes after it,
    as the page does, so the two are never drawn over each other. */
