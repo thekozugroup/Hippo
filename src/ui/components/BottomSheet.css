@@ -118,9 +118,9 @@
   .bottom-sheet[data-dragging],
   .bottom-sheet[data-settling] {
     box-shadow:
+      0 var(--sp-9) 0 0 var(--surface),
       0 0 0 1px var(--hairline),
-      var(--shadow-sheet),
-      0 var(--sp-9) 0 0 var(--surface);
+      var(--shadow-sheet);
   }
   .bottom-sheet[data-dragging] {
     transition: none;

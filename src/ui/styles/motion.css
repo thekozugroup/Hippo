@@ -163,7 +163,16 @@
 ::view-transition-new(hippo-object) {
   inline-size: auto;
   block-size: 100%;
-  animation-duration: var(--dur);
+  mix-blend-mode: normal;
+}
+/* The row's dark letters are gone before the name leaves the sheet, and the title's light letters
+   arrive as it comes onto the hero, so neither is ever drawn on a ground of its own colour. */
+::view-transition-old(hippo-object) {
+  animation-duration: var(--dur-press);
+}
+::view-transition-new(hippo-object) {
+  animation-duration: var(--dur-press);
+  animation-delay: calc(var(--dur-press) * 0.7);
 }
 /* The page has no such title after all: the row's name goes with the rest of its page. */
 ::view-transition-old(hippo-object):only-child {

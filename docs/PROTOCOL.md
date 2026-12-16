@@ -203,11 +203,11 @@ interface ClaimPayload {
 
 Unknown payload fields are dropped by validation.
 
-The owner publishes meta and items encrypted with `contentKey`. Removing an item from a list removes its id from `itemIds`; the item event is left to expire (section 10).
+The owner publishes meta and items encrypted with `contentKey`. A sync sends the item events that changed four at a time (relays rate-limit bursts) and the meta event last, on its own, so a giver who sees the new item order can already fetch every item it names. Removing an item from a list removes its id from `itemIds`; the item event is left to expire (section 10).
 
 Highlights. The shared wishlist's meta carries the lists the owner shows inside it (`inWishlist`, not the wishlist itself), oldest first (`createdAt`, then id), each as a bitmap over the meta's own `itemIds`: a giver needs no other event to show one list. A list with no wish in the wishlist is left out. At most 24 are sent; if the encrypted meta would be over the content limit (section 5), highlights are dropped from the end until it fits. Givers show them as choices on the wishlist and open one on its own from a link that names it (section 3). A highlight's id is derived from the wishlist's slot key, so it changes with the wishlist's link and says nothing about the local list id. A change to a highlight (name, date, message, membership, added or removed) marks the published wishlist `syncPending` (compared with the meta it last published), so it is sent like any other change. One pure function (`wishlistLayout`) gives the meta, the lists it carries and, for every other list, why it is not carried: `off` (not `inWishlist`), `empty` (no wish in the wishlist) or `limit` (past the 24, or dropped for size). Publishing, the front page (section 13.2) and the list editor (whether it shows the wishlist's link for a list) all use it, so they always agree. The same comparison repairs a meta another client published differently (for example a 0.2.2 device that republished the wishlist without highlights, section 12.3): when the cached meta of the published wishlist differs from what this device would publish, the wishlist is marked `syncPending`.
 
-Givers publish claims encrypted with `claimsKey`. A claim is edited by publishing a replacement in the same slot. Withdrawing sets `status: 'withdrawn'`.
+Givers publish claims encrypted with `claimsKey`. A claim is written to the device's cache (marked pending) and judged there with the receiving rules before it is sent, so the app can say what happened at once; whether a relay accepted it only decides if it stays pending and is retried. A claim is edited by publishing a replacement in the same slot. Withdrawing sets `status: 'withdrawn'`.
 
 ## 5. Validation (receiving side)
 
