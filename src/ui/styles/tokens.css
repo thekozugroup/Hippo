@@ -127,6 +127,7 @@
   --dur-sheet: 320ms; /* sheets and dialogs rising from the bottom */
   --dur-confirm: 480ms; /* the pulse of a success confirmation: once, after a deliberate action that worked */
   --stagger: 18ms; /* delay between dots filling in sequence */
+  --delay-busy: 150ms; /* a spinner or placeholder waits this long: work that is done sooner shows no busy state */
   /* The logo intro on the first setup step: a one-time brand moment, the one exception to the
      --dur-sheet limit. The whole intro, the travel at its end, and one pass of the blink pattern. */
   --dur-intro: 2000ms;

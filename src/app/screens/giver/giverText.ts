@@ -2,7 +2,7 @@
 // view. Vocabulary: "wish" (an entry on a list), "I'll get this" / "getting
 // this" (a full claim), "chip in" (a partial contribution), "bought".
 
-import { isHippoError, type ClaimActionResult, type ClaimRow, type GiverHighlight, type ItemPayload, type ItemState } from '../../../core/index.ts'
+import { isHippoError, type ClaimActionResult, type ClaimOutcome, type ClaimRow, type GiverHighlight, type ItemPayload, type ItemState } from '../../../core/index.ts'
 import type { Status } from '../../../ui/index.ts'
 import { moneyText } from '../../lib/format.ts'
 import type { SheetRequest } from './ClaimSheet.tsx'
@@ -40,21 +40,37 @@ export function isCounted(results: readonly ClaimActionResult[]): boolean {
   return results.length > 0 && results.every((r) => r.result.ok && r.outcome.kind === 'counted')
 }
 
+/** What went wrong with one action as other devices will see it, or nothing when it counts. */
+function outcomeProblem(outcome: ClaimOutcome): string | undefined {
+  if (outcome.kind === 'rejected') {
+    return outcome.reason === 'future'
+      ? "Others cannot see this: fix this device's clock and try again."
+      : 'Others cannot see this. Please try again.'
+  }
+  if (outcome.kind === 'not-counted') {
+    if (outcome.reason === 'taken') return 'Someone else got there first, so yours does not count. You can take it back.'
+    if (outcome.reason === 'currency') return 'Your amount is in another currency, so it does not count.'
+    return 'This wish is no longer on the list, so it does not count.'
+  }
+  return undefined
+}
+
 export function claimResultMessage(results: readonly ClaimActionResult[], success: string): string {
   if (results.some((r) => !r.result.ok)) return OFFLINE_SAVED_NOTE
   for (const { outcome } of results) {
-    if (outcome.kind === 'rejected') {
-      return outcome.reason === 'future'
-        ? "Others cannot see this: fix this device's clock and try again."
-        : 'Others cannot see this. Please try again.'
-    }
-    if (outcome.kind === 'not-counted') {
-      if (outcome.reason === 'taken') return 'Someone else got there first, so yours does not count. You can take it back.'
-      if (outcome.reason === 'currency') return 'Your amount is in another currency, so it does not count.'
-      return 'This wish is no longer on the list, so it does not count.'
-    }
+    const problem = outcomeProblem(outcome)
+    if (problem) return problem
   }
   return success
+}
+
+/**
+ * What to tell a giver the moment a claim action is saved and judged on this device, before any
+ * sync server has answered. `online` false means the browser already knows it cannot send.
+ */
+export function localResultMessage(outcome: ClaimOutcome, success: string, online = true): string {
+  if (!online) return OFFLINE_SAVED_NOTE
+  return outcomeProblem(outcome) ?? success
 }
 
 export function whoName(row: Pick<ClaimRow, 'mine' | 'nickname'>): string {

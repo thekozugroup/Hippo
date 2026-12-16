@@ -205,6 +205,14 @@ export interface ClaimActionResult {
   outcome: ClaimOutcome
 }
 
+/**
+ * Called once a claim is saved on this device and judged, before it is sent. The outcome is
+ * decided on this device by the receiving rules (a relay's answer only says the event was stored),
+ * so the interface can answer at once and need not wait up to the publish timeout for the relays.
+ * The action's promise still resolves with the relays' answer.
+ */
+export type OnLocalClaim = (local: { claim: ClaimPayload; outcome: ClaimOutcome }) => void
+
 export interface GiverSessionOptions {
   /** Time to wait for relays before showing 'offline'. */
   eoseTimeoutMs?: number
@@ -530,7 +538,7 @@ export class GiverListSession {
    * leaves a claim that exists only on screen. `fresh` marks a claim whose
    * slot no relay has accepted yet; edits of such a claim stay `unsent`.
    */
-  private async publishClaim(payload: ClaimPayload, fresh = false): Promise<ClaimActionResult> {
+  private async publishClaim(payload: ClaimPayload, fresh = false, onLocal?: OnLocalClaim): Promise<ClaimActionResult> {
     return serialize(`${this.deps.db.name}:claim:${payload.id}`, async () => {
       const d = claimSlot(this.topic, payload.id)
       const prev = await getCachedEvent(this.deps.db, this.topic, d)
@@ -548,6 +556,11 @@ export class GiverListSession {
       this.state.ingest(event)
       this.rememberTitles()
       this.emit()
+      try {
+        onLocal?.({ claim: payload, outcome: this.judge(event, payload) })
+      } catch {
+        // A failing listener never stops the claim from being sent.
+      }
       const result = await this.transport.publish(event)
       if (result.ok) {
         this.pending.delete(event.id)
@@ -598,21 +611,21 @@ export class GiverListSession {
   }
 
   /** "I'll get this" (FR-19). On an item that already has pledges, use `coverTheRest`. */
-  async claim(itemId: string, quantity = 1): Promise<ClaimActionResult> {
+  async claim(itemId: string, quantity = 1, onLocal?: OnLocalClaim): Promise<ClaimActionResult> {
     const { state } = this.liveItem(itemId)
     if (state.pledgeCount > 0) throw new HippoError('invalid-input', 'this item has pledges; use "cover the rest"')
     if (!Number.isSafeInteger(quantity) || quantity < 1) throw new HippoError('invalid-input', 'quantity must be a positive integer')
     if (quantity > state.remainingQuantity) throw new HippoError('item-unavailable', 'not enough quantity left')
-    return this.publishClaim(this.newClaim(itemId, { kind: 'full', quantity }), true)
+    return this.publishClaim(this.newClaim(itemId, { kind: 'full', quantity }), true, onLocal)
   }
 
   /** Pledge `amount` minor units in the item currency (FR-20). */
-  async pledge(itemId: string, amount: number): Promise<ClaimActionResult> {
+  async pledge(itemId: string, amount: number, onLocal?: OnLocalClaim): Promise<ClaimActionResult> {
     const { item } = this.liveItem(itemId)
     if (!item.allowContributions) throw new HippoError('contributions-disabled', 'this item does not accept contributions')
     if (!item.price) throw new HippoError('contributions-disabled', 'this item has no price to contribute towards')
     this.checkAmount(amount)
-    return this.publishClaim(this.newClaim(itemId, { kind: 'pledge', amount: { amount, currency: item.price.currency } }), true)
+    return this.publishClaim(this.newClaim(itemId, { kind: 'pledge', amount: { amount, currency: item.price.currency } }), true, onLocal)
   }
 
   /**
@@ -620,7 +633,7 @@ export class GiverListSession {
    * with `contributions-disabled` when the item does not take contributions
    * (for example after the owner turned them off).
    */
-  async coverTheRest(itemId: string): Promise<ClaimActionResult> {
+  async coverTheRest(itemId: string, onLocal?: OnLocalClaim): Promise<ClaimActionResult> {
     const { item, state } = this.liveItem(itemId)
     if (!item.allowContributions) throw new HippoError('contributions-disabled', 'this item does not accept contributions')
     if (!item.price || state.remainingAmount === undefined) {
@@ -630,6 +643,7 @@ export class GiverListSession {
     return this.publishClaim(
       this.newClaim(itemId, { kind: 'pledge', amount: { amount: state.remainingAmount, currency: item.price.currency } }),
       true,
+      onLocal,
     )
   }
 
@@ -640,7 +654,7 @@ export class GiverListSession {
   }
 
   /** Changes the quantity of a full claim or the amount of a pledge. */
-  async updateClaim(claimId: string, change: { quantity?: number; amount?: number }): Promise<ClaimActionResult> {
+  async updateClaim(claimId: string, change: { quantity?: number; amount?: number }, onLocal?: OnLocalClaim): Promise<ClaimActionResult> {
     const prev = this.myClaim(claimId).payload
     if (prev.status === 'withdrawn') throw new HippoError('invalid-input', 'claim was withdrawn')
     const next: ClaimPayload = { ...prev, updatedAt: Math.max(this.deps.now(), prev.updatedAt + 1) }
@@ -659,22 +673,22 @@ export class GiverListSession {
       }
       next.amount = { amount: change.amount, currency: prev.amount.currency }
     }
-    return this.publishClaim(next)
+    return this.publishClaim(next, false, onLocal)
   }
 
-  async markPurchased(claimId: string, purchased = true): Promise<ClaimActionResult> {
+  async markPurchased(claimId: string, purchased = true, onLocal?: OnLocalClaim): Promise<ClaimActionResult> {
     const prev = this.myClaim(claimId).payload
     if (prev.status === 'withdrawn') throw new HippoError('invalid-input', 'claim was withdrawn')
-    return this.publishClaim({ ...prev, status: purchased ? 'purchased' : 'reserved', updatedAt: Math.max(this.deps.now(), prev.updatedAt + 1) })
+    return this.publishClaim({ ...prev, status: purchased ? 'purchased' : 'reserved', updatedAt: Math.max(this.deps.now(), prev.updatedAt + 1) }, false, onLocal)
   }
 
-  async withdraw(claimId: string): Promise<ClaimActionResult> {
+  async withdraw(claimId: string, onLocal?: OnLocalClaim): Promise<ClaimActionResult> {
     const prev = this.myClaim(claimId).payload
-    return this.publishClaim({ ...prev, status: 'withdrawn', updatedAt: Math.max(this.deps.now(), prev.updatedAt + 1) })
+    return this.publishClaim({ ...prev, status: 'withdrawn', updatedAt: Math.max(this.deps.now(), prev.updatedAt + 1) }, false, onLocal)
   }
 
   /** Sets the nickname for future claims; with `applyToExisting`, republishes my live claims with it. */
-  async setNickname(nickname: string | undefined, options: { applyToExisting?: boolean } = {}): Promise<ClaimActionResult[]> {
+  async setNickname(nickname: string | undefined, options: { applyToExisting?: boolean; onSaved?: () => void } = {}): Promise<ClaimActionResult[]> {
     const clean = cleanNickname(nickname)
     const guest = { ...this.guest }
     if (clean) guest.nickname = clean
@@ -682,6 +696,12 @@ export class GiverListSession {
     await this.deps.db.guestLists.put(guest)
     this.guest = guest
     this.emit()
+    // The name is saved here; gifts already marked are sent again with it after this.
+    try {
+      options.onSaved?.()
+    } catch {
+      // A failing listener never stops the gifts from being sent again.
+    }
     if (!options.applyToExisting) return []
     const out: ClaimActionResult[] = []
     for (const c of this.myClaims()) {

@@ -1,4 +1,5 @@
-import { CheckCircle2, CloudOff } from 'lucide-react'
+import { CloudOff } from 'lucide-react'
+import { SuccessCheck } from '../../../ui/index.ts'
 import { hostOf, type SyncSummary } from '../../lib/format.ts'
 
 /** What the last action sent: the list (shared or updated), its end (sharing stopped), or a new link. */
@@ -35,7 +36,7 @@ export function SyncFeedback({ summary, kind = 'sent' }: { summary: SyncSummary;
   const none = summary.accepted === 0
   return (
     <div className={none ? 'app-banner app-banner--warn motion-enter' : 'app-banner motion-enter'}>
-      {none ? <CloudOff aria-hidden="true" /> : <CheckCircle2 aria-hidden="true" />}
+      {none ? <CloudOff aria-hidden="true" /> : <SuccessCheck ring />}
       <div className="app-banner__body">
         <p className="app-banner__title">{none ? 'Not sent yet. Hippo keeps trying.' : all ? words.all : words.some(summary.accepted, summary.total)}</p>
         {!none && !all ? <p>{words.enough}</p> : null}

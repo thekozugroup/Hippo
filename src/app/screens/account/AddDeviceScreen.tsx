@@ -5,8 +5,8 @@
 // open link is kept in memory for this app session only; it is never stored.
 
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { Check, Copy, Send, Share2, X } from 'lucide-react'
-import { Button, LinkButton, TextField } from '../../../ui/index.ts'
+import { Copy, Send, Share2, X } from 'lucide-react'
+import { Button, IconSwap, LinkButton, SuccessCheck, TextField } from '../../../ui/index.ts'
 import { cancelTransfer, watchTransfer, type Core, type OutgoingState, type OutgoingTransfer } from '../../../core/index.ts'
 import { useCore } from '../../core/context.ts'
 import { useNotify } from '../../core/notify.ts'
@@ -165,7 +165,7 @@ export default function AddDeviceScreen() {
             {timeLeftText(s.transfer.expiresAtMs - now)}
           </p>
           <div className="app-row app-row--fill">
-            <Button variant="primary" size="md" fullWidth icon={copied ? <Check /> : <Copy />} onClick={() => void copy()}>
+            <Button variant="primary" size="md" fullWidth icon={<IconSwap from={<Copy />} to={<SuccessCheck />} swapped={copied} />} onClick={() => void copy()}>
               {copied ? 'Copied' : 'Copy link'}
             </Button>
             {canShareSheet() ? (

@@ -186,6 +186,8 @@
   margin-inline: calc(-1 * var(--gutter));
   padding: var(--sp-1) var(--gutter);
   scrollbar-width: none;
+  /* The row's own edge effect (bounce or stretch) plays; the swipe never becomes the page's or the browser's. */
+  overscroll-behavior-x: contain;
 }
 .app-chips::-webkit-scrollbar {
   display: none;

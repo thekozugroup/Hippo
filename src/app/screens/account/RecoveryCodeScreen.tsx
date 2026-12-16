@@ -3,9 +3,9 @@
 // was saved; until then nothing in Hippo says the wishlist is safe on other devices.
 
 import { useEffect, useState } from 'react'
-import { Check, Copy, FileDown } from 'lucide-react'
+import { Copy, FileDown } from 'lucide-react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Button } from '../../../ui/index.ts'
+import { Button, IconSwap, SuccessCheck } from '../../../ui/index.ts'
 import { accountSecret, accountSummary, ensureAccount, isAccountError, markRecoveryCodeSaved } from '../../../core/account/service.ts'
 import { recoveryWords } from '../../../core/account/recovery-code.ts'
 import { getRecoverySavedAt } from '../../../core/account/state.ts'
@@ -117,7 +117,7 @@ export default function RecoveryCodeScreen() {
             ))}
           </ol>
           <div className="app-row app-row--fill">
-            <Button variant="secondary" size="md" fullWidth icon={copied ? <Check /> : <Copy />} onClick={() => void copy()}>
+            <Button variant="secondary" size="md" fullWidth icon={<IconSwap from={<Copy />} to={<SuccessCheck />} swapped={copied} />} onClick={() => void copy()}>
               {copied ? 'Copied' : 'Copy code'}
             </Button>
             {isNativeApp() ? null : (

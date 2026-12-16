@@ -143,6 +143,7 @@ export {
   type RemovedItemView,
   type GuestListSummary,
   type ClaimActionResult,
+  type OnLocalClaim,
   type ClaimOutcome,
   type GiverSessionOptions,
 } from './services/giver-lists.ts'

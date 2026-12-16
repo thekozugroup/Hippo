@@ -14,11 +14,6 @@
     transform var(--dur) var(--ease-move),
     filter var(--dur) var(--ease);
 }
-.icon-swap__icon > svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
 
 .icon-swap:not([data-swapped]) > .icon-swap__to,
 .icon-swap[data-swapped] > .icon-swap__from {

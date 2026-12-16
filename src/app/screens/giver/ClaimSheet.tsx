@@ -1,9 +1,9 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { BottomSheet, Button, Checkbox, MoneyField, TextField } from '../../../ui/index.ts'
-import { LIMITS, type ClaimActionResult, type ClaimRow, type GiverItemView, type GiverListSession } from '../../../core/index.ts'
+import { LIMITS, type ClaimActionResult, type ClaimRow, type GiverItemView, type GiverListSession, type OnLocalClaim } from '../../../core/index.ts'
 import { useNotify } from '../../core/notify.ts'
 import { moneyInputValue, moneyText, parseMoneyInput, priceExample } from '../../lib/format.ts'
-import { actionErrorMessage, claimResultMessage, isCounted } from './giverText.ts'
+import { actionErrorMessage, claimResultMessage, isCounted, localResultMessage } from './giverText.ts'
 import { haptic } from '../../native/index.ts'
 
 export type SheetRequest =
@@ -62,11 +62,28 @@ function Body({ request, session, onDone }: { request: SheetRequest; session: Gi
   const [nickname, setNickname] = useState(request.mode === 'nickname' ? (request.current ?? '') : '')
   const [applyExisting, setApplyExisting] = useState(true)
 
-  const finish = (results: ClaimActionResult[], ok: string) => {
+  // A gift marked (Android app only): a light tap once other devices will count it.
+  const counts = request.mode === 'claim' || request.mode === 'pledge' || request.mode === 'cover'
+  // What the giver was told when the action was saved and judged on this device. From then on
+  // the sheet is closed and sending goes on behind it, so nobody waits on a slow sync server.
+  const told = useRef<string | null>(null)
+  const tell = (message: string, counted: boolean) => {
+    told.current = message
     onDone(true)
-    notify(claimResultMessage(results, ok))
-    // A gift marked (Android app only): a light tap once other devices will count it.
-    if ((request.mode === 'claim' || request.mode === 'pledge' || request.mode === 'cover') && isCounted(results)) haptic('confirm')
+    notify(message)
+    if (counts && counted) haptic('confirm')
+  }
+  const local =
+    (ok: string): OnLocalClaim =>
+    ({ outcome }) => {
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+      tell(localResultMessage(outcome, ok, !offline), !offline && outcome.kind === 'counted')
+    }
+  // Sending has ended. Say so only when it changes what the giver was told.
+  const finish = (results: ClaimActionResult[], ok: string) => {
+    const message = claimResultMessage(results, ok)
+    if (told.current === null) tell(message, isCounted(results))
+    else if (message !== told.current) notify(message)
   }
 
   const submit = async (e: FormEvent) => {
@@ -83,7 +100,8 @@ function Body({ request, session, onDone }: { request: SheetRequest; session: Gi
             setError(`Choose a number from 1 to ${maxQty}.`)
             break
           }
-          finish([await session.claim(request.view.item.id, q)], `You are getting ${title}.`)
+          const ok = `You are getting ${title}.`
+          finish([await session.claim(request.view.item.id, q, local(ok))], ok)
           break
         }
         case 'pledge': {
@@ -93,12 +111,15 @@ function Body({ request, session, onDone }: { request: SheetRequest; session: Gi
             setError(`Enter an amount like ${priceExample(price.currency)}.`)
             break
           }
-          finish([await session.pledge(request.view.item.id, m.amount)], `You chipped in ${moneyText(m)}.`)
+          const ok = `You chipped in ${moneyText(m)}.`
+          finish([await session.pledge(request.view.item.id, m.amount, local(ok))], ok)
           break
         }
-        case 'cover':
-          finish([await session.coverTheRest(request.view.item.id)], `${title} is now covered.`)
+        case 'cover': {
+          const ok = `${title} is now covered.`
+          finish([await session.coverTheRest(request.view.item.id, local(ok))], ok)
           break
+        }
         case 'edit': {
           if (request.row.kind === 'full') {
             const q = Number(qty)
@@ -106,7 +127,7 @@ function Body({ request, session, onDone }: { request: SheetRequest; session: Gi
               setError(`Choose a number from 1 to ${maxQty}.`)
               break
             }
-            finish([await session.updateClaim(request.row.claimId, { quantity: q })], 'Updated.')
+            finish([await session.updateClaim(request.row.claimId, { quantity: q }, local('Updated.'))], 'Updated.')
           } else {
             const currency = request.row.amount?.currency ?? price?.currency
             const m = currency ? parseMoneyInput(amount, currency) : undefined
@@ -118,21 +139,27 @@ function Body({ request, session, onDone }: { request: SheetRequest; session: Gi
               setError(`Contributions are closed: you can only lower yours (up to ${moneyText(pledgeCap)}).`)
               break
             }
-            finish([await session.updateClaim(request.row.claimId, { amount: m.amount })], `Updated to ${moneyText(m)}.`)
+            const ok = `Updated to ${moneyText(m)}.`
+            finish([await session.updateClaim(request.row.claimId, { amount: m.amount }, local(ok))], ok)
           }
           break
         }
-        case 'withdraw':
-          finish([await session.withdraw(request.claimId)], 'Taken back. Others see it as open again.')
+        case 'withdraw': {
+          const ok = 'Taken back. Others see it as open again.'
+          finish([await session.withdraw(request.claimId, local(ok))], ok)
           break
+        }
         case 'nickname': {
           const n = nickname.trim()
-          finish(await session.setNickname(n || undefined, { applyToExisting: applyExisting }), n ? `Friends now see you as ${n}.` : 'Friends now see you as Someone.')
+          const ok = n ? `Friends now see you as ${n}.` : 'Friends now see you as Someone.'
+          finish(await session.setNickname(n || undefined, { applyToExisting: applyExisting, onSaved: () => tell(ok, false) }), ok)
           break
         }
       }
     } catch (err) {
-      setError(actionErrorMessage(err))
+      // Once the sheet has closed there is no form to show the problem in.
+      if (told.current === null) setError(actionErrorMessage(err))
+      else notify(actionErrorMessage(err))
     } finally {
       setBusy(false)
     }

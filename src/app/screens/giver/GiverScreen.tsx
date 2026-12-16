@@ -28,7 +28,7 @@ import { canAddToCalendar, downloadCalendarEvent } from '../../lib/calendar.ts'
 import { formatEventWhen, plural, possessive } from '../../lib/format.ts'
 import { ClaimSheet, type SheetRequest } from './ClaimSheet.tsx'
 import { GiverItemCard, MyGiftLine } from './GiverItemCard.tsx'
-import { actionErrorMessage, claimResultMessage, describeRow, isCounted, itemHeadingId, orderHighlights, OWNER_HIDDEN_NOTE, requestItemId, todayIso } from './giverText.ts'
+import { actionErrorMessage, claimResultMessage, describeRow, isCounted, itemHeadingId, localResultMessage, orderHighlights, OWNER_HIDDEN_NOTE, requestItemId, todayIso } from './giverText.ts'
 import { offersOpenInApp } from '../../pwa/open-in-app.ts'
 import { OpenInAppLink } from '../../pwa/OpenInAppLink.tsx'
 import { installGuideFor, readInstallEnv } from '../../pwa/guide.ts'
@@ -375,9 +375,22 @@ function GiverList({
     if (marking) return
     setMarking(row.claimId)
     try {
-      const r = await session.markPurchased(row.claimId, purchased)
-      notify(claimResultMessage([r], purchased ? 'Marked as bought.' : 'Marked as not bought yet.'))
-      if (purchased && isCounted([r])) haptic('confirm')
+      // Told as soon as it is saved and judged on this device; sending goes on behind it.
+      const ok = purchased ? 'Marked as bought.' : 'Marked as not bought yet.'
+      let told: string | null = null
+      const tell = (message: string, counted: boolean) => {
+        told = message
+        setMarking(null)
+        notify(message)
+        if (purchased && counted) haptic('confirm')
+      }
+      const r = await session.markPurchased(row.claimId, purchased, ({ outcome }) => {
+        const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+        tell(localResultMessage(outcome, ok, !offline), !offline && outcome.kind === 'counted')
+      })
+      const message = claimResultMessage([r], ok)
+      if (told === null) tell(message, isCounted([r]))
+      else if (message !== told) notify(message)
     } catch (e) {
       notify(actionErrorMessage(e))
     } finally {

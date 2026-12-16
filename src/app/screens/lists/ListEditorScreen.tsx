@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
-import { Check, CloudOff, Copy, Link2Off, ListPlus, RefreshCw, Send, Share2, Trash2, X } from 'lucide-react'
+import { CloudOff, Copy, Link2Off, ListPlus, RefreshCw, Send, Share2, Trash2, X } from 'lucide-react'
 import { useLocation } from 'wouter'
 import {
   BottomSheet,
@@ -8,10 +8,12 @@ import {
   Chip,
   EmptyState,
   IconButton,
+  IconSwap,
   LinkButton,
   SectionHeader,
   SegmentedControl,
   Skeleton,
+  SuccessCheck,
   Switch,
   TextArea,
   TextField,
@@ -342,7 +344,7 @@ function ShareLinkBox({
           variant="primary"
           size="md"
           fullWidth
-          icon={copied ? <Check key={copied} className="motion-enter" /> : <Copy />}
+          icon={<IconSwap from={<Copy />} to={<SuccessCheck key={copied} />} swapped={copied > 0} />}
           onClick={() => void copy()}
           data-share-copy=""
           // The visible text leads the name; "Copied" stands alone while it shows.

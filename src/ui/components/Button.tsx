@@ -44,7 +44,15 @@ function classes({ variant = 'secondary', size = 'lg', loading, fullWidth }: But
 function Inner({ icon, loading, children }: Pick<ButtonCommon, 'icon' | 'loading' | 'children'>) {
   return (
     <>
-      {loading ? <span className="btn__spinner" aria-hidden="true" /> : icon ? <span className="btn__icon" aria-hidden="true">{icon}</span> : null}
+      {icon ? (
+        // The spinner takes the icon's place: nothing shifts, the icon turns into it.
+        <span className="btn__icon" aria-hidden="true">
+          {icon}
+          {loading ? <span className="btn__spinner" /> : null}
+        </span>
+      ) : loading ? (
+        <span className="btn__spinner" aria-hidden="true" />
+      ) : null}
       <span className="btn__label">{children}</span>
     </>
   )

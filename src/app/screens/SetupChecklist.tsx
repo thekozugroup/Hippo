@@ -1,12 +1,19 @@
-import { lazy, Suspense, useState } from 'react'
-import { Circle, CircleCheck } from 'lucide-react'
-import { List, ListRow, SectionHeader } from '../../ui/index.ts'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { Circle } from 'lucide-react'
+import { List, ListRow, SectionHeader, SuccessCheck } from '../../ui/index.ts'
 import { markSeen, type SharedList } from '../../core/index.ts'
 import { useCore } from '../core/context.ts'
 import { CHECKLIST_WISHES, type ChecklistTask } from '../core/onboarding.ts'
 import { installTaskName, type InstallGuide } from '../pwa/guide.ts'
 
 const InstallSheet = lazy(() => import('../pwa/InstallSheet.tsx'))
+
+/**
+ * Tasks already seen as done in this visit to the app. A task is confirmed once, when it is first
+ * found done after that (it was finished on another screen): Home is opened many times, and a tick
+ * that plays on every visit would say nothing. Null until the checklist first shows.
+ */
+let seenDone: Set<string> | null = null
 
 /**
  * "Get set up" on Home after first-run setup: tasks that track real state (Hippo installed where
@@ -29,6 +36,19 @@ export function SetupChecklist({
   // null until first opened, so the sheet's code loads on first use and then stays mounted (focus returns to the row on close).
   const [sheet, setSheet] = useState<boolean | null>(null)
   const done = tasks.filter((t) => t.done).length
+  const doneIds = tasks.filter((t) => t.done).map((t) => t.id)
+  // What was done when the checklist first showed plays nothing.
+  const [fresh] = useState(() => {
+    const before = seenDone
+    seenDone ??= new Set(doneIds)
+    return new Set(before ? doneIds.filter((id) => !before.has(id)) : [])
+  })
+  const doneKey = doneIds.join(' ')
+  useEffect(() => {
+    for (const id of doneKey ? doneKey.split(' ') : []) seenDone?.add(id)
+  }, [doneKey])
+  // Done while this screen is open (the install task), or since the checklist was last seen.
+  const [shownDone] = useState(() => new Set(doneIds))
   const draft = lists.find((l) => l.status !== 'published')
   const text: Record<ChecklistTask['id'], { title: string; secondary?: string; href?: string }> = {
     install: install?.openHref
@@ -58,8 +78,8 @@ export function SetupChecklist({
               key={t.id}
               {...(t.done ? {} : d.href ? { href: d.href } : { onClick: () => setSheet(true) })}
               leading={
-                <span key={String(t.done)} className={t.done ? 'setup-task__icon is-done motion-enter' : 'setup-task__icon'} aria-hidden="true">
-                  {t.done ? <CircleCheck /> : <Circle />}
+                <span className={t.done ? 'setup-task__icon is-done' : 'setup-task__icon'} aria-hidden="true">
+                  {t.done ? <SuccessCheck ring still={!fresh.has(t.id) && shownDone.has(t.id)} /> : <Circle />}
                 </span>
               }
               title={

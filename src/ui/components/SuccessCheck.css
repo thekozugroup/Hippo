@@ -26,7 +26,8 @@
 :root[data-booted] .success-check__pulse {
   animation: success-pulse var(--dur-confirm) var(--ease) calc(var(--dur-press)) both;
 }
-:root[data-booted] .icon-swap:not([data-swapped]) .success-check * {
+:root[data-booted] .icon-swap:not([data-swapped]) .success-check *,
+:root[data-booted] .success-check--still * {
   animation: none;
 }
 

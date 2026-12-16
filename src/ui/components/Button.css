@@ -60,6 +60,27 @@
   height: 20px;
   flex: none;
 }
+.btn__icon {
+  position: relative;
+}
+/* Loading with an icon: the icon turns into the spinner in place (scale, blur, opacity), once the
+   wait has lasted --delay-busy. */
+.btn__icon > :not(.btn__spinner) {
+  transition:
+    opacity var(--dur) var(--ease),
+    transform var(--dur) var(--ease-move),
+    filter var(--dur) var(--ease);
+}
+.btn.is-loading .btn__icon > :not(.btn__spinner) {
+  opacity: 0;
+  transform: scale(0.5);
+  filter: blur(var(--blur-swap));
+  transition-delay: var(--delay-busy);
+}
+.btn__icon > .btn__spinner {
+  position: absolute;
+  inset: 1px;
+}
 
 .btn__label {
   min-width: 0;
@@ -108,6 +129,9 @@
   cursor: progress;
 }
 
+/* The spinner waits --delay-busy before it shows: a save on this device is done sooner, and a
+   spinner that flashes for one frame makes a fast action feel slow. Without an icon it takes no
+   room while it waits (browsers that cannot animate `display` show it at once, as before). */
 .btn__spinner {
   width: 18px;
   height: 18px;
@@ -115,12 +139,27 @@
   border-radius: 50%;
   border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
   border-top-color: currentColor;
-  animation: btn-spin 700ms linear infinite;
+  animation:
+    btn-spin 700ms linear infinite,
+    btn-wait var(--delay-busy) step-end,
+    btn-spinner-in var(--dur) var(--ease) var(--delay-busy) backwards;
 }
 
 @keyframes btn-spin {
   to {
-    transform: rotate(360deg);
+    rotate: 360deg;
+  }
+}
+@keyframes btn-wait {
+  from,
+  to {
+    display: none;
+  }
+}
+@keyframes btn-spinner-in {
+  from {
+    opacity: 0;
+    scale: 0.5;
   }
 }
 
@@ -129,6 +168,10 @@
     animation: none;
     border-top-color: color-mix(in srgb, currentColor 30%, transparent);
     border-inline-end-color: currentColor;
+  }
+  .btn__icon > :not(.btn__spinner) {
+    transition: none;
+    filter: none;
   }
 }
 
