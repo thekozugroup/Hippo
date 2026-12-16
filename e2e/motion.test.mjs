@@ -736,6 +736,43 @@ test("feel: a list's name changes its letters only once it has left the sheet, o
     }
   }
   await page.setViewportSize(size)
+
+  // Going deeper and back on a phone with no name that travels: two pages' rows and fields are
+  // not drawn over each other. The page that leaves is gone within a press's time, and the one
+  // that arrives starts as it is nearly gone and ends with the move.
+  const pages = () =>
+    page.evaluate(async () => {
+      const until = performance.now() + 3000
+      const of = (all, what) => all.find((a) => a.effect?.pseudoElement === `::view-transition-${what}(hippo-page)`)?.effect.getTiming()
+      while (performance.now() < until) {
+        const all = document.getAnimations()
+        const old = of(all, 'old')
+        const fresh = of(all, 'new')
+        if (old && fresh) return { dir: document.documentElement.dataset.navDir, leaves: old.duration, waits: fresh.delay, arrives: fresh.delay + fresh.duration }
+        await new Promise((r) => requestAnimationFrame(r))
+      }
+      return null
+    })
+  await page.goto(baseUrl + '#/wishlist')
+  const wish = page.getByRole('link', { name: /Reading lamp/ }).first()
+  await wish.waitFor()
+  await page.waitForFunction(() => document.documentElement.dataset.booted !== undefined && document.documentElement.dataset.navDir === undefined)
+  await page.waitForTimeout(400)
+  for (const [dir, go] of [
+    ['forward', () => wish.click()],
+    ['back', () => page.getByRole('link', { name: 'Back to wishlist' }).click()],
+  ]) {
+    const reading = pages()
+    await go()
+    const seen = await reading
+    assert.ok(seen, `${dir}: the pages move`)
+    assert.equal(seen.dir, dir)
+    assert.ok(seen.leaves <= 100, `${dir}: the page that leaves is gone within a press's time (${seen.leaves} ms)`)
+    assert.ok(seen.waits >= seen.leaves * 0.6 - 1, `${dir}: the page that arrives starts as the other is nearly gone (${seen.waits} ms)`)
+    assert.ok(Math.abs(seen.arrives - 280) < 1, `${dir}: and ends with the move (${seen.arrives} ms)`)
+    await page.waitForFunction(() => document.documentElement.dataset.navDir === undefined)
+    await page.waitForTimeout(300)
+  }
   assertNoProblems(owner.problems)
 })
 
@@ -797,4 +834,39 @@ test('feel: a gift whose connection drops for a moment goes out with the next tr
   assert.deepEqual(await waits(), [], 'nothing says the take-back waits')
   assert.equal(await page.locator('.toast').count(), 0)
   assertNoProblems(u.problems)
+})
+
+test('feel: the notice that the sync servers are not reached unfolds over the list, and the cards glide for it both ways', async ({ browser, relay, baseUrl, state }) => {
+  const { link } = need(state, 'mo', 'feel: sharing and copying are each confirmed once')
+  const u = await newUser(browser, relay, 'mo-away', state)
+  const { page } = u
+  await page.goto(baseUrl)
+  await skipSetup(page)
+  await page.goto(link)
+  await page.locator('.giver-items > article').first().waitFor({ timeout: 20000 })
+  await page.waitForTimeout(600)
+  // Opened again while the servers are away: the list this device saved shows, and the notice
+  // comes once the servers have had their time to answer.
+  relay.pause()
+  try {
+    await page.reload()
+    await page.locator('.giver-items > article').first().waitFor({ timeout: 20000 })
+    const notice = page.getByText('Hippo cannot reach its sync servers')
+    assert.equal(await notice.count(), 0, 'not said before the servers had time to answer')
+    let stop = await watchTop(page, '.giver-items')
+    await notice.waitFor({ timeout: 20000 })
+    await page.waitForTimeout(500)
+    const down = travel(await stop())
+    assert.ok(down.whole > 100, `the notice takes room (${down.whole}px)`)
+    assert.ok(down.step < down.whole / 2, `the cards glide down for it (largest step ${down.step}px of ${down.whole}px)`)
+    stop = await watchTop(page, '.giver-items')
+    relay.resume()
+    await notice.waitFor({ state: 'detached', timeout: 30000 })
+    await page.waitForTimeout(400)
+    const up = travel(await stop())
+    assert.ok(up.whole < -100, `the notice gives its room back (${up.whole}px)`)
+    assert.ok(up.step < -up.whole / 2, `the cards glide back up (largest step ${up.step}px of ${up.whole}px)`)
+  } finally {
+    relay.resume()
+  }
 })

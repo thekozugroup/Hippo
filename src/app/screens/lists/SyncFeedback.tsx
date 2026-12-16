@@ -58,9 +58,10 @@ export function SyncFeedback({ summary, kind = 'sent', unfold = true, part }: { 
               </li>
             ))}
           </ul>
-          <p>
-            {words.note} <a href="#/data">Where your data is</a>
-          </p>
+          <p>{words.note}</p>
+          <a className="app-text-link app-text-link--line" href="#/data">
+            Where your data is
+          </a>
         </details>
       </div>
     </div>

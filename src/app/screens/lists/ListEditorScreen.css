@@ -87,6 +87,8 @@
   justify-content: space-between;
   gap: var(--sp-3);
   min-height: var(--h-min);
+  /* The buttons that take a wish off are full-size targets: this keeps two of them apart. */
+  padding-block: var(--sp-1);
 }
 .list-wish__title {
   min-width: 0;

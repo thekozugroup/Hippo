@@ -9,7 +9,8 @@ export interface NotifyOptions {
   quiet?: boolean
   /**
    * With `quiet`: the words answer a press whose result the page itself now shows. A toast still
-   * showing is about what was there before, and is taken away with them.
+   * showing is about what was there before, and is taken away with them. With no words (the
+   * press has only begun, and the page shows that), the toast is taken away and nothing is said.
    */
   replace?: boolean
 }

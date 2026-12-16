@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bookmark, ChevronDown, Copy, Download, ExternalLink, Globe, RotateCcw, ShieldCheck, Tags, Upload } from 'lucide-react'
-import { Button, LinkButton, SectionHeader, SegmentedControl, Switch, TextArea, TextField } from '../../../ui/index.ts'
+import { Button, LinkButton, SectionHeader, Switch, TextArea, TextField } from '../../../ui/index.ts'
+import { SegmentedControl } from '../../../ui/components/SegmentedControl.tsx'
 import {
   DEFAULT_RELAYS,
   isRelayUrl,
@@ -491,7 +492,10 @@ function RelaySection() {
       </summary>
       <section className="app-stack settings-deploy__body" aria-labelledby="set-relays">
       <p className="app-note">
-        Your wishes travel encrypted through these public servers. Lists you share from now on use them, and sync uses them along with the default servers. <a href="#/data">Where your data is</a>
+        Your wishes travel encrypted through these public servers. Lists you share from now on use them, and sync uses them along with the default servers.{' '}
+        <a className="app-text-link" href="#/data">
+          Where your data is
+        </a>
       </p>
       {core.forcedRelays ? (
         <p className="app-banner" role="note">

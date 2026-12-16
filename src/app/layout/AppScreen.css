@@ -264,6 +264,13 @@ ul.app-steps {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+/* On a line of its own (not inside a sentence) it is a full-size target. */
+.app-text-link--line {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: var(--h-min);
+}
 
 .app-section-title {
   margin: 0;

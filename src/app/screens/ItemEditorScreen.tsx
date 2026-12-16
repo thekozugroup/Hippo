@@ -8,7 +8,6 @@ import {
   EmptyState,
   LinkButton,
   MoneyField,
-  SegmentedControl,
   Select,
   Skeleton,
   Switch,
@@ -17,6 +16,7 @@ import {
   Thumb,
   TwoTone,
 } from '../../ui/index.ts'
+import { SegmentedControl } from '../../ui/components/SegmentedControl.tsx'
 import { Unfold } from '../../ui/components/Unfold.tsx'
 import {
   addWishToList,

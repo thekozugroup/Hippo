@@ -22,7 +22,7 @@ export function NotifyProvider({ children }: { children: ReactNode }) {
   const notify = useCallback(
     (message: string, options?: NotifyOptions) => {
       if (!options?.quiet) return show(message)
-      setSaid((prev) => ({ message, n: (prev?.n ?? 0) + 1 }))
+      if (message) setSaid((prev) => ({ message, n: (prev?.n ?? 0) + 1 }))
       if (options.replace) setToast(null)
     },
     [show],

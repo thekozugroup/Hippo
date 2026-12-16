@@ -6,7 +6,8 @@
 
 import { useState, type ReactNode } from 'react'
 import { Check, ExternalLink } from 'lucide-react'
-import { Button, SegmentedControl, TextField } from '../../../ui/index.ts'
+import { Button, TextField } from '../../../ui/index.ts'
+import { SegmentedControl } from '../../../ui/components/SegmentedControl.tsx'
 import { useCore } from '../../core/context.ts'
 import { connectSite } from '../../lib/connect-site.ts'
 import type { FileFetcher } from '../../lib/site-check.ts'

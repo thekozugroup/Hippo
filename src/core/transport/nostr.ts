@@ -20,6 +20,19 @@ const DEFAULT_EOSE_TIMEOUT = 6000
 /** How often a send that waits for its answer looks whether its connection is still there. */
 const CONNECTION_CHECK_MS = 200
 
+interface OpenPublish {
+  timeout?: ReturnType<typeof setTimeout>
+}
+
+/**
+ * The sends a relay of the library is waiting on, by event id. Not part of its public types
+ * (nostr-tools 2.26: `AbstractRelay.openEventPublishes`); nostr.test.ts fails if it goes away.
+ */
+export function openPublishes(relay: object): Map<string, OpenPublish> | undefined {
+  const open = (relay as { openEventPublishes?: unknown }).openEventPublishes
+  return open instanceof Map ? (open as Map<string, OpenPublish>) : undefined
+}
+
 function message(e: unknown): string {
   if (e instanceof Error) return e.message
   return typeof e === 'string' ? e : 'unknown error'
@@ -63,16 +76,26 @@ export class NostrTransport implements Transport {
    * One relay's answer to a send. A send whose connection is lost before the answer ends there:
    * the library keeps it open until its own timeout (it connects again later by itself, and does
    * not send again), so the caller's retry would wait seconds for an answer that cannot come.
+   * The library's record of the send is ended with it (`openPublishes`): left behind, its timer
+   * would end a later send of the same event, the retry, as timed out.
    */
   private async publishTo(url: string, event: NostrEvent): Promise<string> {
     const relay = await this.pool.ensureRelay(url, { connectionTimeout: Math.max(this.publishTimeoutMs * 0.8, this.publishTimeoutMs - 1000) })
     return new Promise<string>((resolve, reject) => {
+      const answer = relay.publish(event)
+      // The record is made before `publish` first waits, so this one is this send's.
+      const open = openPublishes(relay)
+      const mine = open?.get(event.id)
       const watch = setInterval(() => {
         if (relay.connected) return
         clearInterval(watch)
+        if (mine && open?.get(event.id) === mine) {
+          clearTimeout(mine.timeout)
+          open.delete(event.id)
+        }
         reject(new Error('connection lost'))
       }, CONNECTION_CHECK_MS)
-      relay.publish(event).then(resolve, reject).finally(() => clearInterval(watch))
+      answer.then(resolve, reject).finally(() => clearInterval(watch))
     })
   }
 

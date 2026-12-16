@@ -6,7 +6,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Copy, Send, Share2, X } from 'lucide-react'
-import { Button, IconSwap, LabelSwap, LinkButton, SuccessCheck, TextField, cx } from '../../../ui/index.ts'
+import { Button, IconSwap, LabelSwap, lastInput, LinkButton, SuccessCheck, TextField, cx } from '../../../ui/index.ts'
 import { Unfold } from '../../../ui/components/Unfold.tsx'
 import { cancelTransfer, watchTransfer, type Core, type OutgoingState, type OutgoingTransfer } from '../../../core/index.ts'
 import { useCore } from '../../core/context.ts'
@@ -69,6 +69,9 @@ export default function AddDeviceScreen() {
   const [copied, markCopied] = useCopied()
   const [cancelling, setCancelling] = useState(false)
   const makeButton = useRef<HTMLButtonElement>(null)
+  const copyButton = useRef<HTMLButtonElement>(null)
+  // A link made by a press in this visit (not one that was there when the screen opened).
+  const made = useRef(false)
 
   useEffect(() => {
     if (s?.phase !== 'waiting') return undefined
@@ -88,7 +91,11 @@ export default function AddDeviceScreen() {
     setError(undefined)
     setProgress(0)
     try {
-      start(core, await makeDeviceLink(core, shareBaseUrl(), setProgress))
+      const link = await makeDeviceLink(core, shareBaseUrl(), setProgress)
+      made.current = true
+      start(core, link)
+      // The link's part unfolds where the button was; the words are for screen readers.
+      notify('Link made. It works for 15 minutes.', { quiet: true })
     } catch (e) {
       setError(transferStartError(e))
     } finally {
@@ -130,6 +137,23 @@ export default function AddDeviceScreen() {
   }
 
   const waiting = s?.phase === 'waiting'
+  // The pressed button leaves as the link comes: the keyboard carries on at "Copy link", which
+  // takes its place, unless the person has put focus somewhere that is still there.
+  useEffect(() => {
+    if (!waiting || !made.current) return undefined
+    made.current = false
+    const id = requestAnimationFrame(() => {
+      const active = document.activeElement
+      if (active && active !== document.body && active.tagName !== 'H1' && active.isConnected) return
+      const target = copyButton.current
+      target?.focus({ preventScroll: true })
+      if (target && lastInput() !== 'pointer') {
+        const box = target.getBoundingClientRect()
+        if (box.top < 0 || box.bottom > window.innerHeight) target.scrollIntoView({ block: 'nearest' })
+      }
+    })
+    return () => cancelAnimationFrame(id)
+  }, [waiting])
   const ended =
     s?.phase === 'moved'
       ? 'Your other device is signed in.'
@@ -169,7 +193,7 @@ export default function AddDeviceScreen() {
               {timeLeftText(s.transfer.expiresAtMs - now)}
             </p>
             <div className="app-row app-row--fill">
-              <Button variant="primary" size="md" fullWidth icon={<IconSwap from={<Copy />} to={<SuccessCheck key={copied} />} swapped={copied > 0} />} onClick={() => void copy()}>
+              <Button ref={copyButton} variant="primary" size="md" fullWidth icon={<IconSwap from={<Copy />} to={<SuccessCheck key={copied} />} swapped={copied > 0} />} onClick={() => void copy()}>
                 <LabelSwap from="Copy link" to="Copied" swapped={copied > 0} />
               </Button>
               {canShareSheet() ? (

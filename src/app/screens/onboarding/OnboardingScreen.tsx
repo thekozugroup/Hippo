@@ -17,7 +17,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Bookmark, X } from 'lucide-react'
 import { useLocation } from 'wouter'
-import { Chip, HeroBackground, IconButton, StepScreen, TextField, TwoTone } from '../../../ui/index.ts'
+import { Chip, HeroBackground, IconButton, TextField, TwoTone } from '../../../ui/index.ts'
+import { StepScreen } from '../../../ui/components/StepScreen.tsx'
 import {
   LIMITS,
   setOnboarding,

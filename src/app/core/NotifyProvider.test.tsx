@@ -68,4 +68,20 @@ describe('NotifyProvider', () => {
     expect(screen.getByRole('status')).toHaveTextContent('')
     expect(container.ownerDocument.querySelector('[data-notify-quiet]')).toHaveTextContent('Shared. Copy the link and send it.')
   })
+
+  it('with no words, "replace" takes the toast away and says nothing', () => {
+    let notify: Notify = () => undefined
+    const { container } = render(
+      <NotifyProvider>
+        <Grab onReady={(n) => (notify = n)} />
+      </NotifyProvider>,
+    )
+    const quiet = () => container.ownerDocument.querySelector('[data-notify-quiet]')
+    act(() => notify('Link copied.', { quiet: true }))
+    act(() => notify('Sharing stopped.'))
+    act(() => notify('', { quiet: true, replace: true }))
+    expect(screen.getByRole('status')).toHaveTextContent('')
+    // What was being said is not cut off by an empty message.
+    expect(quiet()).toHaveTextContent('Link copied.')
+  })
 })

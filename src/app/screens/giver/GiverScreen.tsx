@@ -34,6 +34,7 @@ import { describeRow, itemHeadingId, orderHighlights, sentNote, SENT_SHOWN_MS, O
 import { useMarkPurchased } from './useMarkPurchased.ts'
 import { useClaimNow } from './useClaimNow.ts'
 import { useBrowserOnline } from './useNotSent.ts'
+import { Unfold } from '../../../ui/components/Unfold.tsx'
 import { useSending, type Sending } from './useSending.ts'
 import { myRow, takesBackAtOnce, useTakeBack } from './useTakeBack.ts'
 import { offersOpenInApp } from '../../pwa/open-in-app.ts'
@@ -622,7 +623,11 @@ function GiverList({
         <HighlightChips highlights={view.highlights} selected={chosen?.id} onSelect={choose} />
       ) : null}
 
-      {view.status === 'offline' ? <ConnectionBanner hasList={meta !== null} onRetry={() => session.retryNow()} /> : null}
+      {/* It comes and goes while the list is on the page: unfolded, so the cards glide and never
+          jump under a finger. */}
+      <Unfold open={view.status === 'offline'}>
+        <ConnectionBanner hasList={meta !== null} onRetry={() => session.retryNow()} />
+      </Unfold>
       {/* While the sync servers are not reached at all, the banner above says it already; and for
           the moment after, while the gifts go out (`useSending`). "Sent." ends that wait too. */}
       {meta && view.status !== 'unpublished' ? (

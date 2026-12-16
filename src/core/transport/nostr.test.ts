@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure'
 // Renamed: the `use` prefix makes the React hooks lint rule treat it as a hook.
-import { useWebSocketImplementation as setWebSocketImplementation } from 'nostr-tools/pool'
+import { SimplePool, useWebSocketImplementation as setWebSocketImplementation } from 'nostr-tools/pool'
 import WebSocket from 'ws'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { randomId } from '../crypto/bytes.ts'
@@ -13,7 +13,7 @@ import type { CoreDeps } from '../services/deps.ts'
 import { createItem } from '../services/wishlist.ts'
 import { startMockRelay, type MockRelay } from '../testing/mock-relay.ts'
 import { waitFor } from '../testing/fixtures.ts'
-import { NostrTransport, createNostrTransportProvider } from './nostr.ts'
+import { NostrTransport, createNostrTransportProvider, openPublishes } from './nostr.ts'
 import type { EoseInfo, NostrEvent } from './types.ts'
 
 // Nothing listens on port 1; connections are refused immediately.
@@ -194,6 +194,42 @@ describe('NostrTransport against the mock relay', () => {
       relay.resume()
     }
     expect((await t.publish(e)).ok).toBe(true)
+  })
+
+  it('a send that ended with its connection does not end the retry of the same event', async () => {
+    const pool = new SimplePool({ enableReconnect: true })
+    const t = new NostrTransport([relay.url], { pool, publishTimeoutMs: 3000 })
+    try {
+      expect((await t.publish(event('warm', 1000))).ok).toBe(true)
+      const lib = await pool.ensureRelay(relay.url)
+      // The library's record of open sends is not in its public types: this fails if it moves.
+      expect(openPublishes(lib)).toBeInstanceOf(Map)
+      // The library gives a send 1.2 s here (4.4 s by default); the relay answers after 0.8 s.
+      lib.publishTimeout = 1200
+      relay.setLatency(800)
+      const e = event('slot', 1001)
+      const began = Date.now()
+      const first = t.publish(e)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(openPublishes(lib)?.has(e.id)).toBe(true)
+      relay.pause()
+      expect((await first).relays[0]?.message).toBe('connection lost')
+      expect(openPublishes(lib)?.has(e.id)).toBe(false)
+      relay.resume()
+      // The retry: the same event, answered after the first send's time would have run out.
+      lib.publishTimeout = 4400
+      relay.setLatency(1100)
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, 500 - (Date.now() - began))))
+      const again = await t.publish(e)
+      expect(Date.now() - began).toBeGreaterThan(1300)
+      // (The relay may have stored the first one before the connection went: either way it has it.)
+      expect(again.relays.map((r) => r.ok)).toEqual([true])
+    } finally {
+      relay.setLatency(0)
+      relay.resume()
+      t.close()
+      pool.destroy()
+    }
   })
 
   it('reports failure without throwing when every relay is dead', async () => {

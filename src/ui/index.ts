@@ -1,3 +1,7 @@
+// What the first screen may load. A component that only screens loaded later use is not listed
+// here and is imported by path (`Unfold`, `SegmentedControl`, `StepScreen`, `StepProgress`, and
+// `followMotion.ts`): a module with a stylesheet of its own cannot be dropped from the first
+// load once this file names it.
 export { cx } from './cx.ts'
 export { wearFor, type Wear } from './occasion.ts'
 export { EXPANDED_QUERY, MEDIUM_QUERY, layoutSize, useLayoutSize } from './layout.ts'
@@ -51,8 +55,6 @@ export { Screen } from './components/Screen.tsx'
 export type { ScreenProps } from './components/Screen.tsx'
 export { SectionHeader } from './components/SectionHeader.tsx'
 export type { SectionHeaderProps } from './components/SectionHeader.tsx'
-export { SegmentedControl } from './components/SegmentedControl.tsx'
-export type { SegmentedControlProps, SegmentedOption } from './components/SegmentedControl.tsx'
 export { Select } from './components/Select.tsx'
 export type { SelectProps } from './components/Select.tsx'
 export { SideNav } from './components/SideNav.tsx'
@@ -63,10 +65,6 @@ export { Skeleton } from './components/Skeleton.tsx'
 export type { SkeletonProps } from './components/Skeleton.tsx'
 export { SlideButton, SLIDE_COMPLETE_EVENT } from './components/SlideButton.tsx'
 export type { SlideButtonProps } from './components/SlideButton.tsx'
-export { StepProgress } from './components/StepProgress.tsx'
-export type { StepProgressProps } from './components/StepProgress.tsx'
-export { StepScreen } from './components/StepScreen.tsx'
-export type { StepScreenProps } from './components/StepScreen.tsx'
 export { StatusPill } from './components/StatusPill.tsx'
 export type { Status, StatusPillProps } from './components/StatusPill.tsx'
 export { SuccessCheck } from './components/SuccessCheck.tsx'

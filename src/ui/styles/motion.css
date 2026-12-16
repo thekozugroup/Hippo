@@ -66,6 +66,17 @@
 :root[data-nav-dir='back']::view-transition-new(hippo-step) {
   animation: vt-in-from-start var(--dur-page) var(--ease-move) both;
 }
+/* Nor are two pages' rows and fields: the page that leaves is gone within a press's time, and the
+   one that arrives starts as it is nearly gone (as between destinations) and ends when it did. */
+:root[data-nav-dir='forward']::view-transition-old(hippo-page),
+:root[data-nav-dir='back']::view-transition-old(hippo-page) {
+  animation-duration: var(--dur-press);
+}
+:root[data-nav-dir='forward']::view-transition-new(hippo-page),
+:root[data-nav-dir='back']::view-transition-new(hippo-page) {
+  animation-delay: calc(var(--dur-press) * 0.6);
+  animation-duration: calc(var(--dur-page) - var(--dur-press) * 0.6);
+}
 /* Two headlines are never drawn over each other. Going deeper or back, the old title is where the
    new one's back arrow or first letters come: it is gone within a press's time, and the new
    headline starts then and still arrives with its page. */
@@ -302,12 +313,21 @@
   }
   /* A name that travels (hippo-object): here it is over the sheet for longer, and the page that
      arrives waits for it. The page that leaves fades evenly, and until a press's time after the
-     other has begun, so the sheet is never empty between the two. */
+     other has begun, so the sheet is never empty between the two. It goes out of focus as it
+     fades, most of that early: by the time the other page's text comes, what is left of it is
+     soft shapes, and two texts are never read through each other. */
   :root[data-nav-object][data-nav-dir='forward']::view-transition-old(hippo-page) {
-    animation: vt-fade-out calc(var(--dur-sheet) * var(--object-clear, 0.3) + var(--dur-press)) linear both;
+    animation:
+      vt-fade-out calc(var(--dur-sheet) * var(--object-clear, 0.3) + var(--dur-press)) linear both,
+      vt-soften calc(var(--dur-sheet) * var(--object-clear, 0.3) + var(--dur-press)) ease-out both;
   }
 }
 
+@keyframes vt-soften {
+  to {
+    filter: blur(8px);
+  }
+}
 @keyframes vt-fade-out {
   to {
     opacity: 0;

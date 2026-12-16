@@ -141,6 +141,23 @@ describe('account screens', () => {
     expect(await core.db.items.count()).toBe(1)
   })
 
+  it('Add a device: when the link is made, focus is on "Copy link" and the link is said to be ready', async () => {
+    const core = newCore()
+    await createItem(core.db, { title: 'Kite' }, core.now())
+    const user = userEvent.setup()
+    window.location.hash = '#/move'
+    const { unmount } = render(<App core={core} />)
+    await user.click(await screen.findByRole('button', { name: 'Make a link' }))
+    expect(await screen.findByRole('textbox', { name: 'Device link' }, { timeout: 5000 })).toBeInTheDocument()
+    // The pressed button left as the link came: the keyboard carries on at the link's first button.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Copy link' })).toHaveFocus())
+    expect(document.querySelector('[data-notify-quiet]')).toHaveTextContent('Link made. It works for 15 minutes.')
+    // Cancelled, the keyboard carries on at the button that makes the next one.
+    await user.click(screen.getByRole('button', { name: 'Cancel link' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Make a new link' })).toHaveFocus())
+    unmount()
+  })
+
   it('Settings: signing out can remove this device copy', async () => {
     const core = newCore()
     const user = userEvent.setup()

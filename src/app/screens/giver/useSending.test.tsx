@@ -279,6 +279,32 @@ describe('useSending: the watch and what the screen says, together', () => {
   })
 })
 
+describe('useSending: a later wait is a wait of its own', () => {
+  it('a gift that lost in an earlier wait, and is still lost, does not make the next "Sent." about "other" gifts', async () => {
+    const s = list([{ id: 'b', title: 'Mug', pending: true }])
+    expect(s.labels()).toBe('b')
+    // The only gift of the first wait loses: the wait ends there, with nothing sent to say.
+    s.to([{ id: 'b', title: 'Mug', pending: true, lost: true }])
+    expect(s.labels()).toBe('')
+    await s.read()
+    expect(s.line()).toBe('')
+    // Later, another gift has to wait, and goes out. The mug is still lost, and was said then.
+    s.to([
+      { id: 'b', title: 'Mug', lost: true },
+      { id: 'a', title: 'Kite', pending: true },
+    ])
+    act(() => vi.advanceTimersByTime(LATE_SEND_MS))
+    expect(s.labels()).toBe('a')
+    s.to([
+      { id: 'b', title: 'Mug', lost: true },
+      { id: 'a', title: 'Kite' },
+    ])
+    await s.read()
+    expect(s.line()).toBe('Sent.')
+    s.unmount()
+  })
+})
+
 describe('useSending: a send that is refused a moment after the gift was made', () => {
   /** A gift made now on the open list, whose first send is refused at once (the connection dropped). */
   function refused(s: ReturnType<typeof list>, id: string) {
@@ -355,6 +381,46 @@ describe('useSending: while the sync servers are not reached, the connection ban
     s.to([{ id: 'a', title: 'Kite' }])
     await s.read()
     expect(s.line()).toBe('Sent.')
+    s.unmount()
+  })
+
+  it('gifts that have gone out are not said to wait while the list is read again, however long the read takes', async () => {
+    const s = list([
+      { id: 'a', title: 'Kite', pending: true },
+      { id: 'b', title: 'Socks', pending: true },
+    ])
+    // A read that takes its time, as on a slow connection.
+    s.refresh.mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve([]), 700)))
+    s.to(
+      [
+        { id: 'a', title: 'Kite', pending: true },
+        { id: 'b', title: 'Socks', pending: true },
+      ],
+      'offline',
+    )
+    // Reached again: the gifts go out one after the other, the second during the first's read.
+    s.to([
+      { id: 'a', title: 'Kite', pending: true },
+      { id: 'b', title: 'Socks', pending: true },
+    ])
+    await act(() => vi.advanceTimersByTimeAsync(300))
+    s.to([
+      { id: 'a', title: 'Kite' },
+      { id: 'b', title: 'Socks', pending: true },
+    ])
+    await act(() => vi.advanceTimersByTimeAsync(300))
+    s.to([
+      { id: 'a', title: 'Kite' },
+      { id: 'b', title: 'Socks' },
+    ])
+    // Past the moment the banner's word stands for a gift that has not gone out: these have.
+    const lines: string[] = []
+    for (let at = 600; at < 5000; at += 100) {
+      await act(() => vi.advanceTimersByTimeAsync(100))
+      lines.push(s.line())
+    }
+    expect(lines.filter((l) => l !== '' && l !== 'Sent.')).toEqual([])
+    expect(lines).toContain('Sent.')
     s.unmount()
   })
 

@@ -1,7 +1,7 @@
 // @vitest-environment node
 // Hidden guest lists, closed contributions, owner sync tracking and
 // tracking-parameter stripping.
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isHippoError } from '../errors.ts'
 import { testClock, testDevice, waitFor } from '../testing/fixtures.ts'
 import { MemoryNetwork } from '../transport/memory.ts'
@@ -17,6 +17,7 @@ import {
   retryPendingSync,
   rotateList,
   sharedItemIdFor,
+  syncList,
   syncListsForItem,
   unpublishList,
 } from './owner-lists.ts'
@@ -136,6 +137,36 @@ describe('owner sync tracking', () => {
     const after = await getSharedList(owner.db, list.id)
     expect(after?.syncPending).toBeUndefined()
     expect(after?.linkPending).toBeUndefined()
+  })
+
+  it('"Try again" for a list the retry has sent meanwhile asks no relay and does not mark the list as waiting', async () => {
+    const network = new MemoryNetwork()
+    const clock = testClock()
+    const owner = testDevice(network, clock, 'owner')
+    const item = await createItem(owner.db, { title: 'Kite' })
+    const list = await createSharedList(owner, { name: 'Kites', itemIds: [item.id] })
+    owner.transport.offline = true
+    await publishList(owner, list.id)
+    // Still waiting: "Try again" sends it like any sync.
+    owner.transport.offline = false
+    const publish = vi.spyOn(owner.transport, 'publish')
+    const sent = await syncList(owner, list.id, { pendingOnly: true })
+    expect(sent.ok).toBe(true)
+    expect(publish).toHaveBeenCalled()
+    expect((await getSharedList(owner.db, list.id))?.linkPending).toBeUndefined()
+    // Nothing waits now: a second press is answered with an empty report, and nothing is written.
+    publish.mockClear()
+    const writes: unknown[] = []
+    const note = (mods: unknown) => void writes.push(mods)
+    owner.db.sharedLists.hook('updating', note)
+    try {
+      const again = await syncList(owner, list.id, { pendingOnly: true })
+      expect(again).toEqual({ listId: list.id, ok: true, events: [] })
+      expect(publish).not.toHaveBeenCalled()
+      expect(writes).toEqual([])
+    } finally {
+      owner.db.sharedLists.hook('updating').unsubscribe(note)
+    }
   })
 
   it('an item edit made offline reaches givers on the next retry, without opening the list', async () => {
