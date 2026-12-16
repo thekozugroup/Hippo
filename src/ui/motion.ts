@@ -51,24 +51,38 @@ export function layoutTop(el: HTMLElement): number {
 }
 
 let anchoringBack = 0
+/** How many callers have taken the anchoring over and not given it back (`ownAnchoring`). */
+let anchoringHeld = 0
 
 /**
  * The app moves what a change of layout pushes by itself (the glides below, `holdView`), so the
  * browser's own scroll anchoring is off for that one layout: left on, it moves the window for the
  * same change, and what is in view jumps one way and then glides back. Call it before the places
  * are read: reading them lays the page out, and that is when the browser moves the window.
+ *
+ * It stays off until two frames have been drawn, or until every caller that took it has given it
+ * back (`browserAnchoring`), whichever is first: several parts may take it in one commit (a
+ * notice that unfolds, and the list under it), and one that found nothing moved must not end it
+ * for another that did.
  */
 export function ownAnchoring(): void {
   const root = document.documentElement
+  anchoringHeld += 1
   root.style.setProperty('overflow-anchor', 'none')
   window.cancelAnimationFrame(anchoringBack)
   anchoringBack = window.requestAnimationFrame(() => {
-    anchoringBack = window.requestAnimationFrame(browserAnchoring)
+    anchoringBack = window.requestAnimationFrame(() => {
+      anchoringHeld = 0
+      root.style.removeProperty('overflow-anchor')
+    })
   })
 }
 
-/** Gives the anchoring back at once: the layout that was read moved nothing. */
+/** Gives the caller's own take back at once: the layout it read moved nothing. */
 function browserAnchoring(): void {
+  if (anchoringHeld === 0) return
+  anchoringHeld -= 1
+  if (anchoringHeld > 0) return
   window.cancelAnimationFrame(anchoringBack)
   document.documentElement.style.removeProperty('overflow-anchor')
 }
@@ -211,8 +225,10 @@ export function useListMotion(ref: RefObject<HTMLElement | null>, enabled = true
     if (tail) (hold.current ??= pageHold()).settle(prev !== null && kids.length === count.current && kids.every((k) => prev.has(k)))
     count.current = kids.length
     if (!prev) return
-    // The first one that has moved, in the order of the page: what changed is before it. When
-    // that is above the window (a card far up that got a line), what is in view stays where it is.
+    // The first one that has moved, in the order of the page: what changed is before it, so it
+    // ends where that one begins, before the change and after it. When both of those places are
+    // above the window (a card far up that got a line, or that was taken away), all of the change
+    // is, and what is in view stays where it is.
     const all = [...kids, ...after]
     const moved = (k: HTMLElement) => Math.abs((prev.get(k) ?? Number.NaN) - (next.get(k) ?? Number.NaN)) > 0.5
     const first = all.findIndex(moved)
@@ -222,10 +238,13 @@ export function useListMotion(ref: RefObject<HTMLElement | null>, enabled = true
     }
     let held = 0
     const firstMoved = all[first]
-    const changed = first > 0 ? (all[first - 1] ?? null) : null
-    if (firstMoved && changed && aboveWindow(changed)) {
-      held = (next.get(firstMoved) ?? 0) - (prev.get(firstMoved) ?? 0)
-      holdView(held)
+    if (firstMoved) {
+      const was = prev.get(firstMoved) ?? 0
+      const now = next.get(firstMoved) ?? 0
+      if (el.getBoundingClientRect().top + Math.max(was, now) <= 0.5) {
+        held = now - was
+        holdView(held)
+      }
     }
     if (motionOff()) return
     const dur = durationToken('--dur-page', 280)

@@ -547,25 +547,41 @@ test('feel: a list made after the wishlist is shared is with friends at once, an
 /**
  * Records, every frame from now on, where `selector`'s first match is seen on the page (from the
  * page's top, so scrolling does not count; null while it takes no room). `stop()` gives the samples.
+ * `stop.glides()` gives the time, in ms, of every glide seen on it or on a part it is inside
+ * (animations started by script, which is how what follows a part is moved): how long a glide
+ * takes is the same on a busy machine, where a frame that is dropped makes one step look large.
  */
 async function watchTop(page, selector) {
   await page.evaluate((sel) => {
     window.__tops = []
+    window.__glides = new Set()
     window.__watching = true
     const look = () => {
       if (!window.__watching) return
       const el = document.querySelector(sel)
       window.__tops.push(el && el.getClientRects().length > 0 ? Math.round((el.getBoundingClientRect().top + window.scrollY) * 10) / 10 : null)
+      for (let part = el; part && !part.classList.contains('sheet'); part = part.parentElement) {
+        for (const a of part.getAnimations()) if (!(a instanceof CSSAnimation) && !(a instanceof CSSTransition)) window.__glides.add(a.effect.getTiming().duration)
+      }
       requestAnimationFrame(look)
     }
     look()
   }, selector)
-  return () =>
+  const stop = () =>
     page.evaluate(() => {
       window.__watching = false
       return window.__tops
     })
+  stop.glides = () => page.evaluate(() => [...window.__glides])
+  return stop
 }
+
+/** A duration token of the app (`--dur-exit`), in ms. */
+const durationOf = (page, token) =>
+  page.evaluate((token) => {
+    const raw = getComputedStyle(document.documentElement).getPropertyValue(token).trim()
+    return Number.parseFloat(raw) * (raw.endsWith('ms') ? 1 : 1000)
+  }, token)
 
 /** The largest change between two frames in a run of positions, and the change from first to last. */
 function travel(tops) {
@@ -856,16 +872,23 @@ test('feel: the notice that the sync servers are not reached unfolds over the li
     let stop = await watchTop(page, '.giver-items')
     await notice.waitFor({ timeout: 20000 })
     await page.waitForTimeout(500)
-    const down = travel(await stop())
+    // Judged by the glide's own time and by places seen on the way, not by the size of one
+    // step: a frame dropped on a busy machine makes a step large, and is no jump.
+    const places = (tops) => new Set(tops.filter((t) => t !== null)).size
+    const coming = await stop()
+    const down = travel(coming)
     assert.ok(down.whole > 100, `the notice takes room (${down.whole}px)`)
-    assert.ok(down.step < down.whole / 2, `the cards glide down for it (largest step ${down.step}px of ${down.whole}px)`)
+    assert.deepEqual(await stop.glides(), [await durationOf(page, '--dur-page')], 'the cards glide down for it over the time the notice takes to unfold')
+    assert.ok(places(coming) >= 4, `and are seen on the way (${places(coming)} places)`)
     stop = await watchTop(page, '.giver-items')
     relay.resume()
     await notice.waitFor({ state: 'detached', timeout: 30000 })
     await page.waitForTimeout(400)
-    const up = travel(await stop())
+    const going = await stop()
+    const up = travel(going)
     assert.ok(up.whole < -100, `the notice gives its room back (${up.whole}px)`)
-    assert.ok(up.step < -up.whole / 2, `the cards glide back up (largest step ${up.step}px of ${up.whole}px)`)
+    assert.deepEqual(await stop.glides(), [await durationOf(page, '--dur-exit')], 'the cards glide back up over the time the notice takes to fold')
+    assert.ok(places(going) >= 3, `and are seen on the way (${places(going)} places)`)
   } finally {
     relay.resume()
   }
@@ -875,12 +898,17 @@ test('feel: a notice that comes above a giver who has scrolled down moves nothin
   const { link } = need(state, 'mo', 'feel: sharing and copying are each confirmed once')
   const u = await newUser(browser, relay, 'mo-low', state)
   const { page } = u
+  // A short window, so that also a list of two wishes scrolls its top out of it.
+  await page.setViewportSize({ width: 390, height: 520 })
   await page.goto(baseUrl)
   await skipSetup(page)
   await page.goto(link)
   await page.locator('.giver-items > article').first().waitFor({ timeout: 20000 })
   await page.waitForTimeout(600)
-  const card = page.locator('.giver-items > article', { hasText: 'Teapot' })
+  // The last wish that is still open: far enough down that the top of the list is out of the window.
+  const open = page.locator('.giver-items > article').filter({ has: page.getByRole('button', { name: "I'll get this" }) })
+  const wish = await open.last().locator('.giver-item__title').textContent()
+  const card = page.locator('.giver-items > article').filter({ has: page.locator('.giver-item__title', { hasText: wish }) })
   const low = () => card.evaluate((el) => el.scrollIntoView({ block: 'center' }))
   // Where the card is seen in the window, every frame from now on.
   const watch = async () => {

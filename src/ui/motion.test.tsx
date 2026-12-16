@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import { render } from '@testing-library/react'
 import { glideFollowers, useFollowMotion } from './followMotion.ts'
-import { holdView, useListMotion, useShiftMotion, type ListMotionOptions } from './motion.ts'
+import { holdView, ownAnchoring, useListMotion, useShiftMotion, type ListMotionOptions } from './motion.ts'
 
 /** jsdom has no layout: each element's place is what the test says it is. */
 const tops = new Map<string, number>()
@@ -129,6 +129,45 @@ describe('useListMotion', () => {
       { id: 'b', from: 'translateY(-41px)' },
       { id: 'c', from: 'translateY(-41px)' },
     ])
+  })
+
+  it('a card taken away above the window: the window goes with the page; one taken away in view: what follows glides into its place', () => {
+    tops.set('a', 0).set('b', 300).set('c', 600)
+    scrolled = 350
+    const { rerender } = render(<Page cards={['a', 'b', 'c']} />)
+    // The first card, all of it above the window, is gone: nothing is before the ones that moved,
+    // and where they begin, before and after, is above the window.
+    tops.set('b', 0).set('c', 300)
+    rerender(<Page cards={['b', 'c']} />)
+    expect(scrolls).toEqual([-300])
+    expect(moves).toEqual([])
+    // A card that is in view is gone, and the one before it is above the window: this is seen.
+    tops.set('d', 600)
+    rerender(<Page cards={['b', 'c', 'd']} />)
+    moves.length = 0
+    scrolled = 300
+    tops.set('d', 300)
+    rerender(<Page cards={['b', 'd']} />)
+    expect(scrolls).toEqual([-300])
+    expect(moves).toEqual([{ id: 'd', from: 'translateY(300px)' }])
+  })
+
+  it('gives the scroll anchoring back at once when nothing moved, but not while another part still holds it', async () => {
+    const anchoring = () => document.documentElement.style.getPropertyValue('overflow-anchor')
+    const frames = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+    // Whatever an earlier test took is given back by now.
+    await frames()
+    tops.set('a', 0).set('b', 100)
+    const { rerender } = render(<Page cards={['a', 'b']} />)
+    rerender(<Page cards={['a', 'b']} />)
+    expect(anchoring()).toBe('')
+    // A notice above the list took it over in this commit (it will move the window itself).
+    ownAnchoring()
+    rerender(<Page cards={['a', 'b']} />)
+    expect(anchoring()).toBe('none')
+    // Two frames later it is the browser's again, whoever still held it.
+    await frames()
+    expect(anchoring()).toBe('')
   })
 
   it('a second change while a glide is under way starts from where the card is seen, not from its old place', () => {

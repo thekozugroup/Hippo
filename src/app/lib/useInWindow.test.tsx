@@ -58,9 +58,18 @@ describe('useInWindow', () => {
     expect(screen.getByTestId('seen').textContent).toBe('false')
   })
 
-  it('does not count a part that arrives with its top above the window, whatever shows of it', () => {
+  it('reads a part that is cut by the window\'s top by the same rule as the browser: seen when half of it shows', () => {
     observers()
     boxes(-20, 200)
+    const most = render(<Part />)
+    expect(screen.getByTestId('seen').textContent).toBe('true')
+    most.unmount()
+    boxes(-120, 200)
+    const less = render(<Part />)
+    expect(screen.getByTestId('seen').textContent).toBe('false')
+    less.unmount()
+    // All of it above the window (where the page is held for a part that comes in there).
+    boxes(-300, 200)
     render(<Part />)
     expect(screen.getByTestId('seen').textContent).toBe('false')
   })

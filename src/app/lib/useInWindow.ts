@@ -9,9 +9,9 @@ const SEEN_SHARE = 0.5
  *
  * The first answer is read once the element has arrived and the parts inside this one have made
  * their own layout changes for it (a layout effect here runs after theirs), the later ones are
- * the browser's. The page is held where it is for a part that comes in above the window
- * (`holdView`, in `Unfold`), which takes the part out of the window before a frame is drawn: read
- * here after that, it is not seen. It is not read as the element arrives (in the ref): a layout
+ * the browser's, and both go by the same share. The page is held where it is for a part that
+ * comes in above the window (`holdView`, in `Unfold`), which takes the part out of the window
+ * before a frame is drawn: read here after that, it is not seen. It is not read as the element arrives (in the ref): a layout
  * forced at that moment, before `Unfold` has taken the scroll anchoring over, lets the browser
  * move the window for the same change, and the window then moves twice.
  */
@@ -23,7 +23,7 @@ export function useInWindow(): [(el: HTMLElement | null) => void, boolean] {
     const say = (now: boolean) => setSeen((was) => (was?.of === el && was.seen === now ? was : { of: el, seen: now }))
     const box = el.getBoundingClientRect()
     const shown = Math.min(box.bottom, window.innerHeight) - Math.max(box.top, 0)
-    say(box.top >= 0 && box.height > 0 && shown >= box.height * SEEN_SHARE)
+    say(box.height > 0 && shown >= box.height * SEEN_SHARE)
     const observer = new IntersectionObserver(
       (entries) => {
         const entry = entries.at(-1)
