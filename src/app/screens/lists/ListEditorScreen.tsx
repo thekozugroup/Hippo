@@ -253,6 +253,10 @@ function NewListForm() {
         // New lists are on the wishlist; the list's page has the switch.
         inWishlist: true,
       })
+      // A new list is shown inside the shared wishlist, so the wishlist is sent again, now.
+      void syncAfterChange(core, list.id)
+        .then((reports) => reports.every((r) => r.ok) || nudgeSyncRetry())
+        .catch(() => nudgeSyncRetry())
       // The list's own page opens with its name as the title: the words are for screen readers.
       notify(`Created ${list.name}.`, { quiet: true })
       navigate(`/list/${list.id}`, { replace: true })
@@ -390,6 +394,21 @@ function useFocusAfterShare(area: RefObject<HTMLElement | null>, busy: string | 
   return () => {
     armed.current = true
   }
+}
+
+/** How long changes may be on their way before the page says they have not reached friends yet. */
+const SYNC_NOTE_MS = 2000
+
+/** True once `on` has been true for `ms` without a break. */
+function useHeld(on: boolean, ms: number): boolean {
+  const [held, setHeld] = useState(false)
+  if (!on && held) setHeld(false)
+  useEffect(() => {
+    if (!on) return
+    const t = setTimeout(() => setHeld(true), ms)
+    return () => clearTimeout(t)
+  }, [on, ms])
+  return on && held
 }
 
 /** Sends this list's change, and every other shared list it changed (the wishlist showing it). */
@@ -554,6 +573,8 @@ function LinkState({
   onShare: () => void
 }) {
   const { busy } = actions
+  // A change is usually sent within a moment: the line is for a wait, not for every change.
+  const waiting = useHeld(list.syncPending === true && busy === null, SYNC_NOTE_MS)
   if (list.status === 'draft' || list.status === 'unpublished') {
     return (
       <>
@@ -591,7 +612,7 @@ function LinkState({
         {...(label ? { label } : {})}
         {...(testId ? { testId } : {})}
       />
-      {list.syncPending && busy === null ? (
+      {waiting ? (
         <p className="app-note" role="status">
           Some changes have not reached friends yet. Hippo keeps trying.
         </p>

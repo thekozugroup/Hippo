@@ -4,6 +4,7 @@
 // never send a copy of a claim read before a change the person made in the meantime.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testClock, testDevice, waitFor, type TestDevice } from '../testing/fixtures.ts'
+import { LIMITS } from '../model/limits.ts'
 import { MemoryNetwork } from '../transport/memory.ts'
 import type { NostrEvent, PublishResult } from '../transport/types.ts'
 import { addGuestListFromLink, openGuestList, type GiverListSession } from './giver-lists.ts'
@@ -46,7 +47,7 @@ async function setup(wishes: number, retryMs = NEVER, quantity = 1) {
 
 /**
  * What the relays do with my claims: refuse them, hold the first one sent until `release()`, take
- * them, or take them while the answer never arrives (`lost`).
+ * them, or take them while the answer never arrives (`lost`). `fail()` refuses the one held.
  */
 function relays(device: TestDevice, start: 'down' | 'hold' | 'up' | 'lost') {
   const original = device.transport.publish.bind(device.transport)
@@ -54,6 +55,7 @@ function relays(device: TestDevice, start: 'down' | 'hold' | 'up' | 'lost') {
   let release!: () => void
   let gate = Promise.resolve()
   let held: NostrEvent | undefined
+  let failed = false
   const hold = () => {
     held = undefined
     gate = new Promise<void>((resolve) => (release = resolve))
@@ -69,10 +71,17 @@ function relays(device: TestDevice, start: 'down' | 'hold' | 'up' | 'lost') {
     if (mode === 'hold' && !held) {
       held = event
       await gate
+      if (failed) return DOWN
     }
     return original(event)
   })
-  return { publish, hold, held: () => held, release: () => release(), up: () => (mode = 'up'), down: () => (mode = 'down') }
+  /** The send that is held fails, and so does every send after it until `up()`. */
+  const fail = () => {
+    failed = true
+    mode = 'down'
+    release()
+  }
+  return { publish, hold, held: () => held, release: () => release(), fail, up: () => (mode = 'up'), down: () => (mode = 'down') }
 }
 
 const rows = (session: GiverListSession) => session.getSnapshot().items.flatMap((v) => v.state.rows)
@@ -274,7 +283,14 @@ describe('GiverListSession: a claim a relay took while its answer was lost', () 
     expect((await session.markPurchased(mine.claim.id)).result.ok).toBe(false)
     expect(waiting(session).unsent.size).toBe(1)
 
+    // The relay shows the first version. The slot has reached it, but the change has not: it
+    // still waits to be sent, as a change.
     hear()
+    ;(session as unknown as { receive: (e: NostrEvent) => void }).receive(net.publish.mock.calls[0]![0])
+    expect(waiting(session).unsent.size).toBe(0)
+    expect(waiting(session).pending.size).toBe(1)
+    expect(session.getSnapshot().pendingClaimIds).toEqual([mine.claim.id])
+
     net.up()
     clock.advance(60_000)
     await session.repair()
@@ -308,6 +324,81 @@ describe('GiverListSession: a list closed and opened again while a claim is on i
   })
 })
 
+describe('GiverListSession: a list opened again with a gift that still waits', () => {
+  it('retries a gift another session was sending when that send then fails', async () => {
+    const { device, open, session, itemIds } = await setup(1, 50)
+    const net = relays(device, 'hold')
+    let claimId = ''
+    const claiming = session.claim(itemIds[0]!, 1, ({ claim }) => (claimId = claim.id))
+    await waitFor(() => net.held() !== undefined)
+    session.stop()
+    const again = await open(device)
+    expect(again.getSnapshot().pendingClaimIds).toEqual([claimId])
+
+    // The first session's send fails. Nothing else is left to send the gift but the open list.
+    net.fail()
+    expect((await claiming).result.ok).toBe(false)
+    net.up()
+    await waitFor(() => again.getSnapshot().pendingClaimIds.length === 0)
+    expect(row(again, claimId)).toMatchObject({ status: 'reserved' })
+  })
+
+  it('retries a change that could not be sent before the list was closed', async () => {
+    const { device, open, session, itemIds } = await setup(1, 50)
+    const net = relays(device, 'up')
+    const claimed = await session.claim(itemIds[0]!, 1)
+    expect(claimed.result.ok).toBe(true)
+    net.down()
+    expect((await session.markPurchased(claimed.claim.id)).result.ok).toBe(false)
+    session.stop()
+
+    // Opening the list tries once and fails too; the retries that follow are this session's own.
+    const again = await open(device)
+    expect(again.getSnapshot().pendingClaimIds).toEqual([claimed.claim.id])
+    await new Promise((r) => setTimeout(r, 120))
+    expect(again.getSnapshot().pendingClaimIds).toEqual([claimed.claim.id])
+    net.up()
+    await waitFor(() => again.getSnapshot().pendingClaimIds.length === 0)
+    expect(row(again, claimed.claim.id)).toMatchObject({ status: 'purchased' })
+  })
+})
+
+describe('GiverListSession: a gift made while the browser is offline', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('is not sent then, and is dated when it is sent: someone who got the wish meanwhile keeps it', async () => {
+    const { network, clock, device, link, session, itemIds } = await setup(1)
+    const net = relays(device, 'up')
+    vi.stubGlobal('navigator', { onLine: false })
+    const mine = await session.claim(itemIds[0]!, 1)
+    expect(mine.result.ok).toBe(false)
+    expect(net.publish).not.toHaveBeenCalled()
+    expect(waiting(session).unsent.size).toBe(1)
+
+    // Two seconds later someone online gets the same wish, and is told it counts. (The test's
+    // devices share one `navigator`; mine does nothing until `repair` below.)
+    vi.stubGlobal('navigator', { onLine: true })
+    clock.advance(2_000)
+    const other = testDevice(network, clock, 'other')
+    await addGuestListFromLink(other, link)
+    const theirs = await openGuestList(other, session.getSnapshot().topic, { eoseTimeoutMs: 200, retryMs: NEVER, firstRetryMs: NEVER })
+    sessions.push(theirs)
+    await theirs.start()
+    await waitFor(() => theirs.getSnapshot().status === 'live' && theirs.getSnapshot().items.length === 1)
+    const got = await theirs.claim(itemIds[0]!, 1)
+    expect(got.result.ok).toBe(true)
+    expect(got.outcome.kind).toBe('counted')
+
+    // Back online three seconds after that: my gift goes out dated now, after theirs.
+    clock.advance(3_000)
+    await session.repair()
+    expect(waiting(session).pending.size).toBe(0)
+    expect(row(session, mine.claim.id)).toMatchObject({ conflict: true })
+    await waitFor(() => row(theirs, mine.claim.id) !== undefined)
+    expect(row(theirs, got.claim.id)).toMatchObject({ conflict: false })
+  })
+})
+
 describe('GiverListSession: two changes to one claim made at the same moment', () => {
   it('keeps both: the second is built from the first', async () => {
     const { session, itemIds } = await setup(1, NEVER, 3)
@@ -331,6 +422,29 @@ describe('GiverListSession: a saved version the list does not accept', () => {
     const again = await open(device)
     expect(waiting(again).pending.size).toBe(0)
     expect(waiting(again).unsent.size).toBe(0)
+  })
+})
+
+describe('GiverListSession: a gift the list has no room for', () => {
+  it('keeps nothing of it, so it does not come back as a gift that waits', async () => {
+    const { device, guest, open, session, itemIds } = await setup(2)
+    const limits = LIMITS as { claimsPerList: number }
+    const saved = limits.claimsPerList
+    limits.claimsPerList = 1
+    try {
+      expect((await session.claim(itemIds[0]!, 1)).result.ok).toBe(true)
+      const refused = await session.claim(itemIds[1]!, 1)
+      expect(row(session, refused.claim.id)).toBeUndefined()
+      expect(waiting(session).pending.size).toBe(0)
+      const kept = await device.db.events.where('topic').equals(guest.topic).toArray()
+      expect(kept.some((r) => r.pending === true || r.unsent === true)).toBe(false)
+      session.stop()
+      const again = await open(device)
+      expect(waiting(again).pending.size).toBe(0)
+      expect(again.getSnapshot().pendingClaimIds).toEqual([])
+    } finally {
+      limits.claimsPerList = saved
+    }
   })
 })
 

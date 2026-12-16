@@ -14,13 +14,22 @@ export const OWNER_HIDDEN_NOTE = 'The list owner does not see who is getting wha
 /** Said once when a gift the giver was told is saved has not reached any sync server yet. */
 export const NOT_SENT_NOTE = 'Not sent yet. Hippo keeps trying.'
 
+/** What taking a gift back means for everyone else, and what is said once it is done. */
+export const OPEN_AGAIN = 'Others will see it as open again.'
+export const TAKEN_BACK = `Taken back. ${OPEN_AGAIN}`
+export const TAKEN_BACK_OFFLINE = 'Taken back on this device. Others will see it as open again once you are back online.'
+
+/**
+ * How long a gift may be on its way before the screen says it is not sent yet (its line, and the
+ * line for all waiting gifts). A send usually ends sooner, also on a slow connection, and then
+ * nothing is shown.
+ */
+export const LATE_SEND_MS = 2000
+/** How long the waiting line says "Sent." before it goes. */
+export const SENT_SHOWN_MS = 2400
+
 /** Said once when every gift that was reported as not sent yet has been sent after all. */
 export const SENT_NOTE = 'Sent.'
-
-/** The first message for an action saved while the browser is offline: what holds, and when it goes out. */
-export function offlineSavedMessage(success: string): string {
-  return `${success} Saved on this device and sent when you are back online.`
-}
 
 /** Today's date as YYYY-MM-DD on this device, to tell coming dates from past ones. */
 export function todayIso(d = new Date()): string {

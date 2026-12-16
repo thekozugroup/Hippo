@@ -150,7 +150,8 @@ export {
   type GiverSessionOptions,
 } from './services/giver-lists.ts'
 
-export { exportData, importData, parseExportFile, type ExportFile, type ImportResult } from './services/backup.ts'
+export { exportData, type ExportFile } from './services/backup-export.ts'
+export { importData, parseExportFile, type ImportResult } from './services/backup.ts'
 export {
   createTransfer,
   cancelTransfer,

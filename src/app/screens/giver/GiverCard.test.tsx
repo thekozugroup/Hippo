@@ -1,6 +1,7 @@
-import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, renderHook, screen, within } from '@testing-library/react'
 import { resolveItemState, type ClaimPayload, type GiverListView, type ItemPayload, type ResolveClaim } from '../../../core/index.ts'
-import { GiverItemCard, MyGiftLine } from './GiverItemCard.tsx'
+import { GiverItemCard } from './GiverItemCard.tsx'
+import { useNotSent } from './useNotSent.ts'
 import { GiverRemovedSection } from './GiverScreen.tsx'
 
 const ME = 'a'.repeat(64)
@@ -23,9 +24,9 @@ function claim(pubkey: string, c: Partial<ClaimPayload>, at = T): ResolveClaim {
   }
 }
 
-function renderCard(it: ItemPayload, claims: ResolveClaim[] = [], pendingClaimIds: string[] = []) {
+function renderCard(it: ItemPayload, claims: ResolveClaim[] = [], notSentClaimIds: string[] = []) {
   const view = { item: it, state: resolveItemState(it, claims, { myPubkey: ME }) }
-  render(<GiverItemCard view={view} pendingClaimIds={pendingClaimIds} onRequest={() => undefined} onMarkPurchased={() => undefined} />)
+  render(<GiverItemCard view={view} notSentClaimIds={notSentClaimIds} onRequest={() => undefined} onMarkPurchased={() => undefined} />)
   return screen.getByRole('article', { name: it.title })
 }
 
@@ -130,33 +131,47 @@ describe('giver wish card: my own gift', () => {
 
   it('a gift made a moment ago says "Not sent yet" only once the send has taken a while, and at once when offline', () => {
     vi.useFakeTimers()
-    const line = (pending: boolean) => (
-      <ul>
-        <MyGiftLine text={null} pending={pending} entering>
-          <button type="button">Take back</button>
-        </MyGiftLine>
-      </ul>
-    )
-    const view = render(line(true))
+    const hook = renderHook(({ pending }: { pending: string[] }) => useNotSent(pending), { initialProps: { pending: [] as string[] } })
     // On its way: nothing flashes, and the card does not grow by a line for a send that is answered.
-    expect(screen.queryByText('Not sent yet')).toBeNull()
-    act(() => vi.advanceTimersByTime(399))
-    expect(screen.queryByText('Not sent yet')).toBeNull()
+    hook.rerender({ pending: ['a'] })
+    expect(hook.result.current).toEqual([])
+    act(() => vi.advanceTimersByTime(1999))
+    expect(hook.result.current).toEqual([])
+    // A second gift a moment later has its own wait, and does not restart the first one's.
+    hook.rerender({ pending: ['a', 'b'] })
     act(() => vi.advanceTimersByTime(1))
-    expect(screen.getByText('Not sent yet')).toBeInTheDocument()
+    expect(hook.result.current).toEqual(['a'])
+    act(() => vi.advanceTimersByTime(1999))
+    expect(hook.result.current).toEqual(['a', 'b'])
     // Sent. A later change to the same gift gets the same moment to go out.
-    view.rerender(line(false))
-    expect(screen.queryByText('Not sent yet')).toBeNull()
-    view.rerender(line(true))
-    expect(screen.queryByText('Not sent yet')).toBeNull()
-    act(() => vi.advanceTimersByTime(400))
-    expect(screen.getByText('Not sent yet')).toBeInTheDocument()
-    view.unmount()
+    hook.rerender({ pending: ['b'] })
+    expect(hook.result.current).toEqual(['b'])
+    hook.rerender({ pending: ['b', 'a'] })
+    expect(hook.result.current).toEqual(['b'])
+    act(() => vi.advanceTimersByTime(2000))
+    expect(hook.result.current).toEqual(['b', 'a'])
+    hook.unmount()
+
+    // A gift that was waiting when the list opened says so at once: with the screen, or with what
+    // the device saved of the list, which comes a moment after the screen.
+    const opened = renderHook(() => useNotSent(['c']))
+    expect(opened.result.current).toEqual(['c'])
+    opened.unmount()
+    const loading = renderHook(({ pending, ready }: { pending: string[]; ready: boolean }) => useNotSent(pending, ready), { initialProps: { pending: [] as string[], ready: false } })
+    loading.rerender({ pending: ['c'], ready: true })
+    expect(loading.result.current).toEqual(['c'])
+    // From then on a new gift gets its moment.
+    loading.rerender({ pending: ['c', 'e'], ready: true })
+    expect(loading.result.current).toEqual(['c'])
+    act(() => vi.advanceTimersByTime(2000))
+    expect(loading.result.current).toEqual(['c', 'e'])
+    loading.unmount()
 
     // Offline nothing is on its way.
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
-    render(line(true))
-    expect(screen.getByText('Not sent yet')).toBeInTheDocument()
+    const offline = renderHook(({ pending }: { pending: string[] }) => useNotSent(pending), { initialProps: { pending: [] as string[] } })
+    offline.rerender({ pending: ['d'] })
+    expect(offline.result.current).toEqual(['d'])
     vi.restoreAllMocks()
     vi.useRealTimers()
   })
@@ -207,7 +222,7 @@ describe('giver wish card: the check when a gift becomes mine', () => {
     return el === null ? 'none' : el.classList.contains('success-check--still') ? 'still' : 'plays'
   }
   const cardFor = (it: ItemPayload, claims: ResolveClaim[]) => (
-    <GiverItemCard view={{ item: it, state: resolveItemState(it, claims, { myPubkey: ME }) }} pendingClaimIds={[]} onRequest={() => undefined} onMarkPurchased={() => undefined} />
+    <GiverItemCard view={{ item: it, state: resolveItemState(it, claims, { myPubkey: ME }) }} notSentClaimIds={[]} onRequest={() => undefined} onMarkPurchased={() => undefined} />
   )
 
   it('stands still for a gift that was mine when the card first showed', () => {

@@ -12,6 +12,7 @@ import { useAllSharedLists, useCategories, useGuestLists, useItems, useLinkPrevi
 import { AppScreen } from '../../layout/AppScreen.tsx'
 import { isNativeApp } from '../../native/platform.ts'
 import { useSiteRole } from '../../owner/site-owner.ts'
+import { offlineFact, useKeptOffline } from '../../pwa/kept-offline.ts'
 import { plural } from '../../lib/format.ts'
 import { ServerCheck } from './ServerCheck.tsx'
 import './data.css'
@@ -126,6 +127,7 @@ export default function DataScreen() {
   const owner = useSiteRole() === 'owner'
   const lookup = useLookupWay(owner)
   const guests = useGuestLists()
+  const keptOffline = useKeptOffline(native)
 
   // A device whose code was changed elsewhere ("replaced") no longer syncs: it is not counted as synced.
   const synced = summary?.phase === 'on' || summary?.phase === 'off'
@@ -202,7 +204,7 @@ export default function DataScreen() {
             },
             {
               term: 'Offline',
-              text: 'Hippo opens and works without a connection. What you share or sync is sent when you are back online.',
+              text: offlineFact(keptOffline),
             },
             {
               term: 'Who can read it',

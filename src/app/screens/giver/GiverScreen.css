@@ -269,26 +269,23 @@
   font-size: var(--fs-secondary);
   line-height: var(--lh-secondary);
 }
+/* The icon grows with the text (a larger text size). */
 .giver-sending__line svg {
   flex: none;
+  width: 1rem;
+  height: 1rem;
+}
+/* Sent: the check draws in the accent colour, and the word is as plain as the wait was. */
+.giver-sending__line--sent svg {
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--accent);
 }
 @media (forced-colors: active) {
   .giver-sending__line {
     border: 1px solid CanvasText;
   }
 }
-/* The page keeps room for the line (SendingNote sets its height): the end of the page scrolls
-   clear of it, and a control that takes focus is brought into view above it (WCAG 2.4.11). The
-   room is added at the very end of the page, so nothing above it moves. */
-html[data-waiting] {
-  scroll-padding-block-end: calc(var(--waiting-room, 3.5rem) + 2 * var(--sp-4) + var(--inset-bottom));
-}
-html[data-waiting] .screen__sheet::after {
-  content: '';
-  display: block;
-  height: var(--waiting-room, 3.5rem);
-}
-
 /* Footer: one fact and one quiet action. */
 .giver-privacy {
   display: flex;
@@ -368,4 +365,16 @@ html[data-waiting] .screen__sheet::after {
 
 .giver-lists {
   margin-block-end: var(--space-related);
+}
+
+/* A short phone, first visit (the lists inside the wishlist and the short introduction both show):
+   the parts above the wishes sit closer together, so the first wish's action is in view without
+   a scroll. */
+@media (max-height: 700px) and (max-width: 599px) {
+  .giver-lists {
+    margin-block-end: calc(-1 * var(--sp-4));
+  }
+  .giver-intro {
+    margin-block-end: calc(-1 * var(--sp-2));
+  }
 }

@@ -98,18 +98,45 @@ test('two givers claim the same wish at once; the later one sees the conflict', 
   }
   const conflictText = 'Someone else got this first, so yours does not count.'
   const seen = () => Promise.all([b, c].map((u) => card(u.page, 'Mug').getByText(conflictText).count()))
+  // What each giver is told meanwhile: toasts, and the waiting line (which also says "Sent.").
+  const told = new Map([b, c].map((u) => [u, new Set()]))
+  const listen = async () => {
+    for (const [u, heard] of told) {
+      for (const t of await u.page.locator('.toast-region:not(.toast-region--inline) .toast').allTextContents()) heard.add(t)
+      const line = await u.page.locator('.giver-sending').textContent()
+      if (line) heard.add(line)
+    }
+  }
   let counts = [0, 0]
-  for (let i = 0; i < 90 && counts[0] + counts[1] === 0; i++) {
-    await b.page.waitForTimeout(500)
+  for (let i = 0; i < 180 && counts[0] + counts[1] === 0; i++) {
+    await b.page.waitForTimeout(250)
+    await listen()
     counts = await seen()
   }
   assert.deepEqual(counts.toSorted(), [0, 1], 'exactly one giver should see the conflict notice')
   const loser = counts[0] === 1 ? b : c
+  const winner = loser === b ? c : b
+  for (let i = 0; i < 12; i++) {
+    await b.page.waitForTimeout(250)
+    await listen()
+  }
+  // The giver whose gift does not count is told so by name, once, and is never told "Sent.".
+  assert.ok(told.get(loser).has('Someone else got Mug first, so yours does not count.'), [...told.get(loser)].join(' | '))
+  assert.ok(![...told.get(loser)].some((t) => t.includes('Sent.')), [...told.get(loser)].join(' | '))
+  // The other giver's wait ends with "Sent." where the wait was said, and no word of the gift that lost.
+  assert.ok(told.get(winner).has('Sent.'), [...told.get(winner)].join(' | '))
+  assert.ok(![...told.get(winner)].some((t) => t.includes('does not count')))
+  assert.equal(await card(winner.page, 'Mug').getByText(/not counted/i).count(), 0)
   await card(loser.page, 'Mug').getByText('Not counted', { exact: true }).waitFor()
   await card(loser.page, 'Mug').getByRole('button', { name: 'Take back' }).waitFor()
   // Said once on the card, and the one thing left to do is to take it back.
   assert.equal(await card(loser.page, 'Mug').getByText(conflictText).count(), 1)
   assert.deepEqual(await card(loser.page, 'Mug').getByRole('button').allTextContents(), ['Take back'])
+  // Taking back a gift that does not count is one press: nothing is asked.
+  await card(loser.page, 'Mug').getByRole('button', { name: 'Take back' }).click()
+  await card(loser.page, 'Mug').getByText('Someone is getting this').waitFor()
+  assert.equal(await loser.page.locator('dialog[open]').count(), 0)
+  assert.equal(await card(loser.page, 'Mug').getByRole('button').count(), 0)
   assertNoProblems(b.problems.filter(relayNoise))
   assertNoProblems(c.problems.filter(relayNoise))
 })

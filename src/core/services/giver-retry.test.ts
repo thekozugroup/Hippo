@@ -94,10 +94,19 @@ describe('GiverListSession: retrying unsent claims', () => {
     const { device, session, itemId } = await setup({ retryMs: 250, firstRetryMs: 250 })
     const { publish } = relaysDown(device, 250)
     await session.claim(itemId, 1)
-    // After the first send (250 ms) and the first wait (250 ms), an attempt begins every 250 ms:
-    // six sends in 1600 ms. Waiting 250 ms after each failure would give four.
+    // An attempt begins every 250 ms, the first retry included (the gift's own send counts as
+    // the attempt before it): six sends in 1350 ms. Waiting 250 ms after each failure gives three.
     await new Promise((r) => setTimeout(r, 1350))
     expect(publish.mock.calls.length).toBeGreaterThanOrEqual(5)
+  })
+
+  it('follows a first send that took as long as the wait with the first retry at once', async () => {
+    const { device, session, itemId } = await setup({ retryMs: 5000, firstRetryMs: 300 })
+    const { publish } = relaysDown(device, 300)
+    await session.claim(itemId, 1)
+    // The send took 300 ms to fail and the first wait is 300 ms: the retry is due now, not in 300 ms.
+    await new Promise((r) => setTimeout(r, 150))
+    expect(publish.mock.calls.length).toBeGreaterThanOrEqual(2)
   })
 
   it('sends what waits at once when the browser is back online', async () => {

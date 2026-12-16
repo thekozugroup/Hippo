@@ -1,6 +1,7 @@
 // The single Core instance for the running app. `applyRelayOverrideFromUrl`
 // must run before `createCore`, so both happen here, once.
 
+import { liveQuery } from 'dexie'
 import { applyRelayOverrideFromUrl, createCore, TimeSync, type Core } from '../../core/index.ts'
 import { startSyncRetry, type SyncRetry } from '../lib/sync-retry.ts'
 import { siteAddress } from '../lib/site-address.ts'
@@ -65,6 +66,19 @@ export function getAppCore(): Core {
     retry = startSyncRetry(async () => {
       await reconciled
       return (await sending).retryPendingSync(core)
+    })
+    // A list that starts waiting by any route (a list made on a shared wishlist, a change that
+    // came from another device) is sent a moment later, whether or not a screen sends it itself.
+    let waiting: ReadonlySet<string> | null = null
+    liveQuery(() => core.db.sharedLists.toArray()).subscribe({
+      next: (lists) => {
+        const now = new Set(lists.filter((l) => l.syncPending === true).map((l) => l.id))
+        // What waits at start is the first pass's work.
+        const fresh = waiting !== null && [...now].some((id) => !waiting?.has(id))
+        waiting = now
+        if (fresh) retry?.changed()
+      },
+      error: () => undefined,
     })
     // Once at start: what the relays hold for the shared wishlist may differ from what this device
     // would publish (a device on 0.2.2 sent it without the lists inside it); then it is sent again.

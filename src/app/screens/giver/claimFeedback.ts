@@ -2,34 +2,87 @@
 // action is saved and judged on this device; the sync servers answer later. From then on a
 // message is only added when it says something new, and never takes back what was said:
 //   online:  "You are getting Wool socks."
-//   offline: "You are getting Wool socks. Saved on this device and sent when you are back online."
-//            (said to screen readers; on screen the card and the waiting line say it)
+//   offline: "You are getting Wool socks." (said to screen readers; the screen's waiting line says,
+//            and announces, that gifts are sent once back online, and the card says "Not sent yet")
 // A gift that could not be sent says so where it is (its card, and the screen's line for gifts
-// that are still waiting), so no message repeats it; once every such gift has gone out, "Sent." once.
+// that are still waiting), so no message repeats it; once every such gift has gone out, "Sent." once,
+// in that same line.
+// A gift that stops counting, whenever that is learned, is said once by name, and never as "Sent.".
 
 import { useEffect, useState } from 'react'
 import type { ClaimActionResult, GiverListSession, OnLocalClaim } from '../../../core/index.ts'
 import { useNotify } from '../../core/notify.ts'
-import { claimResultMessage, isCounted, NOT_SENT_NOTE, offlineSavedMessage, outcomeProblem, SENT_NOTE } from './giverText.ts'
+import { claimResultMessage, isCounted, NOT_SENT_NOTE, outcomeProblem, SENT_NOTE } from './giverText.ts'
 
-/** Gifts the giver was told are not sent yet; "Sent." is said once all of them have been. */
+/** One of my gifts on the list: whether other devices count it, and if not, why. */
+export interface MyGift {
+  id: string
+  title: string
+  lost: 'taken' | 'currency' | null
+}
+
+/** My gifts as the list shows them now. */
+export function myGifts(session: GiverListSession): MyGift[] {
+  return session.getSnapshot().items.flatMap((v) =>
+    v.state.rows.filter((r) => r.mine).map((r) => ({ id: r.claimId, title: v.item.title, lost: r.currencyMismatch ? ('currency' as const) : r.conflict ? ('taken' as const) : null })),
+  )
+}
+
+/**
+ * What the screen keeps an eye on for my gifts after an action has ended: gifts the giver was told
+ * are not sent yet ("Sent." is said once all of them have been), and gifts that stop counting
+ * (someone else's turns out to have come first), which is said once per gift, by name.
+ */
 export interface SentWatch {
   /** Starts watching the claims that are still waiting to be sent. False when none of them is (they went out meanwhile). */
   watch: (claimIds: readonly string[]) => boolean
   /** These claims were sent (the action's own answer said so). */
   settle: (claimIds: readonly string[]) => void
+  /** The giver is being told these gifts do not count. False when they were told already (say nothing more). */
+  lost: (claimIds: readonly string[]) => boolean
+  /** Says "Sent." where the screen says it. */
+  saySent: () => void
 }
 
 /**
- * A `SentWatch` over a session's pending claims: `pending` reads the claim ids no sync server has
- * accepted yet, `check` is called on every change of them.
+ * A `SentWatch` over a session: `pending` reads the claim ids no sync server has accepted yet,
+ * `gifts` my gifts as the list shows them, and `check` is called on every change of either.
+ * `saySent` says "Sent." (the giver screen says it in its waiting line, which is where "not sent
+ * yet" was said); without it, it is a message like any other.
  */
-export function createSentWatch(pending: () => readonly string[], notify: (message: string) => void): SentWatch & { check: () => void } {
+export function createSentWatch(
+  pending: () => readonly string[],
+  notify: (message: string) => void,
+  gifts: () => readonly MyGift[] = () => [],
+  saySent: () => void = () => notify(SENT_NOTE),
+): SentWatch & { check: () => void } {
   const waiting = new Set<string>()
+  // Whether any gift that went out since "not sent yet" was said still counts: "Sent." is good
+  // news, and is not said for a gift that turned out not to count (its own message says that).
+  let worth = false
+  // Gifts seen counting, and gifts the giver has been told do not count.
+  const counted = new Set<string>()
+  const told = new Set<string>()
   const cleared = (ids: Iterable<string>) => {
+    const lost = new Set(gifts().filter((g) => g.lost).map((g) => g.id))
     let any = false
-    for (const id of ids) any = waiting.delete(id) || any
-    if (any && waiting.size === 0) notify(SENT_NOTE)
+    for (const id of ids) {
+      if (!waiting.delete(id)) continue
+      any = true
+      worth ||= !lost.has(id)
+    }
+    if (!any || waiting.size > 0) return
+    if (worth) saySent()
+    worth = false
+  }
+  const lost = (claimIds: readonly string[]) => {
+    let news = false
+    for (const id of claimIds) {
+      news ||= !told.has(id)
+      told.add(id)
+      counted.delete(id)
+    }
+    return news
   }
   return {
     watch: (claimIds) => {
@@ -43,7 +96,21 @@ export function createSentWatch(pending: () => readonly string[], notify: (messa
       return any
     },
     settle: (claimIds) => cleared(claimIds),
+    lost,
+    saySent,
     check: () => {
+      // A gift that counted and no longer does: someone else's reached the sync servers with an
+      // earlier date. The card changes without a press, so it is said here, once, by name. A gift
+      // first seen not counting is told by the action that made it, or was so when the list opened.
+      for (const g of gifts()) {
+        if (!g.lost) {
+          counted.add(g.id)
+          told.delete(g.id)
+        } else if (counted.has(g.id) && lost([g.id])) {
+          const problem = outcomeProblem({ kind: 'not-counted', reason: g.lost }, g.title)
+          if (problem) notify(problem)
+        }
+      }
       if (waiting.size === 0) return
       const now = new Set(pending())
       cleared([...waiting].filter((id) => !now.has(id)))
@@ -51,13 +118,27 @@ export function createSentWatch(pending: () => readonly string[], notify: (messa
   }
 }
 
-/** The screen's `SentWatch`, fed by the session (the sheet closes long before a slow send ends). */
-export function useSentWatch(session: GiverListSession): SentWatch {
+/**
+ * The screen's `SentWatch`, fed by the session (the sheet closes long before a slow send ends),
+ * and how many times "Sent." was said: the screen's waiting line shows it (`SendingNote`).
+ */
+export function useSentWatch(session: GiverListSession): [SentWatch, number] {
   // The app's notify is one function for the app's lifetime (NotifyProvider), so the watch can keep it.
   const notify = useNotify()
-  const [sent] = useState(() => createSentWatch(() => session.getSnapshot().pendingClaimIds, notify))
+  const [said, setSaid] = useState(0)
+  const [sent] = useState(() => {
+    const watch = createSentWatch(
+      () => session.getSnapshot().pendingClaimIds,
+      notify,
+      () => myGifts(session),
+      () => setSaid((n) => n + 1),
+    )
+    // What counts when the screen opens is the starting point: nothing is said about it.
+    watch.check()
+    return watch
+  })
   useEffect(() => session.subscribe(sent.check), [session, sent])
-  return sent
+  return [sent, said]
 }
 
 export interface ClaimFeedbackOptions {
@@ -112,13 +193,16 @@ export function claimFeedback({ ok, title, offline, afterError, first, notify, s
       if (told !== null) return
       ids.push(claim.id)
       const problem = outcomeProblem(outcome, title)
-      if (problem) say(problem, problem, false)
-      else if (!online()) {
+      if (problem) {
+        if (outcome.kind === 'not-counted') sent.lost([claim.id])
+        say(problem, problem, false)
+      } else if (!online()) {
         unsent = true
         watching = sent.watch([claim.id])
-        // Saved while offline with nothing else to say: the gift's card ("Not sent yet") and the
-        // screen's line for gifts that wait say the same, so this too is plain.
-        say(offline ?? offlineSavedMessage(ok), ok, false, offline === undefined)
+        // Saved while offline with nothing else to say: the screen's line for gifts that wait says
+        // (and announces) that they are sent once back online, and the card says "Not sent yet",
+        // so the success is all there is to add, and this too is plain.
+        say(offline ?? ok, ok, false, offline === undefined)
       } else say(ok, ok, outcome.kind === 'counted')
     },
     saved: () => {
@@ -128,6 +212,10 @@ export function claimFeedback({ ok, title, offline, afterError, first, notify, s
       for (const r of results) if (!ids.includes(r.claim.id)) ids.push(r.claim.id)
       const meaning = claimResultMessage(results, ok, title)
       const sentAll = results.every((r) => r.result.ok)
+      // A gift that does not count is said once: here, unless the screen's watch has said it
+      // already (it sees the card change the moment the other gift arrives).
+      const losers = results.filter((r) => r.outcome.kind === 'not-counted').map((r) => r.claim.id)
+      const news = losers.length === 0 || sent.lost(losers)
       if (told === null) {
         // Nothing was said yet (no local judgement came): say it all at once.
         if (!sentAll && sent.watch(ids)) {
@@ -136,12 +224,13 @@ export function claimFeedback({ ok, title, offline, afterError, first, notify, s
         } else say(meaning, meaning, isCounted(results))
         return
       }
-      const changed = meaning !== told
+      const changed = meaning !== told && news
       told = meaning
       if (sentAll) {
         // Told it was not sent: say once that it now is (the watch may have said so already).
+        // Not for a gift that does not count: "Sent." would read as good news.
         if (unsent && watching) sent.settle(ids)
-        else if (unsent) notify(SENT_NOTE)
+        else if (unsent && losers.length === 0) sent.saySent()
         if (changed) notify(meaning)
         return
       }

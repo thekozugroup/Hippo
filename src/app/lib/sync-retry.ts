@@ -3,7 +3,8 @@
 // back online, when the page becomes visible, and on a backoff timer while
 // anything is still pending. Passes never overlap, and events closer
 // together than `minGapMs` are folded into one pass, so relays are not
-// hammered.
+// hammered. A list that newly became pending gets a pass a moment later
+// (`changed`), whoever made the change and whether or not they send it.
 
 export interface RetryPass {
   /** True while something is still waiting for a relay. */
@@ -22,6 +23,8 @@ export interface SyncRetryOptions {
   maxMs?: number
   /** Ignore event triggers this soon after the previous pass started. */
   minGapMs?: number
+  /** How soon a pass follows `changed()`. */
+  changeMs?: number
   /** Event source for `online` (window). */
   target?: Listenable
   /** Event source for `visibilitychange` (document). */
@@ -34,6 +37,11 @@ export interface SyncRetry {
   nudge(): void
   /** Conditions changed (the Android app came back to the foreground): run a pass now, as for `online`. */
   resume(): void
+  /**
+   * Something is newly waiting for a relay: run a pass in a moment (changes a moment apart share
+   * it). The moment lets whoever made the change send it first, and then the pass finds nothing to do.
+   */
+  changed(): void
   stop(): void
 }
 
@@ -41,12 +49,14 @@ export function startSyncRetry(run: () => Promise<RetryPass>, options: SyncRetry
   const baseMs = options.baseMs ?? 8_000
   const maxMs = options.maxMs ?? 5 * 60_000
   const minGapMs = options.minGapMs ?? 3_000
+  const changeMs = options.changeMs ?? 2_000
   const target = options.target ?? window
   const doc = options.doc ?? document
   const now = options.now ?? (() => Date.now())
 
   let attempt = 0
   let timer: ReturnType<typeof setTimeout> | null = null
+  let changeTimer: ReturnType<typeof setTimeout> | null = null
   let running = false
   let again = false
   let stopped = false
@@ -109,6 +119,13 @@ export function startSyncRetry(run: () => Promise<RetryPass>, options: SyncRetry
 
   return {
     resume: () => onEvent(),
+    changed: () => {
+      if (stopped || changeTimer !== null) return
+      changeTimer = setTimeout(() => {
+        changeTimer = null
+        void pass()
+      }, changeMs)
+    },
     nudge: () => {
       // A change just failed to send: try again after the base delay (not at once, which would fail the same way).
       if (running || timer !== null) return
@@ -118,6 +135,8 @@ export function startSyncRetry(run: () => Promise<RetryPass>, options: SyncRetry
     stop: () => {
       stopped = true
       clearTimer()
+      if (changeTimer !== null) clearTimeout(changeTimer)
+      changeTimer = null
       target.removeEventListener('online', onOnline)
       doc.removeEventListener('visibilitychange', onVisible)
     },

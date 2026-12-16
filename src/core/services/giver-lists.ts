@@ -153,11 +153,17 @@ export function giverFilter(topic: string): Filter {
 type Listener = () => void
 
 /**
- * My claim versions that are being sent right now, by database and event id; each is answered
- * by its own send. Kept outside the session: a send outlives a list that is closed and opened
- * again within the same seconds, and the new session must not date that claim again either.
+ * My claim versions that are being sent right now in this tab, by database and event id; each is
+ * answered by its own send. Kept outside the session: a send outlives a list that is closed and
+ * opened again within the same seconds, and the new session must not date that claim again
+ * either. (Another tab does not see this set; it goes by what the relays show it.)
  */
 const inFlight = new Set<string>()
+
+/** The browser says it has no connection. Where it says nothing (not a browser), it is taken to have one. */
+function browserOffline(): boolean {
+  return (globalThis as { navigator?: { onLine?: boolean } }).navigator?.onLine === false
+}
 
 export class GiverListSession {
   readonly topic: string
@@ -597,8 +603,13 @@ export class GiverListSession {
       // A failing listener never stops the claim from being sent.
     }
     let result: PublishResult
+    const began = Date.now()
     try {
-      result = await this.transport.publish(event)
+      // Made while the browser is offline, a gift is not on its way: it waits, and gets its date
+      // when it is first sent (the retry, or the browser coming back online), not the date it
+      // was written. A send begun now could sit out the timeout and arrive with this moment's
+      // date, ahead of a gift someone else made and saw counted in the meantime.
+      result = browserOffline() ? { ok: false, relays: [] } : await this.transport.publish(event)
     } finally {
       inFlight.delete(`${this.deps.db.name}:${event.id}`)
     }
@@ -628,7 +639,7 @@ export class GiverListSession {
       await cacheIfNewer(this.deps.db, this.topic, d, event)
       this.emit()
     } else {
-      this.scheduleRetry()
+      this.scheduleRetry(Date.now() - began)
     }
     return { claim: payload, result, outcome: this.judge(event, payload) }
   }
@@ -876,6 +887,9 @@ export class GiverListSession {
         this.emit()
       }
     }
+    // Whatever still waits is tried again: also what waited when the list was opened, and a
+    // version another session of this tab was sending, whose own send may yet fail.
+    if (this.pending.size > 0) this.scheduleRetry()
     return results
   }
 }

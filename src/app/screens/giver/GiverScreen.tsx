@@ -30,10 +30,12 @@ import { formatEventWhen, plural, possessive } from '../../lib/format.ts'
 import { useCopied } from '../../lib/copied.ts'
 import { ClaimSheet, type SheetRequest } from './ClaimSheet.tsx'
 import { GiverItemCard, MyGiftLine } from './GiverItemCard.tsx'
-import { describeRow, itemHeadingId, orderHighlights, OWNER_HIDDEN_NOTE, requestItemId, todayIso } from './giverText.ts'
+import { describeRow, itemHeadingId, LATE_SEND_MS, orderHighlights, SENT_NOTE, SENT_SHOWN_MS, OWNER_HIDDEN_NOTE, requestItemId, todayIso } from './giverText.ts'
 import { useSentWatch } from './claimFeedback.ts'
 import { useMarkPurchased } from './useMarkPurchased.ts'
 import { useClaimNow } from './useClaimNow.ts'
+import { useBrowserOnline, useNotSent } from './useNotSent.ts'
+import { myRow, takesBackAtOnce, useTakeBack } from './useTakeBack.ts'
 import { offersOpenInApp } from '../../pwa/open-in-app.ts'
 import { OpenInAppLink } from '../../pwa/OpenInAppLink.tsx'
 import { installGuideFor, readInstallEnv } from '../../pwa/guide.ts'
@@ -51,20 +53,6 @@ function Banner({ icon, title, children }: { icon: ReactNode; title: string; chi
       </div>
     </div>
   )
-}
-
-function useBrowserOnline(): boolean {
-  const [online, setOnline] = useState(() => navigator.onLine !== false)
-  useEffect(() => {
-    const update = () => setOnline(navigator.onLine !== false)
-    window.addEventListener('online', update)
-    window.addEventListener('offline', update)
-    return () => {
-      window.removeEventListener('online', update)
-      window.removeEventListener('offline', update)
-    }
-  }, [])
-  return online
 }
 
 /**
@@ -91,22 +79,20 @@ function ConnectionBanner({ hasList, onRetry }: { hasList: boolean; onRetry: () 
   )
 }
 
-/** How long my gifts may wait for the sync servers before the screen says so. A send usually takes
- * a moment longer than the busy delay (--delay-busy), so this waits longer: sends that end sooner show nothing. */
-const LATE_SEND_MS = 2000
-
 /**
  * A quiet line while some of my gifts have waited a while for the sync servers (the cards say
  * which, "Not sent yet"). It is one polite live region that stays in place, so it is announced
  * when it appears, once, and not for every gift. It floats above the bottom edge of the window
  * (outside the page, so nothing on the page moves when it comes or goes), under the toast.
+ * Once the gifts have gone out the same line says "Sent." with the check for a moment (`sent`
+ * counts the times), so the good news is where the wait was, and covers nothing.
  *
- * The page keeps room for it: its height goes to the root as `--waiting-room` with `data-waiting`
- * (GiverScreen.css), so the last control scrolls clear of it and a control that takes focus is
- * never brought into view under it. Room once given stays for as long as the list is open, so
- * nothing moves when the line goes either.
+ * The page keeps room for it: its height goes to the root as `--end-room` with `data-end-room`
+ * (a hook of `Screen`, Screen.css), so the last control scrolls clear of it and a control that
+ * takes focus is never brought into view under it. Room once given stays for as long as the list
+ * is open, so nothing moves when the line goes either.
  */
-export function SendingNote({ waiting }: { waiting: boolean }) {
+export function SendingNote({ waiting, sent = 0 }: { waiting: boolean; sent?: number }) {
   const line = useRef<HTMLSpanElement>(null)
   const browserOnline = useBrowserOnline()
   const [late, setLate] = useState(false)
@@ -127,34 +113,52 @@ export function SendingNote({ waiting }: { waiting: boolean }) {
   }, [browserOnline, online])
   // Offline nothing is on its way, so there is no quick send to wait out: the line is there at once.
   const shown = waiting && (late || !online)
+  // "Sent." takes the line's place for a moment, then the line goes.
+  const [said, setSaid] = useState(sent)
+  const [done, setDone] = useState(false)
+  if (sent !== said) {
+    setSaid(sent)
+    setDone(true)
+  }
+  useEffect(() => {
+    if (!done) return
+    const t = setTimeout(() => setDone(false), SENT_SHOWN_MS)
+    return () => clearTimeout(t)
+  }, [done, said])
+  const state = shown ? 'waiting' : done ? 'sent' : null
   useLayoutEffect(() => {
     const el = line.current
-    if (!shown || !el) return
+    if (!state || !el) return
     const root = document.documentElement
     const measure = () => {
-      const now = Number.parseFloat(root.style.getPropertyValue('--waiting-room')) || 0
-      root.style.setProperty('--waiting-room', `${Math.max(now, Math.ceil(el.getBoundingClientRect().height))}px`)
-      root.dataset.waiting = ''
+      const now = Number.parseFloat(root.style.getPropertyValue('--end-room')) || 0
+      root.style.setProperty('--end-room', `${Math.max(now, Math.ceil(el.getBoundingClientRect().height))}px`)
+      root.dataset.endRoom = ''
     }
     measure()
     if (typeof ResizeObserver !== 'function') return
     const watch = new ResizeObserver(measure)
     watch.observe(el)
     return () => watch.disconnect()
-  }, [shown])
+  }, [state])
   useEffect(
     () => () => {
-      document.documentElement.style.removeProperty('--waiting-room')
-      delete document.documentElement.dataset.waiting
+      document.documentElement.style.removeProperty('--end-room')
+      delete document.documentElement.dataset.endRoom
     },
     [],
   )
   return createPortal(
     <p className="giver-sending" role="status">
-      {shown ? (
-        <span ref={line} className="giver-sending__line motion-enter">
-          <CloudOff aria-hidden="true" size={16} />
+      {state === 'waiting' ? (
+        <span key="waiting" ref={line} className="giver-sending__line motion-enter">
+          <CloudOff aria-hidden="true" />
           <span>{online ? 'Your gifts are not sent yet. Hippo keeps trying.' : 'You are offline. Your gifts are sent when you are back online.'}</span>
+        </span>
+      ) : state === 'sent' ? (
+        <span key="sent" ref={line} className="giver-sending__line giver-sending__line--sent motion-enter">
+          <SuccessCheck ring />
+          <span>{SENT_NOTE}</span>
         </span>
       ) : null}
     </p>,
@@ -168,7 +172,11 @@ function focusItem(itemId: string | undefined): void {
     (itemId ? document.getElementById(itemHeadingId(itemId)) : null) ??
     document.getElementById('giver-items') ??
     document.querySelector<HTMLElement>('h1')
-  target?.focus({ preventScroll: false })
+  if (!target) return
+  // A wish whose card is in view (the press was on it) takes focus where it is: the page does not
+  // move under the finger to show a heading. Anything else is brought into view.
+  const box = (target.closest('.giver-item') ?? target).getBoundingClientRect()
+  target.focus({ preventScroll: box.bottom > 0 && box.top < window.innerHeight })
 }
 
 function claimRowFor(c: ClaimPayload): ClaimRow {
@@ -389,6 +397,9 @@ function SeeWhole({ showAll }: { showAll: { href: string } | { onClick: () => vo
   )
 }
 
+/** How long a message for screen readers stays in its live region before the region is emptied. */
+const SAID_MS = 3000
+
 function GiverList({
   session,
   view,
@@ -408,14 +419,17 @@ function GiverList({
   const [request, setRequest] = useState<SheetRequest | null>(null)
   const [confirmForget, setConfirmForget] = useState(false)
   const [forgetting, setForgetting] = useState(false)
-  const sent = useSentWatch(session)
+  const [sent, sentSaid] = useSentWatch(session)
   const markPurchased = useMarkPurchased(session, sent)
   // The button pressed is gone once the gift is mine (or someone else's), so focus goes to the wish.
   const claimNow = useClaimNow(session, sent, focusItem)
-  // A sheet is for a choice: how many, how much, whether to take a gift back. Getting the only
-  // one left of a wish is no choice, so that press is the claim.
+  const takeBack = useTakeBack(session, sent, focusItem)
+  // A sheet is for a choice: how many, how much, whether to take back a gift that cannot be put
+  // back with one press. Getting the only one left of a wish is no choice, so that press is the
+  // claim; and taking that gift back is one press too, since "I'll get this" undoes it.
   const open = (r: SheetRequest) => {
     if (r.mode === 'claim' && r.view.state.remainingQuantity === 1) void claimNow(r.view)
+    else if (r.mode === 'withdraw' && r.itemId && takesBackAtOnce(myRow(view.items, r.itemId, r.claimId))) void takeBack(r.claimId, r.itemId)
     else setRequest(r)
   }
   const [showIntro, dismissIntro] = useGiverIntro()
@@ -425,6 +439,7 @@ function GiverList({
   const [cardsView, setCardsView] = useState(view)
   if (!request && cardsView !== view) setCardsView(view)
   const cards = request ? cardsView : view
+  const notSent = useNotSent(cards.pendingClaimIds, view.meta !== null)
   // A card that grows by a line (a gift of mine, with its actions) moves everything under it: the
   // cards below and the rest of the page glide to their new place and do not jump.
   const cardList = useRef<HTMLDivElement>(null)
@@ -438,14 +453,29 @@ function GiverList({
   const wishlist = view.highlights.length > 0 || (meta !== null && meta.name === mainListName(meta.ownerName))
   // The whole wishlist: a chip per list inside it, chosen on the screen (kept for the tab).
   const [chip, setChip] = useState(() => readChip(view.topic))
+  const stillOpen = (itemIds?: readonly string[]) => {
+    const inside = itemIds ? new Set(itemIds) : undefined
+    return view.items.filter((v) => (!inside || inside.has(v.item.id)) && (v.state.status === 'available' || v.state.status === 'partial')).length
+  }
+  // The count beside the heading changes as the list loads and with every gift, which is not
+  // news to read out each time. It is said when the giver chooses a list: what they are looking at.
+  const [said, setSaid] = useState('')
   const choose = (id: string | undefined) => {
     setChip(id)
     writeChip(view.topic, id)
+    const to = view.highlights.find((h) => h.id === id)
+    setSaid(`${to ? to.name : 'All wishes'}: ${stillOpen(to?.itemIds)} still open`)
   }
+  // Once said, the words go: the heading's own count is what stays on the page to be read.
+  useEffect(() => {
+    if (!said) return
+    const t = setTimeout(() => setSaid(''), SAID_MS)
+    return () => clearTimeout(t)
+  }, [said])
   const chosen = gone ? undefined : (own ?? view.highlights.find((h) => h.id === chip))
   const inChosen = chosen ? new Set(chosen.itemIds) : undefined
   const visible = (items: GiverListView['items']) => (inChosen ? items.filter((v) => inChosen.has(v.item.id)) : items)
-  const available = visible(view.items).filter((v) => v.state.status === 'available' || v.state.status === 'partial').length
+  const available = stillOpen(chosen?.itemIds)
   const myActive = new Set<string>()
   for (const v of view.items) if (v.state.rows.some((r) => r.mine)) myActive.add(v.item.id)
   for (const r of view.removedItemsWithMyClaims) myActive.add(r.itemId)
@@ -526,7 +556,7 @@ function GiverList({
 
       {view.status === 'offline' ? <ConnectionBanner hasList={meta !== null} onRetry={() => session.retryNow()} /> : null}
       {/* While the sync servers are not reached at all, the banner above says it already. */}
-      {meta && view.status !== 'unpublished' ? <SendingNote waiting={view.status !== 'offline' && view.pendingClaimIds.length > 0} /> : null}
+      {meta && view.status !== 'unpublished' ? <SendingNote waiting={view.status !== 'offline' && view.pendingClaimIds.length > 0} sent={sentSaid} /> : null}
 
       {showIntro && meta && view.status !== 'unpublished' && !gone ? (
         <GiverIntro
@@ -572,8 +602,9 @@ function GiverList({
             <h2 id="giver-items" className="app-section-title" tabIndex={-1}>
               {chosen && !own ? chosen.name : 'Wishes'}
             </h2>
-            <span className="app-note" aria-live="polite">
-              {chosen && !own ? `${chosen.name}: ${available} still open` : `${available} still open`}
+            <span className="app-note">{chosen && !own ? `${chosen.name}: ${available} still open` : `${available} still open`}</span>
+            <span className="sr-only" aria-live="polite">
+              {said}
             </span>
           </div>
           {visible(view.items).length === 0 ? (
@@ -584,7 +615,7 @@ function GiverList({
                 <GiverItemCard
                   key={v.item.id}
                   view={v}
-                  pendingClaimIds={cards.pendingClaimIds}
+                  notSentClaimIds={notSent}
                   onRequest={open}
                   onMarkPurchased={(row, p) => void markPurchased(row, p)}
                 />

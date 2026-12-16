@@ -85,4 +85,36 @@ describe('background sync retry', () => {
     release()
     r.stop()
   })
+
+  it('a list that newly waits gets a pass a moment later, one for changes a moment apart, and keeps its place in the backoff', async () => {
+    const { target, doc } = fakeEnv()
+    let pending = false
+    const run = vi.fn(async () => ({ pending }))
+    const r = startSyncRetry(run, { baseMs: 8000, changeMs: 2000, target, doc })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(run).toHaveBeenCalledTimes(1)
+    r.changed()
+    await vi.advanceTimersByTimeAsync(1000)
+    r.changed()
+    await vi.advanceTimersByTimeAsync(999)
+    expect(run).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(run).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(run).toHaveBeenCalledTimes(2) // whoever made the change sent it: nothing more to do
+
+    // Still waiting after that pass: the usual backoff takes over.
+    pending = true
+    r.changed()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(run).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(7999)
+    expect(run).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(run).toHaveBeenCalledTimes(4)
+    r.stop()
+    r.changed()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(run).toHaveBeenCalledTimes(4)
+  })
 })

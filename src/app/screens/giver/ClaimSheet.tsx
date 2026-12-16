@@ -3,7 +3,7 @@ import { BottomSheet, Button, Checkbox, MoneyField, TextField, Thumb } from '../
 import { isHippoError, LIMITS, type ClaimRow, type GiverItemView, type GiverListSession } from '../../../core/index.ts'
 import { useNotify } from '../../core/notify.ts'
 import { moneyInputValue, moneyText, parseMoneyInput, priceExample, safeUrl } from '../../lib/format.ts'
-import { actionErrorMessage, coveredMessage, unavailableMessage } from './giverText.ts'
+import { actionErrorMessage, coveredMessage, OPEN_AGAIN, TAKEN_BACK, TAKEN_BACK_OFFLINE, unavailableMessage } from './giverText.ts'
 import { claimFeedback, type ClaimFeedback, type ClaimFeedbackOptions, type SentWatch } from './claimFeedback.ts'
 import { haptic } from '../../native/index.ts'
 
@@ -33,7 +33,6 @@ function sheetTitle(r: SheetRequest): string {
 }
 
 /** What taking a gift back does, in the sheet and in the message after it (one tense in both). */
-const OPEN_AGAIN = 'Others will see it as open again.'
 
 function sheetDescription(r: SheetRequest): string {
   switch (r.mode) {
@@ -154,7 +153,7 @@ function Body({ request, session, sent, onDone }: { request: SheetRequest; sessi
           break
         }
         case 'withdraw': {
-          fb = feedback(`Taken back. ${OPEN_AGAIN}`, { offline: 'Taken back on this device. Others will see it as open again once you are back online.' })
+          fb = feedback(TAKEN_BACK, { offline: TAKEN_BACK_OFFLINE })
           fb.finish([await session.withdraw(request.claimId, fb.local)])
           break
         }

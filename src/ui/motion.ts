@@ -49,6 +49,21 @@ function layoutTop(el: HTMLElement): number {
   return top
 }
 
+/** Where a list's children are (and, with `tail`, what follows the list), from the list's own top. */
+function places(el: HTMLElement, tail: boolean): { next: WeakMap<Element, number>; kids: HTMLElement[]; after: HTMLElement[] } {
+  const base = layoutTop(el)
+  const next = new WeakMap<Element, number>()
+  const laidOut = (k: Element): k is HTMLElement => k instanceof HTMLElement
+  const kids = Array.from(el.children).filter(laidOut)
+  const after = tail ? following(el).filter(laidOut) : []
+  for (const k of kids) next.set(k, layoutTop(k) - base)
+  for (const k of after) {
+    // Something that takes no room (a closed dialog) has no place to glide from.
+    if (k.offsetWidth > 0 || k.offsetHeight > 0) next.set(k, layoutTop(k) - base)
+  }
+  return { next, kids, after }
+}
+
 export interface ListMotionOptions {
   /** New children rise in. Default true; false for a list whose new children arrive with a motion of their own. */
   enter?: boolean
@@ -71,16 +86,7 @@ export function useListMotion(ref: RefObject<HTMLElement | null>, enabled = true
   useLayoutEffect(() => {
     const el = ref.current
     if (!el || !enabled) return
-    const base = layoutTop(el)
-    const next = new WeakMap<Element, number>()
-    const laidOut = (k: Element): k is HTMLElement => k instanceof HTMLElement
-    const kids = Array.from(el.children).filter(laidOut)
-    const after = tail ? following(el).filter(laidOut) : []
-    for (const k of kids) next.set(k, layoutTop(k) - base)
-    for (const k of after) {
-      // Something that takes no room (a closed dialog) has no place to glide from.
-      if (k.offsetWidth > 0 || k.offsetHeight > 0) next.set(k, layoutTop(k) - base)
-    }
+    const { next, kids, after } = places(el, tail)
     const prev = last.current
     last.current = next
     if (!prev || motionOff()) return
@@ -89,14 +95,23 @@ export function useListMotion(ref: RefObject<HTMLElement | null>, enabled = true
     // A glide starts where the element is seen at this moment: its old place, plus what is left
     // of a glide that a second change interrupts (two changes a moment apart never jump).
     const seenTop = el.getBoundingClientRect().top
+    const from = new Map<HTMLElement, number>()
     const glide = (k: HTMLElement, before: number, now: number) => {
       const midway = k.getBoundingClientRect().top - seenTop - now
-      k.animate([{ transform: `translateY(${Math.round((before - now + midway) * 100) / 100}px)` }, { transform: 'none' }], { duration: dur, easing: ease })
+      const start = Math.round((before - now + midway) * 100) / 100
+      from.set(k, start)
+      k.animate([{ transform: `translateY(${start}px)` }, { transform: 'none' }], { duration: dur, easing: ease })
     }
     let entering = 0
-    for (const k of kids) {
+    for (const [i, k] of kids.entries()) {
       const now = next.get(k) ?? 0
       const before = prev.get(k)
+      // A child that grew is drawn over the one that slides out from under it for as long as
+      // that takes (children of a flex or grid list), so their outlines never cross.
+      const above = kids[i - 1]
+      if (before !== undefined && above && before - now < -0.5 && (from.get(above) ?? 0) > before - now) {
+        above.animate([{ zIndex: 1 }, { zIndex: 1 }], { duration: dur })
+      }
       if (before === undefined) {
         if (!enter) continue
         k.animate(
@@ -114,14 +129,39 @@ export function useListMotion(ref: RefObject<HTMLElement | null>, enabled = true
       if (now !== undefined && before !== undefined && Math.abs(before - now) > 0.5) glide(k, before, now)
     }
   })
+  // A layout that changed with no render (a phone turned, the font arriving, a new text size) is
+  // not a move: the places are read again then, so the next render does not glide from old ones.
+  // The list may come later than the component (a screen that loads first), so the element being
+  // watched is checked on every render.
+  const watch = useRef<{ el: HTMLElement; observer: ResizeObserver } | null>(null)
+  useLayoutEffect(() => {
+    const el = enabled ? ref.current : null
+    if ((watch.current?.el ?? null) === el) return
+    watch.current?.observer.disconnect()
+    watch.current = null
+    if (!el || typeof ResizeObserver !== 'function') return
+    const observer = new ResizeObserver(() => {
+      if (last.current) last.current = places(el, tail).next
+    })
+    observer.observe(el)
+    watch.current = { el, observer }
+  })
+  useLayoutEffect(
+    () => () => {
+      watch.current?.observer.disconnect()
+      watch.current = null
+    },
+    [],
+  )
 }
 
 /**
  * FLIP for one part of a page: when what is above it grows or shrinks between renders (a line of
  * chips that comes or goes), the part glides to its new place and does not jump. Its place is its
  * layout offset, so scrolling and its own transforms do not count; a window that changed width
- * since the last render has laid everything out again, and that is not a move either. While
- * `enabled` is false nothing is remembered, so the first render after loading never animates.
+ * since the last render has laid everything out again, and that is not a move either. A change
+ * that interrupts a glide carries on from where the part is. While `enabled` is false nothing is
+ * remembered, so the first render after loading never animates.
  */
 export function useShiftMotion(ref: RefObject<HTMLElement | null>, enabled = true): void {
   const last = useRef<{ top: number; width: number } | null>(null)
@@ -135,7 +175,9 @@ export function useShiftMotion(ref: RefObject<HTMLElement | null>, enabled = tru
     const before = last.current
     last.current = now
     if (!before || before.width !== now.width || Math.abs(before.top - now.top) <= 0.5 || motionOff()) return
-    el.animate([{ transform: `translateY(${before.top - now.top}px)` }, { transform: 'none' }], {
+    // What is left of a glide still under way (the sixth number of its matrix) is where this one starts.
+    const midway = Number.parseFloat(getComputedStyle(el).transform.split(',')[5] ?? '') || 0
+    el.animate([{ transform: `translateY(${before.top - now.top + midway}px)` }, { transform: 'none' }], {
       duration: durationToken('--dur-page', 280),
       easing: easingToken('--ease-move', 'ease-out'),
     })

@@ -14,6 +14,13 @@
   overflow: clip;
 }
 
+/* A short phone: the hero is as low as it goes, so more of the page is in view before any scroll. */
+@media (max-height: 700px) and (max-width: 599px) {
+  .screen {
+    --hero-h: 180px;
+  }
+}
+
 .screen--contained {
   --hero-h: 180px;
   min-height: 0;
@@ -170,6 +177,19 @@ html[data-fab-away] .screen__fab:not(:has(:focus-visible)) > * {
 /* Room to scroll the last row clear of the floating action. */
 .screen--has-fab .screen__sheet {
   padding-block-end: calc(2 * var(--h-lg) + var(--sp-9) + var(--sp-3) + var(--inset-bottom));
+}
+/* Room for something a screen fixes above the bottom edge of the window (the giver view's
+   waiting line). The screen puts that thing's height on <html> as `--end-room`, with
+   `data-end-room`: the end of the page scrolls clear of it, and a control that takes focus is
+   brought into view above it (WCAG 2.4.11). The room comes after the sheet's last part, so
+   nothing above it moves. */
+html[data-end-room] {
+  scroll-padding-block-end: calc(var(--end-room, 3.5rem) + 2 * var(--sp-4) + var(--inset-bottom));
+}
+html[data-end-room] .screen__sheet::after {
+  content: '';
+  display: block;
+  height: var(--end-room, 3.5rem);
 }
 
 .screen--dark {

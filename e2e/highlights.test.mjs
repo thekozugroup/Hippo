@@ -139,9 +139,14 @@ test('lists: a list shared from its page gives a working link to only its wishes
   const address = g.url()
   await chips.getByRole('button', { name: 'Camping' }).click()
   await chips.getByRole('button', { name: 'Camping', pressed: true }).waitFor()
+  // The choice is said once to screen readers; the count beside the heading is not a live region
+  // (it changes with every gift), and the words said do not stay on the page as a second copy.
+  await g.locator('.sr-only[aria-live="polite"]', { hasText: 'Camping: 2 still open' }).waitFor({ state: 'attached' })
   await g.waitForFunction(() => document.querySelectorAll('article').length === 2)
-  await g.getByText('Camping: 2 still open').waitFor()
-  assert.equal(await g.getByText('Camping: 2 still open').getAttribute('aria-live'), 'polite')
+  const count = g.locator('.app-note', { hasText: 'Camping: 2 still open' })
+  await count.waitFor()
+  assert.equal(await count.getAttribute('aria-live'), null)
+  await g.locator('.sr-only[aria-live="polite"]', { hasText: 'still open' }).waitFor({ state: 'detached', timeout: 6000 })
   assert.equal(g.url(), address)
   await axe(g, 'the whole wishlist, one list chosen')
   await g.reload()

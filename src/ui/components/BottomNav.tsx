@@ -165,7 +165,13 @@ function useSwitchMotion(nav: RefObject<HTMLElement | null>, key: string | undef
     return () => {
       // Leaving mid-motion: remember where each item is, so the next switch carries on from there.
       const midway = running.some((a) => a.playState === 'running')
-      const live = midway ? new Map(Array.from(el.querySelectorAll<HTMLElement>('[data-nav-id]'), (item) => [item.dataset.navId ?? '', growOf(item)] as const)) : null
+      // On a compact bar every item has the same size; how far along it is shows in its disc.
+      const disc = (item: HTMLElement) => (el.hasAttribute('data-compact') ? item.querySelector('.bottom-nav__disc') : null)
+      const along = (item: HTMLElement) => {
+        const d = disc(item)
+        return d ? Number(getComputedStyle(d).opacity) || 0 : growOf(item)
+      }
+      const live = midway ? new Map(Array.from(el.querySelectorAll<HTMLElement>('[data-nav-id]'), (item) => [item.dataset.navId ?? '', along(item)] as const)) : null
       memory.set(key, { active: activeId, live, at: performance.now() })
       for (const a of running) a.cancel()
       el.removeAttribute('data-switching')

@@ -265,6 +265,40 @@ test('feel: a one-press claim moves the cards below into place, and the waiting 
   // One of one: nothing to change, so the card offers no "Change".
   assert.deepEqual(await first.getByRole('button').allTextContents(), ['Mark bought', 'Take back'])
 
+  // "Take back" on that gift is one press too ("I'll get this" undoes it): no sheet, no toast, the
+  // card is open again and focus is on the wish.
+  await first.getByRole('button', { name: 'Take back' }).click()
+  await first.getByRole('button', { name: "I'll get this" }).waitFor()
+  assert.equal(await page.locator('dialog[open]').count(), 0)
+  assert.equal(await page.locator('.toast').count(), 0)
+  assert.match((await page.locator('[data-notify-quiet]').textContent()) ?? '', /^Taken back\. Others will see it as open again\./)
+  assert.equal(await first.evaluate((c) => c.contains(document.activeElement) && document.activeElement.tagName), 'H3')
+  await page.waitForTimeout(500)
+
+  // A phone turned on its side lays everything out again, and that is not a move: the next claim
+  // glides the cards below by the line the card grew, not from where they were before the turn.
+  await page.setViewportSize({ width: 844, height: 390 })
+  await page.waitForTimeout(400)
+  await first.scrollIntoViewIfNeeded()
+  const scrolled = await page.evaluate(() => scrollY)
+  await page.evaluate(() => {
+    window.__glides = []
+    const animate = Element.prototype.animate
+    Element.prototype.animate = function (frames, options) {
+      const from = /translateY\((-?[\d.]+)px\)/.exec(String(frames?.[0]?.transform))
+      if (from) window.__glides.push(Math.abs(Number(from[1])))
+      return animate.call(this, frames, options)
+    }
+  })
+  await first.getByRole('button', { name: "I'll get this" }).click()
+  await first.getByText("You're getting this").waitFor()
+  await page.waitForTimeout(500)
+  const glides = await page.evaluate(() => window.__glides)
+  assert.ok(glides.length > 0 && glides.every((g) => g < 80), `glides after a turn: ${glides.join(', ')}`)
+  assert.equal(await page.evaluate(() => scrollY), scrolled, 'the page did not scroll under the press')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForTimeout(400)
+
   // A gift that cannot be sent: the fixed line comes, and the page keeps room for it at its end.
   relay.pause()
   try {
@@ -286,7 +320,35 @@ test('feel: a one-press claim moves the cards below into place, and the waiting 
   } finally {
     relay.resume()
   }
-  await page.locator('.giver-sending__line').waitFor({ state: 'detached', timeout: 20000 })
+  // Sent: the line itself says so, with the check, where the wait was said, and then goes. No toast.
+  await page.locator('.giver-sending__line--sent').waitFor({ timeout: 20000 })
+  assert.equal(await page.locator('.giver-sending').textContent(), 'Sent.')
+  assert.equal(await page.locator('.toast').count(), 0)
+  await page.locator('.giver-sending__line').waitFor({ state: 'detached', timeout: 6000 })
   assertNoProblems(u.problems.filter((p) => !/WebSocket|ERR_CONNECTION|connection/i.test(p)))
+  await u.context.close()
+})
+
+test('feel: a list made after the wishlist is shared is with friends at once, and its page never says otherwise', async ({ browser, relay, baseUrl, state }) => {
+  const { owner, link } = need(state, 'mo', 'feel: sharing and copying are each confirmed once')
+  const { page } = owner
+  await page.goto(baseUrl + '#/list/new')
+  await page.getByRole('textbox', { name: 'List name' }).fill('Birthday')
+  await page.getByRole('button', { name: 'Create list' }).click()
+  await page.getByRole('heading', { level: 1, name: 'Birthday' }).waitFor()
+  // The wishlist (which shows the new list) is sent with the press. A send that is answered is not
+  // a wait, so the page does not say "not reached friends yet" at any moment.
+  for (let i = 0; i < 14; i++) {
+    assert.equal(await page.getByText('Some changes have not reached friends yet').count(), 0)
+    await page.waitForTimeout(250)
+  }
+  const u = await newUser(browser, relay, 'mo-late', state)
+  await u.page.goto(baseUrl)
+  await skipSetup(u.page)
+  await u.page.goto(link)
+  await u.page.getByRole('heading', { level: 2, name: 'Wishes' }).waitFor()
+  await u.page.getByRole('button', { name: 'Birthday' }).waitFor({ timeout: 5000 })
+  assertNoProblems(u.problems)
+  assertNoProblems(owner.problems)
   await u.context.close()
 })

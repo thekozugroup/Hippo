@@ -173,7 +173,7 @@ describe('ClaimSheet: what the giver is told', () => {
     expect(h.messages()).toEqual([OK])
   })
 
-  it('offline: the first message says it is saved here, and "Sent." comes once when it goes out', async () => {
+  it('offline: the first message is the success (the waiting line says the rest), and "Sent." comes once when it goes out', async () => {
     online = false
     const fake = fakeSession(async (onLocal) => {
       fake.setPending([claim.id])
@@ -184,14 +184,14 @@ describe('ClaimSheet: what the giver is told', () => {
     await h.submit()
     await waitFor(() => expect(h.onClose).toHaveBeenCalledWith(true))
     await new Promise((r) => setTimeout(r, 0))
-    expect(h.messages()).toEqual([`${OK} Saved on this device and sent when you are back online.`])
+    expect(h.messages()).toEqual([OK])
     // The card ("Not sent yet") and the screen's waiting line say it, so no toast repeats them.
     expect(h.shown()).toEqual([])
     // No tap for a gift other devices cannot count yet.
     expect(haptic).not.toHaveBeenCalled()
     fake.setPending([])
     fake.setPending([])
-    expect(h.messages()).toEqual([`${OK} Saved on this device and sent when you are back online.`, SENT_NOTE])
+    expect(h.messages()).toEqual([OK, SENT_NOTE])
   })
 
   it('online, the send fails: the success is not followed by a second toast, then "Sent." exactly once', async () => {

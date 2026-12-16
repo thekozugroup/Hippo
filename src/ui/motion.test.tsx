@@ -6,11 +6,13 @@ import { useListMotion, useShiftMotion, type ListMotionOptions } from './motion.
 const tops = new Map<string, number>()
 const midway = new Map<string, number>()
 const moves: { id: string; from: string }[] = []
+const raised: string[] = []
 
 beforeEach(() => {
   tops.clear()
   midway.clear()
   moves.length = 0
+  raised.length = 0
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
     return this.hidden ? 0 : 100
   })
@@ -22,7 +24,9 @@ beforeEach(() => {
     return tops.get(this.id) ?? 0
   })
   Element.prototype.animate = function (this: Element, frames: Keyframe[]) {
-    moves.push({ id: this.id, from: String((frames[0] as { transform?: string }).transform) })
+    const first = frames[0] as { transform?: string; zIndex?: number }
+    if (first.zIndex !== undefined) raised.push(this.id)
+    else moves.push({ id: this.id, from: String(first.transform) })
     return {} as Animation
   } as never
 })
@@ -62,6 +66,8 @@ describe('useListMotion', () => {
       { id: 'b', from: 'translateY(-41px)' },
       { id: 'c', from: 'translateY(8px)' },
     ])
+    // The card that grew is drawn over the one that slides out from under it.
+    expect(raised).toEqual(['a'])
   })
 
   it('with `tail`, what follows the list on its sheet glides with it, and nothing else does', () => {
@@ -112,6 +118,83 @@ describe('useListMotion', () => {
     rerender(<Page cards={['a', 'b']} />)
     expect(moves.map((m) => m.id)).toEqual(['b'])
   })
+
+  it('a layout that changed with no render (a phone turned, a new text size) is not a move', () => {
+    const resized: (() => void)[] = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        private readonly seen: () => void
+        constructor(seen: () => void) {
+          this.seen = seen
+        }
+        observe() {
+          resized.push(this.seen)
+        }
+        disconnect() {}
+      },
+    )
+    try {
+      tops.set('a', 0).set('b', 100).set('footer', 300)
+      const { rerender } = render(<Page cards={['a', 'b']} options={{ tail: true }} />)
+      // Everything is laid out again, taller, and the list is told so by its own size changing.
+      tops.set('b', 140).set('footer', 420)
+      for (const seen of resized) seen()
+      rerender(<Page cards={['a', 'b']} options={{ tail: true }} />)
+      expect(moves).toEqual([])
+      // A change a render makes is still a move, from the places as they are now.
+      tops.set('b', 181).set('footer', 461)
+      rerender(<Page cards={['a', 'b']} options={{ tail: true }} />)
+      expect(moves).toEqual([
+        { id: 'b', from: 'translateY(-41px)' },
+        { id: 'footer', from: 'translateY(-41px)' },
+      ])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('a list that comes after its screen (the screen loads first) is watched all the same', () => {
+    const resized: (() => void)[] = []
+    let stopped = 0
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        private readonly seen: () => void
+        constructor(seen: () => void) {
+          this.seen = seen
+        }
+        observe() {
+          resized.push(this.seen)
+        }
+        disconnect() {
+          stopped++
+        }
+      },
+    )
+    function Late({ cards }: { cards: string[] | null }) {
+      const list = useRef<HTMLDivElement>(null)
+      useListMotion(list, true)
+      return <div className="sheet">{cards ? <div id="list" ref={list}>{cards.map((id) => <article key={id} id={id} />)}</div> : <p>Loading</p>}</div>
+    }
+    try {
+      const { rerender, unmount } = render(<Late cards={null} />)
+      expect(resized).toHaveLength(0)
+      tops.set('a', 0).set('b', 100)
+      rerender(<Late cards={['a', 'b']} />)
+      rerender(<Late cards={['a', 'b']} />)
+      // One watch for the one list, however many renders.
+      expect(resized).toHaveLength(1)
+      tops.set('b', 140)
+      resized[0]!()
+      rerender(<Late cards={['a', 'b']} />)
+      expect(moves).toEqual([])
+      unmount()
+      expect(stopped).toBe(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 function Part({ ready = true }: { ready?: boolean }) {
@@ -133,6 +216,22 @@ describe('useShiftMotion', () => {
       { id: 'part', from: 'translateY(-52px)' },
       { id: 'part', from: 'translateY(52px)' },
     ])
+  })
+
+  it('a change while a glide is under way starts from where the part is seen', () => {
+    tops.set('part', 200)
+    const { rerender, container } = render(<Part />)
+    tops.set('part', 252)
+    rerender(<Part />)
+    // 20px of that glide are left when the line above goes again.
+    const part = container.querySelector('#part')!
+    const real = window.getComputedStyle.bind(window)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element, pseudo?: string | null) =>
+      el === part ? ({ transform: 'matrix(1, 0, 0, 1, 0, -20)' } as CSSStyleDeclaration) : real(el, pseudo),
+    )
+    tops.set('part', 200)
+    rerender(<Part />)
+    expect(moves[1]).toEqual({ id: 'part', from: 'translateY(32px)' })
   })
 
   it('does not move on the render that follows loading, or after the window changed width', () => {

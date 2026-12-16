@@ -5,7 +5,9 @@
   min-height: 32px;
   max-width: 100%;
   border: 0;
-  border-radius: var(--r-pill);
+  /* Half the height of one line of a chip: a pill while the label is one line, and corners that
+     stay clear of the words when it wraps to two or three. */
+  border-radius: calc(var(--h-min) / 2);
   padding: 0 var(--sp-4);
   font-size: var(--fs-label);
   line-height: var(--lh-label);
@@ -34,7 +36,12 @@
 
 .chip__label {
   min-width: 0;
-  overflow-wrap: anywhere;
+  /* Lines break between words; a word is broken only when it is longer than a whole line. */
+  overflow-wrap: break-word;
+  text-wrap: balance;
+  /* Room above and below the words when they take more than one line (one line is centred in the
+     chip's height and needs none). */
+  padding-block: var(--sp-1);
 }
 
 .chip__avatar {

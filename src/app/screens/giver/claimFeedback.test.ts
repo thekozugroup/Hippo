@@ -1,5 +1,5 @@
 import type { ClaimActionResult, ClaimOutcome, ClaimPayload } from '../../../core/index.ts'
-import { claimFeedback, createSentWatch } from './claimFeedback.ts'
+import { claimFeedback, createSentWatch, type MyGift } from './claimFeedback.ts'
 import { SENT_NOTE } from './giverText.ts'
 
 const OK = 'You are getting Wool socks.'
@@ -13,17 +13,20 @@ function result(ok: boolean, outcome: ClaimOutcome = counted, c: ClaimPayload = 
 }
 
 /** A screen's worth of feedback: every message shown, in order, and a sent watch over `pending`. */
-function harness(options: { online?: boolean; afterError?: string } = {}) {
+function harness(options: { online?: boolean; afterError?: string; title?: string } = {}) {
   const shown: string[] = []
   const firsts: { message: string; counted: boolean }[] = []
   const plains: boolean[] = []
   let pending: string[] = []
+  let gifts: MyGift[] = []
   const watch = createSentWatch(
     () => pending,
     (m) => shown.push(m),
+    () => gifts,
   )
   const fb = claimFeedback({
     ok: OK,
+    ...(options.title ? { title: options.title } : {}),
     ...(options.afterError ? { afterError: options.afterError } : {}),
     online: () => options.online ?? true,
     sent: watch,
@@ -42,6 +45,11 @@ function harness(options: { online?: boolean; afterError?: string } = {}) {
     watch,
     setPending: (ids: string[]) => {
       pending = ids
+      watch.check()
+    },
+    /** My gift as its card shows it now: counting, or not (`lost`). */
+    setGift: (lost: MyGift['lost'], id = 'c1') => {
+      gifts = [{ id, title: 'Wool socks', lost }]
       watch.check()
     },
   }
@@ -85,11 +93,11 @@ describe('claimFeedback: sending', () => {
     expect(h.shown).toEqual([OK, SENT_NOTE])
   })
 
-  it('offline: says it is saved here and sent later, then "Sent." once when it goes out', () => {
+  it('offline: says the success (the waiting line says it is sent later), then "Sent." once when it goes out', () => {
     const h = harness({ online: false })
     h.setPending(['c1'])
     h.fb.local({ claim, outcome: counted })
-    expect(h.shown).toEqual([`${OK} Saved on this device and sent when you are back online.`])
+    expect(h.shown).toEqual([OK])
     // Plain: the card and the waiting line show it, so a caller with a card only says it.
     expect(h.plains).toEqual([true])
     // The send fails: nothing new to say, it was already said.
@@ -143,6 +151,71 @@ describe('claimFeedback: sending', () => {
     watch.check()
     watch.check()
     expect(shown).toEqual([SENT_NOTE])
+  })
+})
+
+describe('a gift that stops counting', () => {
+  const LOST = 'Someone else got Wool socks first, so yours does not count.'
+
+  it('is said once, by name, when the card changes with no press of mine', () => {
+    const h = harness({ title: 'Wool socks' })
+    h.fb.local({ claim, outcome: counted })
+    h.setGift(null)
+    h.fb.finish([result(true)])
+    // Later, someone else's gift arrives with an earlier date.
+    h.setGift('taken')
+    h.setGift('taken')
+    expect(h.shown).toEqual([OK, LOST])
+  })
+
+  it('says nothing about a gift that did not count when the list was opened', () => {
+    const h = harness()
+    h.setGift('taken')
+    h.setGift('taken')
+    expect(h.shown).toEqual([])
+  })
+
+  it('is not also said by the action whose answer arrives after the card changed, nor the other way round', () => {
+    const a = harness({ title: 'Wool socks' })
+    a.fb.local({ claim, outcome: counted })
+    a.setGift(null)
+    a.setGift('taken')
+    a.fb.finish([result(true, taken)])
+    expect(a.shown).toEqual([OK, LOST])
+    const b = harness({ title: 'Wool socks' })
+    b.fb.local({ claim, outcome: counted })
+    b.setGift(null)
+    b.fb.finish([result(true, taken)])
+    b.setGift('taken')
+    expect(b.shown).toEqual([OK, LOST])
+  })
+
+  it('sent late and found not to count: its own message, and never "Sent."', () => {
+    const h = harness({ online: false, title: 'Wool socks' })
+    h.setPending(['c1'])
+    h.fb.local({ claim, outcome: counted })
+    h.setGift(null)
+    h.fb.finish([result(false)])
+    // Back online: the other gift is read first (the card changes), then mine goes out.
+    h.setGift('taken')
+    h.setPending([])
+    expect(h.shown).toEqual([OK, LOST])
+  })
+
+  it('is said again if it counted once more in between', () => {
+    const h = harness({ title: 'Wool socks' })
+    h.setGift(null)
+    h.setGift('taken')
+    h.setGift(null)
+    h.setGift('taken')
+    expect(h.shown).toEqual([LOST, LOST])
+  })
+
+  it('names the reason: an amount in another currency', () => {
+    const h = harness()
+    h.setGift(null)
+    h.setGift('currency')
+    expect(h.shown).toEqual(['Your amount for Wool socks is in another currency, so it does not count.'])
   })
 })
 

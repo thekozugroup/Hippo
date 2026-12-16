@@ -49,10 +49,13 @@ describe('BottomNav switch motion', () => {
   let calls: Call[]
   const original = Element.prototype.animate
   const grow = new Map<string, string>()
+  /** The opacity each destination's disc has right now, where a test sets one. */
+  const fade = new Map<string, string>()
 
   beforeEach(() => {
     calls = []
     grow.clear()
+    fade.clear()
     Element.prototype.animate = function (this: Element, frames: Keyframe[] | PropertyIndexedKeyframes | null, opts?: number | KeyframeAnimationOptions) {
       calls.push({ el: this, frames: frames as Keyframe[], opts: opts as KeyframeAnimationOptions })
       return { playState: 'running', finished: new Promise(() => undefined), cancel: () => undefined } as unknown as Animation
@@ -61,6 +64,8 @@ describe('BottomNav switch motion', () => {
     vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element, pseudo?: string | null) => {
       const g = grow.get((el as HTMLElement).dataset?.navId ?? '')
       const style = real(el, pseudo)
+      const o = el.classList.contains('bottom-nav__disc') ? fade.get(el.closest<HTMLElement>('[data-nav-id]')?.dataset.navId ?? '') : undefined
+      if (o !== undefined) return { ...style, opacity: o } as unknown as CSSStyleDeclaration
       return g === undefined ? style : ({ ...style, flexGrow: g } as unknown as CSSStyleDeclaration)
     })
   })
@@ -109,6 +114,29 @@ describe('BottomNav switch motion', () => {
       // The disc of each of the two fades; nothing else has an opacity to change.
       expect(calls.filter((c) => c.frames.some((f) => 'opacity' in f)).map((c) => c.el.className)).toEqual(['bottom-nav__disc', 'bottom-nav__disc'])
       expect(calls.filter((c) => c.frames.some((f) => 'color' in f))).toHaveLength(2)
+    })
+
+    it('a switch that interrupts another carries on from each disc, and touches no other item', () => {
+      layout(358, 180)
+      const view = render(nav('home', { key: 'a', remember: 'compact-twice' }))
+      switchTo(view, 'wishlist', 'b', 'compact-twice')
+      calls = []
+      // Part of the way: Home's disc is at 0.6, Wishlist's at 0.4. Every item is the same size
+      // on a compact bar (flex-grow 1), so the size says nothing about how far along it is.
+      for (const k of ITEMS) grow.set(k.id, '1')
+      fade.set('home', '0.6')
+      fade.set('wishlist', '0.4')
+      fade.set('lists', '0')
+      fade.set('settings', '0')
+      switchTo(view, 'lists', 'c', 'compact-twice')
+      const discs = calls
+        .filter((c) => c.el.classList.contains('bottom-nav__disc'))
+        .map((c) => [c.el.closest<HTMLElement>('[data-nav-id]')?.dataset.navId, c.frames.map((f) => f.opacity)])
+      expect(discs).toEqual([
+        ['home', [0.6, 0]],
+        ['wishlist', [0.4, 0]],
+        ['lists', [0, 1]],
+      ])
     })
   })
 

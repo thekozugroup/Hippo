@@ -56,8 +56,13 @@ describe('BottomSheet', () => {
   })
 
   describe('where focus lands on opening', () => {
-    /** The sheet with a plain button first, or a text field first, opened by a control held as pressed or as reached by keyboard. */
-    function open(first: 'button' | 'field', how: 'press' | 'keyboard') {
+    /**
+     * The sheet with a plain button first, or a text field first, opened by a control held as
+     * pressed or as reached by keyboard. `ring` is whether that control shows a focus ring while it
+     * has focus (by default, as the browser would for that input), and `focused` whether it takes
+     * focus at all (a pressed button does not in Safari).
+     */
+    function open(first: 'button' | 'field', how: 'press' | 'keyboard', { ring = how === 'keyboard', focused = true } = {}) {
       function Sheet() {
         const [on, setOn] = useState(false)
         return (
@@ -78,7 +83,7 @@ describe('BottomSheet', () => {
       // A pressed control holds focus without a focus ring; one reached by keyboard has the ring,
       // for as long as it has focus.
       vi.spyOn(opener, 'matches').mockImplementation((selector: string) =>
-        selector === ':focus-visible' ? how === 'keyboard' && document.activeElement === opener : matches(selector),
+        selector === ':focus-visible' ? ring && document.activeElement === opener : matches(selector),
       )
       // A browser moves focus into the dialog as it opens (to the title, the first thing that can take it).
       const showModal = HTMLDialogElement.prototype.showModal
@@ -87,7 +92,7 @@ describe('BottomSheet', () => {
         showModal.call(this)
         this.querySelector<HTMLElement>('[tabindex="-1"]')?.focus()
       }
-      opener.focus()
+      if (focused) opener.focus()
       // The last input before the click says how the control was used.
       if (how === 'press') fireEvent.pointerDown(opener)
       else fireEvent.keyDown(opener, { key: 'Enter' })
@@ -101,6 +106,21 @@ describe('BottomSheet', () => {
 
     it('opened from the keyboard: the first control takes focus', () => {
       open('button', 'keyboard')
+      expect(screen.getByRole('button', { name: 'Confirm' })).toHaveFocus()
+    })
+
+    it('goes by the last input, not by the ring: a press on a control that still shows one from the keyboard', () => {
+      open('button', 'press', { ring: true })
+      expect(screen.getByRole('heading', { name: 'Take it back' })).toHaveFocus()
+    })
+
+    it('goes by the last input where a pressed control never takes focus', () => {
+      open('button', 'press', { focused: false })
+      expect(screen.getByRole('heading', { name: 'Take it back' })).toHaveFocus()
+    })
+
+    it('goes by the last input: a key on a control that was focused by a press and shows no ring', () => {
+      open('button', 'keyboard', { ring: false })
       expect(screen.getByRole('button', { name: 'Confirm' })).toHaveFocus()
     })
 

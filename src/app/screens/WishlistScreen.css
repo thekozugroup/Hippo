@@ -33,37 +33,20 @@
   flex: none;
 }
 /* Large text on a phone (the bar is under 14 of its own letters wide): a row that scrolls would
-   cut the first chip itself, so the chips wrap, each one whole, as they do on wide windows. */
+   cut the first chip itself, so the chips wrap, each one whole, as they do on wide windows. The
+   chips and the control are then items of one wrapping line: a chip can be as wide as the bar
+   (so a long word is never broken to make room for the control), and the control follows the
+   last chip, on that chip's line when it fits. */
 @container (max-width: 14em) {
   .wishlist-bar__row {
-    align-items: start;
+    flex-wrap: wrap;
   }
   .wishlist-bar__row > .app-chips,
-  .wishlist-bar__row > .app-chips:dir(rtl) {
-    flex-wrap: wrap;
-    margin-inline: 0;
-    padding: var(--sp-1) 0;
-    overflow: visible;
-    -webkit-mask-image: none;
-    mask-image: none;
-  }
   .wishlist-bar__row > .app-chips > .wishlist-bar__group {
-    flex: 0 1 auto;
-    flex-wrap: wrap;
-    min-width: 0;
+    display: contents;
   }
   .wishlist-bar__group > * {
     flex: 0 1 auto;
-  }
-}
-/* Narrower still: beside the control a chip would be narrower than one long word and break inside
-   it, so the control takes the line after the chips. */
-@container (max-width: 7.8em) {
-  .wishlist-bar__row {
-    flex-wrap: wrap;
-  }
-  .wishlist-bar__row > .app-chips {
-    flex: 1 1 100%;
   }
   .wishlist-bar__row > .wishlist-view {
     margin-inline-start: auto;

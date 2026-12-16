@@ -1,5 +1,5 @@
 import { resolveItemState, type ClaimPayload, type ItemPayload, type ResolveClaim } from '../../../core/index.ts'
-import { claimResultMessage, coveredMessage, coveredPercent, describeRow, fundingProgress, offlineSavedMessage, orderHighlights, outcomeProblem, unavailableMessage, todayIso } from './giverText.ts'
+import { claimResultMessage, coveredMessage, coveredPercent, describeRow, fundingProgress, orderHighlights, outcomeProblem, unavailableMessage, todayIso } from './giverText.ts'
 
 const T = Date.UTC(2026, 10, 1)
 const OTHER = 'b'.repeat(64)
@@ -126,12 +126,6 @@ describe('outcomeProblem', () => {
     expect(outcomeProblem({ kind: 'not-counted', reason: 'taken' }, 'Tea set')).toBe('Someone else got Tea set first, so yours does not count.')
     expect(outcomeProblem({ kind: 'not-counted', reason: 'currency' }, 'Bike')).toBe('Your amount for Bike is in another currency, so it does not count.')
     expect(outcomeProblem({ kind: 'not-counted', reason: 'unavailable' }, 'Kite')).toBe('Kite is no longer on the list, so yours does not count.')
-  })
-})
-
-describe('offlineSavedMessage', () => {
-  it('says the gift is saved here and sent later', () => {
-    expect(offlineSavedMessage('You are getting Socks.')).toBe('You are getting Socks. Saved on this device and sent when you are back online.')
   })
 })
 

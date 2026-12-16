@@ -8,39 +8,18 @@ import { describeRow, fundingProgress, giverStatus, itemHeadingId, rowNeedsText 
 
 export interface GiverItemCardProps {
   view: GiverItemView
-  pendingClaimIds: readonly string[]
+  /** My gifts that say "Not sent yet" (`useNotSent`). */
+  notSentClaimIds: readonly string[]
   onRequest: (r: SheetRequest) => void
   onMarkPurchased: (row: ClaimRow, purchased: boolean) => void
 }
 
 /**
- * How long a gift made a moment ago may be on its way before its line says "Not sent yet". A send
- * is usually answered sooner, and then nothing is shown: no words that flash, and no card that
- * grows by a line and shrinks again. A gift that was already waiting when the card appeared, and
- * any gift while the browser is offline, says so at once.
- */
-const NOT_SENT_AFTER_MS = 400
-
-function useNotSent(pending: boolean, fresh: boolean): boolean {
-  const [late, setLate] = useState(pending && !fresh)
-  // Sent: the next change to this gift gets the same moment to go out.
-  if (!pending && late) setLate(false)
-  useEffect(() => {
-    if (!pending || late) return
-    const t = setTimeout(() => setLate(true), NOT_SENT_AFTER_MS)
-    return () => clearTimeout(t)
-  }, [pending, late])
-  const offline = typeof navigator !== 'undefined' && navigator.onLine === false
-  return pending && (late || offline)
-}
-
-/**
  * One of my gifts on a wish: a plain line with its quiet actions, never a box. `text` is null
  * when the status pill already says the same thing. `entering`: the gift was made while this card
- * was on screen.
+ * was on screen. `notSent`: the gift has waited a while for the sync servers (`useNotSent`).
  */
-export function MyGiftLine({ text, pending = false, entering = false, children }: { text: string | null; pending?: boolean; entering?: boolean; children: ReactNode }) {
-  const notSent = useNotSent(pending, entering)
+export function MyGiftLine({ text, notSent = false, entering = false, children }: { text: string | null; notSent?: boolean; entering?: boolean; children: ReactNode }) {
   return (
     <li className={entering ? 'giver-line giver-line--mine motion-enter' : 'giver-line giver-line--mine'}>
       <span className={text === null && !notSent ? 'giver-line__text giver-line__text--none' : 'giver-line__text'}>
@@ -63,11 +42,13 @@ function MineCheck({ play }: { play: boolean }) {
 }
 
 /** A giver's card for one wish: what it is, how much, whether it is still open, then the action. */
-export function GiverItemCard({ view, pendingClaimIds, onRequest, onMarkPurchased }: GiverItemCardProps) {
+export function GiverItemCard({ view, notSentClaimIds, onRequest, onMarkPurchased }: GiverItemCardProps) {
   const { item, state } = view
   const href = safeUrl(item.url)
   const myRows = state.rows.filter((r) => r.mine)
-  const otherRows = state.rows.filter((r) => !r.mine && rowNeedsText(r, item, state))
+  // Someone else's gift that came too late counts for nothing and nobody here can act on it: it
+  // is shown to its giver only.
+  const otherRows = state.rows.filter((r) => !r.mine && !r.conflict && rowNeedsText(r, item, state))
   const myConflict = myRows.some((r) => r.conflict)
   const status = giverStatus(item, state)
   const funding = fundingProgress(item, state)
@@ -140,7 +121,6 @@ export function GiverItemCard({ view, pendingClaimIds, onRequest, onMarkPurchase
               <span className="giver-line__text">
                 {describeRow(row, item.quantity)}
                 {row.currencyMismatch ? ' (different currency, not counted)' : null}
-                {row.conflict ? ' (too late, not counted)' : null}
               </span>
             </li>
           ))}
@@ -167,7 +147,7 @@ export function GiverItemCard({ view, pendingClaimIds, onRequest, onMarkPurchase
               key={row.claimId}
               // A gift that does not count is said once, by the line above; here it only keeps "Take back".
               text={!row.conflict && rowNeedsText(row, item, state) ? describeRow(row, item.quantity) : null}
-              pending={pendingClaimIds.includes(row.claimId)}
+              notSent={notSentClaimIds.includes(row.claimId)}
               entering={!initial.mine.has(row.claimId)}
             >
               {!row.conflict ? (
