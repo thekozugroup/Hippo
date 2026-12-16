@@ -3,7 +3,7 @@ import { BottomSheet, Button, Checkbox, MoneyField, TextField, Thumb } from '../
 import { isHippoError, LIMITS, type ClaimRow, type GiverItemView, type GiverListSession } from '../../../core/index.ts'
 import { useNotify } from '../../core/notify.ts'
 import { moneyInputValue, moneyText, parseMoneyInput, priceExample, safeUrl } from '../../lib/format.ts'
-import { actionErrorMessage, coveredMessage, OPEN_AGAIN, TAKEN_BACK, TAKEN_BACK_OFFLINE, unavailableMessage } from './giverText.ts'
+import { actionErrorMessage, coveredMessage, takeBackQuestion, takenBack, unavailableMessage, type TakeBack } from './giverText.ts'
 import { claimFeedback, type ClaimFeedback, type ClaimFeedbackOptions, type SentWatch } from './claimFeedback.ts'
 import { haptic } from '../../native/index.ts'
 
@@ -12,7 +12,8 @@ export type SheetRequest =
   | { mode: 'pledge'; view: GiverItemView }
   | { mode: 'cover'; view: GiverItemView }
   | { mode: 'edit'; view: GiverItemView; row: ClaimRow }
-  | { mode: 'withdraw'; title: string; claimId: string; itemId: string }
+  /** `what`: what taking it back changes for others, as the opener saw the gift (`takeBackOf`). */
+  | { mode: 'withdraw'; title: string; claimId: string; itemId: string; what: TakeBack }
   | { mode: 'nickname'; current?: string }
 
 function sheetTitle(r: SheetRequest): string {
@@ -32,8 +33,6 @@ function sheetTitle(r: SheetRequest): string {
   }
 }
 
-/** What taking a gift back does, in the sheet and in the message after it (one tense in both). */
-
 function sheetDescription(r: SheetRequest): string {
   switch (r.mode) {
     case 'claim':
@@ -42,7 +41,7 @@ function sheetDescription(r: SheetRequest): string {
     case 'edit':
       return r.view.item.title
     case 'withdraw':
-      return `${r.title}. ${OPEN_AGAIN}`
+      return takeBackQuestion(r.what, r.title)
     case 'nickname':
       return 'Friends with the link see it next to your gifts.'
   }
@@ -153,7 +152,7 @@ function Body({ request, session, sent, onDone }: { request: SheetRequest; sessi
           break
         }
         case 'withdraw': {
-          fb = feedback(TAKEN_BACK, { offline: TAKEN_BACK_OFFLINE })
+          fb = feedback(takenBack(request.what), { offline: takenBack(request.what, true) })
           fb.finish([await session.withdraw(request.claimId, fb.local)])
           break
         }

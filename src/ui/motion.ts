@@ -64,12 +64,74 @@ function places(el: HTMLElement, tail: boolean): { next: WeakMap<Element, number
   return { next, kids, after }
 }
 
+/**
+ * Room kept at the end of the page (a hook of `Screen`, Screen.css: `--page-hold` with
+ * `data-page-hold` on the root) so the page does not get shorter under the reader.
+ *
+ * A card that loses a line while the end of the page is in view makes the page shorter than the
+ * window's place in it. The browser then moves the whole page down by that much in one frame.
+ * `settle` is called once per render of the list with the page laid out: when the page got
+ * shorter than the window needs, the missing length is kept as empty room after the sheet's last
+ * part and the window is put back where it was, so what follows the card glides up as it does in
+ * the middle of a page and nothing above it moves. The room is given back without anything
+ * moving: to a list that grows again, and to the reader's own scrolling, as it leaves the window.
+ */
+function pageHold() {
+  const root = document.documentElement
+  let room = 0
+  let length: number | null = null
+  let scrolled = window.scrollY
+  const set = (px: number) => {
+    room = Math.max(0, Math.ceil(px - 0.01))
+    if (room > 0) {
+      root.style.setProperty('--page-hold', `${room}px`)
+      root.dataset.pageHold = ''
+    } else {
+      root.style.removeProperty('--page-hold')
+      delete root.dataset.pageHold
+    }
+  }
+  const onScroll = () => {
+    scrolled = window.scrollY
+    if (room === 0) return
+    // The part of the room that the window still shows; the rest can go unseen.
+    const seen = scrolled + window.innerHeight - (root.scrollHeight - room)
+    if (seen < room - 0.5) set(seen)
+  }
+  window.addEventListener('scroll', onScroll, { passive: true })
+  return {
+    /** `keep`: the change is one to hold the page's length for (a part of the list changed height). */
+    settle(keep: boolean) {
+      // Reading the length lays the page out, which is when the browser moves a window that is
+      // past the new end; `scrolled` is where the window was before that.
+      const now = root.scrollHeight - room
+      const before = length
+      length = now
+      if (before !== null && !keep) set(0)
+      else if (before !== null && now > before + 0.5 && room > 0) set(room - (now - before))
+      else if (before !== null && now < before - 0.5) {
+        const short = scrolled + window.innerHeight - (now + room)
+        if (short > 0.5) {
+          set(room + Math.min(short, before - now))
+          window.scrollTo({ top: scrolled, behavior: 'instant' })
+        }
+      }
+      scrolled = window.scrollY
+    },
+    stop() {
+      window.removeEventListener('scroll', onScroll)
+      set(0)
+    },
+  }
+}
+
 export interface ListMotionOptions {
   /** New children rise in. Default true; false for a list whose new children arrive with a motion of their own. */
   enter?: boolean
   /**
    * Also glide what follows the list on its sheet when the list changes height (a card that
-   * grows by a line), so the rest of the page moves with the list and nothing jumps.
+   * grows by a line), so the rest of the page moves with the list and nothing jumps. A list that
+   * gets shorter at the end of the page keeps the page's length (see `pageHold`), for the same reason.
    */
   tail?: boolean
 }
@@ -83,12 +145,18 @@ export interface ListMotionOptions {
  */
 export function useListMotion(ref: RefObject<HTMLElement | null>, enabled = true, { enter = true, tail = false }: ListMotionOptions = {}): void {
   const last = useRef<WeakMap<Element, number> | null>(null)
+  const hold = useRef<ReturnType<typeof pageHold> | null>(null)
+  const count = useRef(0)
   useLayoutEffect(() => {
     const el = ref.current
     if (!el || !enabled) return
     const { next, kids, after } = places(el, tail)
     const prev = last.current
     last.current = next
+    // The same children as before, so what changed is a child's own height (a card's line), not
+    // which children there are: a list that was swapped for a shorter one is shown from its end.
+    if (tail) (hold.current ??= pageHold()).settle(prev !== null && kids.length === count.current && kids.every((k) => prev.has(k)))
+    count.current = kids.length
     if (!prev || motionOff()) return
     const dur = durationToken('--dur-page', 280)
     const ease = easingToken('--ease-move', 'ease-out')
@@ -150,6 +218,8 @@ export function useListMotion(ref: RefObject<HTMLElement | null>, enabled = true
     () => () => {
       watch.current?.observer.disconnect()
       watch.current = null
+      hold.current?.stop()
+      hold.current = null
     },
     [],
   )

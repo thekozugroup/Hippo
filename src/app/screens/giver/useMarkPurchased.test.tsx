@@ -87,7 +87,7 @@ describe('useMarkPurchased', () => {
       await Promise.resolve()
     })
     const firstAnswer = answers.get('a')!
-    // "Not bought yet" on the same gift, not saved yet when the first send is answered.
+    // "Mark not bought" on the same gift, not saved yet when the first send is answered.
     markPurchased.mockImplementationOnce(() => new Promise<ClaimActionResult>(() => undefined))
     act(() => {
       void hook.result.current(row('a'), false)

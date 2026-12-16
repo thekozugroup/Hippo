@@ -45,7 +45,12 @@
   min-width: 0;
   padding: var(--space-card);
   border-radius: var(--r-card);
-  background: var(--surface-2);
+  /* The card's tint over the sheet's own colour: the same look at rest, and nothing shows
+     through it (in the dark theme the tint alone is see-through, and a card that slides out from
+     under one that grew would be seen inside it). */
+  background:
+    linear-gradient(var(--surface-2), var(--surface-2)),
+    var(--surface);
   box-shadow: inset 0 0 0 1px var(--hairline);
 }
 
@@ -70,6 +75,8 @@
   font-weight: 500;
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
+  /* A name brought into view to take focus stops clear of the window's top edge. */
+  scroll-margin-block-start: calc(var(--sp-6) + var(--inset-top));
 }
 
 .giver-item__meta {
@@ -93,7 +100,7 @@
   margin-block-start: var(--sp-1);
 }
 /* The check that confirms a gift is mine, in the colour of things done. It keeps its size; a
-   label too long for the line gives way instead (StatusPill ends it in an ellipsis). */
+   label too long for the line gives way instead (StatusPill wraps, and is never cut). */
 .giver-item__check {
   flex: none;
   color: var(--success);
@@ -248,13 +255,16 @@
   inset-inline: 0;
   inset-block-end: calc(var(--sp-4) + var(--inset-bottom));
   z-index: 40;
-  display: flex;
-  justify-content: center;
+  /* One cell: a line that leaves and the one that takes its place are in the same spot. */
+  display: grid;
+  justify-items: center;
+  align-items: end;
   margin: 0;
   padding-inline: var(--sp-4);
   pointer-events: none;
 }
 .giver-sending__line {
+  grid-area: 1 / 1;
   display: inline-flex;
   gap: var(--sp-2);
   align-items: center;
@@ -280,6 +290,36 @@
   width: 1.25rem;
   height: 1.25rem;
   color: var(--accent);
+}
+/* Leaving: the line sinks out as a toast does. When another line takes its place ("Sent." after
+   the wait), the two cross-fade where they are and neither moves. */
+.giver-sending__line.is-leaving {
+  animation: giver-sending-out var(--dur-exit) var(--ease-in) forwards;
+}
+.giver-sending__line.is-leaving.is-swapped {
+  animation-name: giver-sending-fade;
+}
+.giver-sending__line.is-swap {
+  animation: giver-sending-fade var(--dur-exit) var(--ease) reverse backwards;
+}
+@keyframes giver-sending-out {
+  to {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes giver-sending-fade {
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .giver-sending__line.is-leaving {
+    display: none;
+  }
+  .giver-sending__line.is-swap {
+    animation: none;
+  }
 }
 @media (forced-colors: active) {
   .giver-sending__line {
@@ -365,11 +405,26 @@
 
 .giver-lists {
   margin-block-end: var(--space-related);
+  container-type: inline-size;
+}
+/* Large text on a phone (the row is under 14 of its own letters wide): a row that scrolls would
+   squeeze a long name into a tall box, so the chips wrap, each one whole and as wide as its words
+   need, as the categories do on the wishlist. */
+@container (max-width: 14em) {
+  .giver-lists > .app-chips {
+    flex-wrap: wrap;
+    margin-inline: 0;
+    padding-inline: 0;
+    overflow: visible;
+  }
+  .giver-lists > .app-chips > * {
+    flex: 0 1 auto;
+  }
 }
 
-/* A short phone, first visit (the lists inside the wishlist and the short introduction both show):
-   the parts above the wishes sit closer together, so the first wish's action is in view without
-   a scroll. */
+/* A short phone: the parts above the wishes (the lists inside the wishlist, and on a first visit
+   the short introduction) sit closer together, so the first wish's action is in view without a
+   scroll. */
 @media (max-height: 700px) and (max-width: 599px) {
   .giver-lists {
     margin-block-end: calc(-1 * var(--sp-4));

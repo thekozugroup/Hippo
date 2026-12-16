@@ -182,14 +182,19 @@ html[data-fab-away] .screen__fab:not(:has(:focus-visible)) > * {
    waiting line). The screen puts that thing's height on <html> as `--end-room`, with
    `data-end-room`: the end of the page scrolls clear of it, and a control that takes focus is
    brought into view above it (WCAG 2.4.11). The room comes after the sheet's last part, so
-   nothing above it moves. */
+   nothing above it moves.
+   `--page-hold` with `data-page-hold` is room of the same kind, kept by `useListMotion` when a
+   list gets shorter at the end of the page, so the page does not move down under the reader
+   (src/ui/motion.ts). */
 html[data-end-room] {
-  scroll-padding-block-end: calc(var(--end-room, 3.5rem) + 2 * var(--sp-4) + var(--inset-bottom));
+  --end-room-now: var(--end-room, 3.5rem);
+  scroll-padding-block-end: calc(var(--end-room-now) + 2 * var(--sp-4) + var(--inset-bottom));
 }
-html[data-end-room] .screen__sheet::after {
+html[data-end-room] .screen__sheet::after,
+html[data-page-hold] .screen__sheet::after {
   content: '';
   display: block;
-  height: var(--end-room, 3.5rem);
+  height: calc(var(--end-room-now, 0px) + var(--page-hold, 0px));
 }
 
 .screen--dark {

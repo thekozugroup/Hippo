@@ -203,6 +203,137 @@ function Part({ ready = true }: { ready?: boolean }) {
   return <section id="part" ref={part} />
 }
 
+describe('useListMotion with `tail`: the page does not get shorter under the reader', () => {
+  // A window 800 high on a page whose length and scroll position the test sets. The browser's
+  // part is played here: a window past the end of the page is moved back when the page is laid out.
+  let length = 2000
+  let hold = () => Number.parseFloat(document.documentElement.style.getPropertyValue('--page-hold')) || 0
+  let y = 0
+  const scrolls: number[] = []
+  const scrollTo = (to: number) => {
+    y = to
+    window.dispatchEvent(new Event('scroll'))
+  }
+  beforeEach(() => {
+    length = 2000
+    y = 0
+    scrolls.length = 0
+    hold = () => Number.parseFloat(document.documentElement.style.getPropertyValue('--page-hold')) || 0
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(800)
+    vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockImplementation(() => {
+      const whole = length + hold()
+      y = Math.min(y, whole - 800)
+      return whole
+    })
+    vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => y)
+    window.scrollTo = ((o: ScrollToOptions) => {
+      scrolls.push(o.top ?? 0)
+      y = o.top ?? 0
+    }) as typeof window.scrollTo
+  })
+  const tail: ListMotionOptions = { tail: true, enter: false }
+
+  it('a card that loses a line at the end of the page: the length is kept and the window stays where it was', () => {
+    tops.set('a', 0).set('b', 141).set('after-list', 241)
+    const { rerender, unmount } = render(<Page cards={['a', 'b']} options={tail} />)
+    scrollTo(1200)
+    expect(hold()).toBe(0)
+    // "Take back": the first card is 41px shorter, and so is the page.
+    length = 1959
+    tops.set('b', 100).set('after-list', 200)
+    rerender(<Page cards={['a', 'b']} options={tail} />)
+    expect(hold()).toBe(41)
+    expect(document.documentElement.dataset.pageHold).toBe('')
+    expect(scrolls).toEqual([1200])
+    expect(y).toBe(1200)
+    // What follows the card glides up to it, as in the middle of a page.
+    expect(moves).toEqual([
+      { id: 'b', from: 'translateY(41px)' },
+      { id: 'after-list', from: 'translateY(41px)' },
+    ])
+    // The card grows again ("I'll get this"): the room is given back to it and the page is as long as before.
+    length = 2000
+    rerender(<Page cards={['a', 'b']} options={tail} />)
+    expect(hold()).toBe(0)
+    expect(document.documentElement.dataset.pageHold).toBeUndefined()
+    unmount()
+  })
+
+  it('gives the room back to the reader\'s own scrolling, as it leaves the window, and never moves the page for it', () => {
+    tops.set('a', 0).set('b', 141)
+    const { rerender, unmount } = render(<Page cards={['a', 'b']} options={tail} />)
+    scrollTo(1200)
+    length = 1959
+    tops.set('b', 100)
+    rerender(<Page cards={['a', 'b']} options={tail} />)
+    expect(hold()).toBe(41)
+    scrolls.length = 0
+    // 20px up: 21px of the room is still in the window.
+    scrollTo(1180)
+    expect(hold()).toBe(21)
+    scrollTo(1100)
+    expect(hold()).toBe(0)
+    expect(scrolls).toEqual([])
+    unmount()
+  })
+
+  it('in the middle of a page nothing is kept: the page simply got shorter below the window', () => {
+    tops.set('a', 0).set('b', 141)
+    const { rerender } = render(<Page cards={['a', 'b']} options={tail} />)
+    scrollTo(300)
+    length = 1959
+    tops.set('b', 100)
+    rerender(<Page cards={['a', 'b']} options={tail} />)
+    expect(hold()).toBe(0)
+    expect(scrolls).toEqual([])
+  })
+
+  it('keeps only what the window is short of, when the end was partly below it', () => {
+    tops.set('a', 0).set('b', 141)
+    const { rerender, unmount } = render(<Page cards={['a', 'b']} options={tail} />)
+    scrollTo(1180)
+    length = 1959
+    tops.set('b', 100)
+    rerender(<Page cards={['a', 'b']} options={tail} />)
+    expect(hold()).toBe(21)
+    expect(y).toBe(1180)
+    unmount()
+  })
+
+  it('another list in its place (fewer wishes) is shown from its end: no room is kept for it', () => {
+    tops.set('a', 0).set('b', 100).set('c', 200)
+    const { rerender, unmount } = render(<Page cards={['a', 'b', 'c']} options={tail} />)
+    scrollTo(1200)
+    length = 1500
+    rerender(<Page cards={['a']} options={tail} />)
+    expect(hold()).toBe(0)
+    expect(scrolls).toEqual([])
+    unmount()
+  })
+
+  it('takes the room away with the list, and keeps none without `tail`', () => {
+    tops.set('a', 0).set('b', 141)
+    const first = render(<Page cards={['a', 'b']} options={tail} />)
+    scrollTo(1200)
+    length = 1959
+    tops.set('b', 100)
+    first.rerender(<Page cards={['a', 'b']} options={tail} />)
+    expect(hold()).toBe(41)
+    first.unmount()
+    expect(hold()).toBe(0)
+    expect(document.documentElement.dataset.pageHold).toBeUndefined()
+
+    length = 2000
+    tops.set('b', 141)
+    const second = render(<Page cards={['a', 'b']} />)
+    scrollTo(1200)
+    length = 1959
+    tops.set('b', 100)
+    second.rerender(<Page cards={['a', 'b']} />)
+    expect(hold()).toBe(0)
+  })
+})
+
 describe('useShiftMotion', () => {
   it('glides the part from its old place when what is above it changed height', () => {
     tops.set('part', 200)

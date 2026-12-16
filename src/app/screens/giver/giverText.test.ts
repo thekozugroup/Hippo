@@ -1,5 +1,5 @@
 import { resolveItemState, type ClaimPayload, type ItemPayload, type ResolveClaim } from '../../../core/index.ts'
-import { claimResultMessage, coveredMessage, coveredPercent, describeRow, fundingProgress, orderHighlights, outcomeProblem, unavailableMessage, todayIso } from './giverText.ts'
+import { claimResultMessage, coveredMessage, coveredPercent, describeRow, fundingProgress, orderHighlights, outcomeProblem, takeBackOf, takeBackQuestion, takenBack, unavailableMessage, todayIso } from './giverText.ts'
 
 const T = Date.UTC(2026, 10, 1)
 const OTHER = 'b'.repeat(64)
@@ -171,6 +171,39 @@ describe('describeRow', () => {
 
   it('an amount chipped in is paid, not bought', () => {
     expect(describeRow(row({ kind: 'pledge', quantity: 0, amount: { amount: 500, currency: 'USD' }, status: 'purchased', mine: true }))).toBe('You chipped in $5.00 (paid)')
+  })
+})
+
+describe('taking a gift back: what is said is what happens', () => {
+  const row = (over: object) => ({ claimId: 'c', eventId: 'e', kind: 'full', quantity: 1, status: 'reserved', mine: true, conflict: false, currencyMismatch: false, createdAt: T, ...over }) as Parameters<typeof takeBackOf>[0]
+  const usd = { amount: 2000, currency: 'USD' }
+
+  it('a gift that counts leaves the wish open again', () => {
+    const what = takeBackOf(row({ status: 'purchased' }))
+    expect(takeBackQuestion(what, 'Tea set')).toBe('Tea set. Others will see it as open again.')
+    expect(takenBack(what)).toBe('Taken back. Others will see it as open again.')
+    expect(takenBack(what, true)).toBe('Taken back on this device. Others will see it as open again once you are back online.')
+  })
+
+  it('money chipped in comes off the wish, which is not "open again" for that', () => {
+    const what = takeBackOf(row({ kind: 'pledge', quantity: 0, amount: usd }))
+    expect(takeBackQuestion(what, 'Reading lamp')).toBe('Your $20.00 comes off Reading lamp.')
+    expect(takenBack(what)).toBe('Taken back. Your $20.00 no longer counts.')
+    expect(takenBack(what, true)).toBe('Taken back on this device. Your $20.00 comes off once you are back online.')
+  })
+
+  it('a gift that did not count changes nothing for others: someone else still has the wish', () => {
+    for (const what of [takeBackOf(row({ conflict: true })), takeBackOf(row({ kind: 'pledge', quantity: 0, amount: usd, currencyMismatch: true }))]) {
+      expect(takeBackQuestion(what, 'Kite')).toBe('Kite. Your gift does not count, so nothing changes for others.')
+      expect(takenBack(what)).toBe('Taken back.')
+      expect(takenBack(what, true)).toBe('Taken back on this device. It is sent once you are back online.')
+    }
+  })
+
+  it('a gift on a wish that left the list is only cleared from my gifts', () => {
+    const what = takeBackOf(undefined)
+    expect(takeBackQuestion(what, 'Board game')).toBe('Board game is no longer on the list. This clears it from your gifts.')
+    expect(takenBack(what)).toBe('Taken back.')
   })
 })
 

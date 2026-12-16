@@ -255,7 +255,7 @@ describe('ClaimSheet: taking a gift back', () => {
     const sent = createSentWatch(() => [], notify)
     render(
       <NotifyContext value={notify}>
-        <ClaimSheet request={{ mode: 'withdraw', title: 'Desk lamp', claimId: claim.id, itemId: item.id }} session={session} sent={sent} onClose={() => undefined} />
+        <ClaimSheet request={{ mode: 'withdraw', title: 'Desk lamp', claimId: claim.id, itemId: item.id, what: { kind: 'open' } }} session={session} sent={sent} onClose={() => undefined} />
       </NotifyContext>,
     )
     expect(screen.getByText('Desk lamp. Others will see it as open again.')).toBeInTheDocument()

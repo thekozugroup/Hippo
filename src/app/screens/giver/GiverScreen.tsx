@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { CalendarPlus, CloudOff, Copy, LockKeyhole, RefreshCw, Share2, UserRound, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { useLocation } from 'wouter'
-import { BottomSheet, Button, Chip, EmptyState, IconButton, IconSwap, LabelSwap, LinkButton, SectionHeader, Skeleton, StatusPill, SuccessCheck, TwoTone, useListMotion } from '../../../ui/index.ts'
+import { BottomSheet, Button, Chip, cx, durationToken, EmptyState, IconButton, IconSwap, LabelSwap, LinkButton, SectionHeader, Skeleton, StatusPill, SuccessCheck, TwoTone, useListMotion } from '../../../ui/index.ts'
 import {
   buildGuestShareLink,
   extractSharePayload,
@@ -92,7 +92,7 @@ function ConnectionBanner({ hasList, onRetry }: { hasList: boolean; onRetry: () 
  * takes focus is never brought into view under it. Room once given stays for as long as the list
  * is open, so nothing moves when the line goes either.
  */
-export function SendingNote({ waiting, sent = 0 }: { waiting: boolean; sent?: number }) {
+export function SendingNote({ waiting, sent = 0, unsent = 0, onShown }: { waiting: boolean; sent?: number; unsent?: number; onShown?: () => void }) {
   const line = useRef<HTMLSpanElement>(null)
   const browserOnline = useBrowserOnline()
   const [late, setLate] = useState(false)
@@ -113,19 +113,46 @@ export function SendingNote({ waiting, sent = 0 }: { waiting: boolean; sent?: nu
   }, [browserOnline, online])
   // Offline nothing is on its way, so there is no quick send to wait out: the line is there at once.
   const shown = waiting && (late || !online)
-  // "Sent." takes the line's place for a moment, then the line goes.
-  const [said, setSaid] = useState(sent)
-  const [done, setDone] = useState(false)
-  if (sent !== said) {
-    setSaid(sent)
-    setDone(true)
+  // "Sent." takes the line's place for a moment, then the line goes. It is the end of a wait that
+  // was said here: gifts that went out before the line ever showed get no "Sent." from nowhere.
+  // `unsent` takes it back at once (the gifts turned out not to count; their own message says so).
+  const [seen, setSeen] = useState(shown)
+  const [said, setSaid] = useState({ sent, unsent })
+  const [doneWas, setDone] = useState(false)
+  // Known in this very render, so what follows sees one state and not one that is half changed.
+  let done = doneWas
+  if (sent !== said.sent || unsent !== said.unsent) {
+    done = unsent === said.unsent && (seen || shown)
+    setSaid({ sent, unsent })
+    setDone(done)
   }
+  if (seen !== shown) setSeen(shown)
   useEffect(() => {
     if (!done) return
     const t = setTimeout(() => setDone(false), SENT_SHOWN_MS)
     return () => clearTimeout(t)
   }, [done, said])
-  const state = shown ? 'waiting' : done ? 'sent' : null
+  useEffect(() => {
+    if (shown) onShown?.()
+    // Only the line's coming is the news; the function itself may be new on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown])
+  const state: 'waiting' | 'sent' | null = shown ? 'waiting' : done ? 'sent' : null
+  const waitingText = online ? 'Your gifts are not sent yet. Hippo keeps trying.' : 'You are offline. Your gifts are sent when you are back online.'
+  // The line that was there leaves over `--dur-exit` (as a toast does) and is not cut: it sinks out
+  // when nothing follows it, and cross-fades with the line that takes its place. `swap` says the
+  // line now showing took another's place, so it fades in where it is and does not rise.
+  const [was, setWas] = useState<{ state: typeof state; text: string; swap: boolean }>({ state, text: waitingText, swap: false })
+  const [leaving, setLeaving] = useState<{ state: 'waiting' | 'sent'; text: string; swapped: boolean } | null>(null)
+  if (was.state !== state || (state === 'waiting' && was.text !== waitingText)) {
+    setWas({ state, text: waitingText, swap: was.state !== state ? was.state !== null && state !== null : was.swap })
+    if (was.state !== state) setLeaving(was.state ? { state: was.state, text: was.text, swapped: state !== null } : null)
+  }
+  useEffect(() => {
+    if (!leaving) return
+    const t = setTimeout(() => setLeaving(null), durationToken('--dur-exit', 160))
+    return () => clearTimeout(t)
+  }, [leaving])
   useLayoutEffect(() => {
     const el = line.current
     if (!state || !el) return
@@ -150,17 +177,28 @@ export function SendingNote({ waiting, sent = 0 }: { waiting: boolean; sent?: nu
   )
   return createPortal(
     <p className="giver-sending" role="status">
-      {state === 'waiting' ? (
-        <span key="waiting" ref={line} className="giver-sending__line motion-enter">
-          <CloudOff aria-hidden="true" />
-          <span>{online ? 'Your gifts are not sent yet. Hippo keeps trying.' : 'You are offline. Your gifts are sent when you are back online.'}</span>
-        </span>
-      ) : state === 'sent' ? (
-        <span key="sent" ref={line} className="giver-sending__line giver-sending__line--sent motion-enter">
-          <SuccessCheck ring />
-          <span>{SENT_NOTE}</span>
-        </span>
-      ) : null}
+      {(['waiting', 'sent'] as const).map((kind) => {
+        // One element per line for as long as it is seen, live or leaving, so its check is drawn once.
+        const live = state === kind
+        const out = !live && leaving?.state === kind
+        if (!live && !out) return null
+        return (
+          <span
+            key={kind}
+            ref={live ? line : undefined}
+            aria-hidden={out ? 'true' : undefined}
+            className={cx(
+              'giver-sending__line',
+              kind === 'sent' && 'giver-sending__line--sent',
+              out ? 'is-leaving' : was.swap ? 'is-swap' : 'motion-enter',
+              out && leaving?.swapped && 'is-swapped',
+            )}
+          >
+            {kind === 'sent' ? <SuccessCheck ring /> : <CloudOff aria-hidden="true" />}
+            <span>{kind === 'sent' ? SENT_NOTE : live ? waitingText : leaving?.text}</span>
+          </span>
+        )
+      })}
     </p>,
     document.body,
   )
@@ -173,10 +211,12 @@ function focusItem(itemId: string | undefined): void {
     document.getElementById('giver-items') ??
     document.querySelector<HTMLElement>('h1')
   if (!target) return
-  // A wish whose card is in view (the press was on it) takes focus where it is: the page does not
-  // move under the finger to show a heading. Anything else is brought into view.
-  const box = (target.closest('.giver-item') ?? target).getBoundingClientRect()
-  target.focus({ preventScroll: box.bottom > 0 && box.top < window.innerHeight })
+  // Focus never moves the page by itself. A heading that is whole in the window (the usual case:
+  // the press was on its card) takes focus where it is. One that is cut off or out of the window
+  // is brought in by the shortest way, so the focused name is never out of view.
+  target.focus({ preventScroll: true })
+  const box = target.getBoundingClientRect()
+  if (box.top < 0 || box.bottom > window.innerHeight) target.scrollIntoView({ block: 'nearest' })
 }
 
 function claimRowFor(c: ClaimPayload): ClaimRow {
@@ -225,7 +265,7 @@ export function GiverRemovedSection({ view, onRequest }: { view: GiverListView; 
               <ul className="giver-item__lines" aria-label={`What you did for ${title}`}>
                 {r.myClaims.map((c) => (
                   <MyGiftLine key={c.id} text={describeRow(claimRowFor(c))}>
-                    <Button variant="ghost" size="md" aria-describedby={titleId} onClick={() => onRequest({ mode: 'withdraw', title, claimId: c.id, itemId: r.itemId })}>
+                    <Button variant="ghost" size="md" aria-describedby={titleId} onClick={() => onRequest({ mode: 'withdraw', title, claimId: c.id, itemId: r.itemId, what: { kind: 'gone' } })}>
                       Take back
                     </Button>
                   </MyGiftLine>
@@ -347,15 +387,17 @@ function InviteOthers({ topic, listName, highlight, wishlist }: { topic: string;
 function HighlightChips({ highlights, selected, onSelect }: { highlights: GiverHighlight[]; selected: string | undefined; onSelect: (id: string | undefined) => void }) {
   const [today] = useState(todayIso)
   return (
-    <div className="app-chips giver-lists" role="group" aria-label="Lists">
-      <Chip selected={selected === undefined} onClick={() => onSelect(undefined)}>
-        All wishes
-      </Chip>
-      {orderHighlights(highlights, today).map((h) => (
-        <Chip key={h.id} selected={selected === h.id} onClick={() => onSelect(h.id)}>
-          {h.name}
+    <div className="giver-lists">
+      <div className="app-chips" role="group" aria-label="Lists">
+        <Chip selected={selected === undefined} onClick={() => onSelect(undefined)}>
+          All wishes
         </Chip>
-      ))}
+        {orderHighlights(highlights, today).map((h) => (
+          <Chip key={h.id} selected={selected === h.id} onClick={() => onSelect(h.id)}>
+            {h.name}
+          </Chip>
+        ))}
+      </div>
     </div>
   )
 }
@@ -420,6 +462,9 @@ function GiverList({
   const [confirmForget, setConfirmForget] = useState(false)
   const [forgetting, setForgetting] = useState(false)
   const [sent, sentSaid] = useSentWatch(session)
+  // A gift that waits long enough for the line to say so is watched from then on, however its
+  // action ends: when it has gone out, the line that said the wait says its end.
+  const watchShown = () => void sent.watch(session.getSnapshot().pendingClaimIds)
   const markPurchased = useMarkPurchased(session, sent)
   // The button pressed is gone once the gift is mine (or someone else's), so focus goes to the wish.
   const claimNow = useClaimNow(session, sent, focusItem)
@@ -556,7 +601,7 @@ function GiverList({
 
       {view.status === 'offline' ? <ConnectionBanner hasList={meta !== null} onRetry={() => session.retryNow()} /> : null}
       {/* While the sync servers are not reached at all, the banner above says it already. */}
-      {meta && view.status !== 'unpublished' ? <SendingNote waiting={view.status !== 'offline' && view.pendingClaimIds.length > 0} sent={sentSaid} /> : null}
+      {meta && view.status !== 'unpublished' ? <SendingNote waiting={view.status !== 'offline' && (view.pendingClaimIds.length > 0 || sentSaid.holding)} sent={sentSaid.said} unsent={sentSaid.unsaid} onShown={watchShown} /> : null}
 
       {showIntro && meta && view.status !== 'unpublished' && !gone ? (
         <GiverIntro

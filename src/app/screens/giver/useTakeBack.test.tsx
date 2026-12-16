@@ -12,9 +12,11 @@ const claim: ClaimPayload = { v: 1, id: 'c'.repeat(32), itemId: item.id, kind: '
 const result = (ok = true): ClaimActionResult => ({ claim, result: { ok, relays: ok ? [{ relay: 'r', ok: true }] : [] }, outcome: { kind: 'counted' } })
 const row = (over: Partial<ClaimRow> = {}): ClaimRow => ({ claimId: claim.id, eventId: 'e', kind: 'full', quantity: 1, status: 'reserved', mine: true, conflict: false, currencyMismatch: false, ...over }) as ClaimRow
 
-function setup(act1: (onLocal: OnLocalClaim) => Promise<ClaimActionResult>) {
+/** `mine`: my gift on the wish as the list shows it at the press (none: its wish has left the list). */
+function setup(act1: (onLocal: OnLocalClaim) => Promise<ClaimActionResult>, mine: ClaimRow | null = row()) {
   const withdraw = vi.fn((_claimId: string, onLocal: OnLocalClaim) => act1(onLocal))
-  const session = { withdraw, getSnapshot: () => ({ items: [], pendingClaimIds: [] }) as unknown as GiverListView, subscribe: () => () => undefined } as unknown as GiverListSession
+  const items = mine ? [{ item, state: { rows: [mine] } }] : []
+  const session = { withdraw, getSnapshot: () => ({ items, pendingClaimIds: [] }) as unknown as GiverListView, subscribe: () => () => undefined } as unknown as GiverListSession
   const notify = vi.fn()
   const settled = vi.fn()
   const sent = createSentWatch(() => [], notify)
@@ -71,6 +73,20 @@ describe('useTakeBack: the press takes the gift back', () => {
     })
     expect(notify.mock.calls).toEqual([['Taken back on this device. Others will see it as open again once you are back online.', { quiet: false }]])
     vi.restoreAllMocks()
+  })
+
+  it('a gift that did not count: only "Taken back.", since the wish stays with whoever has it', async () => {
+    const { hook, notify } = setup(
+      async (onLocal) => {
+        onLocal({ claim, outcome: { kind: 'counted' } })
+        return result()
+      },
+      row({ conflict: true }),
+    )
+    await act(async () => {
+      await hook.result.current(claim.id, item.id)
+    })
+    expect(notify.mock.calls).toEqual([['Taken back.', { quiet: true }]])
   })
 
   it('a second press before the first is saved does nothing; a failure is said', async () => {

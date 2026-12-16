@@ -1,16 +1,17 @@
 .status-pill {
   --pill-fg: var(--tone-slate-fg);
   --pill-bg: var(--tone-slate-bg);
-  /* A block of one line, not a flex box: a label too long for its place ends in an ellipsis
-     (text-overflow does nothing for the text of a flex container, which would be cut mid-letter).
-     The block padding centres the line in the 24px height, and is none once the text is larger. */
+  /* The block padding centres one line in the 24px height, and is none once the text is larger. */
+  --pill-pad: max(0px, calc((24px - var(--lh-label)) / 2));
   display: inline-block;
   box-sizing: border-box;
   min-height: 24px;
   max-width: 100%;
-  border-radius: var(--r-pill);
+  /* Half the height of one line of the pill: a pill while the label is one line, and corners that
+     stay clear of the words when it wraps. */
+  border-radius: calc(var(--lh-label) / 2 + var(--pill-pad));
   padding-inline: var(--sp-3);
-  padding-block: max(0px, calc((24px - var(--lh-label)) / 2));
+  padding-block: var(--pill-pad);
   vertical-align: middle;
   background: var(--pill-bg);
   color: var(--pill-fg);
@@ -18,9 +19,10 @@
   line-height: var(--lh-label);
   font-weight: 500;
   letter-spacing: 0.01em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* A status is never cut: a label too long for its place (large text, a long name on a narrow
+     phone) wraps between words, and a word is broken only when it is longer than a whole line. */
+  overflow-wrap: break-word;
+  text-wrap: balance;
 }
 
 /* Blue and slate carry ordinary information; emerald marks done, amber needs attention. */

@@ -353,7 +353,7 @@ test('owner: the front page shows chosen lists; visitors claim and chip in but c
   await card(v.page, 'Wool blanket').getByText('You chipped in $30.00').waitFor()
   // Bought, as on a share link.
   await card(v.page, 'Tea set').getByRole('button', { name: /Mark bought/ }).click()
-  await card(v.page, 'Tea set').getByRole('button', { name: /Not bought yet/ }).waitFor()
+  await card(v.page, 'Tea set').getByRole('button', { name: 'Mark not bought' }).waitFor()
 
   // Every owner screen is the owner sign-in for a visitor, never a broken screen.
   for (const route of ['/item/new', '/wishlist', '/lists', '/list/new', '/settings', '/welcome/start']) {

@@ -14,11 +14,22 @@ export interface LogoIntroProps extends Omit<LogoProps, 'blink'> {
   play?: boolean
   /** Called once when the intro really starts, or straight away when motion is off, so the caller can mark it played. */
   onPlay?: () => void
+  /**
+   * What the large logo must stay clear of: the text under it (a step's title). With large text or
+   * a long title that text starts higher, so the logo is made smaller to end above it, and when
+   * there is no room to be noticeably larger than at rest the intro does not play at all. The
+   * logo is never drawn over words.
+   */
+  clearOf?: () => Element | null
 }
 
 const END_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchstart', 'scroll'] as const
 /** Largest the logo gets while large, as a multiple of its resting size. */
 const MAX_SCALE = 3.5
+/** Smallest that is still an intro: under this the logo would hardly grow, so it stays at rest. */
+const MIN_SCALE = 1.5
+/** Clear space kept between the large logo and the text under it. */
+const CLEAR_GAP = 16
 export type IntroPhase = 'rest' | 'large' | 'travel'
 
 /**
@@ -30,12 +41,14 @@ export type IntroPhase = 'rest' | 'large' | 'travel'
  * has gone). Any press, key or scroll lands it at once. With reduced motion it is at rest from
  * the first frame.
  */
-export function LogoIntro({ play = false, onPlay, className, ...rest }: LogoIntroProps) {
+export function LogoIntro({ play = false, onPlay, clearOf, className, ...rest }: LogoIntroProps) {
   const ref = useRef<HTMLSpanElement>(null)
   const [phase, setPhase] = useState<IntroPhase>('rest')
   const onPlayRef = useRef(onPlay)
+  const clearOfRef = useRef(clearOf)
   useEffect(() => {
     onPlayRef.current = onPlay
+    clearOfRef.current = clearOf
   })
 
   useLayoutEffect(() => {
@@ -73,14 +86,27 @@ export function LogoIntro({ play = false, onPlay, className, ...rest }: LogoIntr
       const vw = document.documentElement.clientWidth || window.innerWidth
       const vh = window.innerHeight
       // Fits narrow screens: at most the viewport width less a gutter on each side.
-      const scale = Math.max(1, Math.min(MAX_SCALE, (vw - 2 * 24) / restRect.width))
+      let scale = Math.max(1, Math.min(MAX_SCALE, (vw - 2 * 24) / restRect.width))
+      let top = Math.max(restRect.top, vh * 0.16)
+      // The text under the logo: the large logo ends above it, smaller if need be, or stays at rest.
+      const under = clearOfRef.current?.()?.getBoundingClientRect()
+      if (under && under.height > 0) {
+        const end = under.top - CLEAR_GAP
+        scale = Math.min(scale, (end - restRect.top) / restRect.height)
+        if (scale < MIN_SCALE) {
+          land()
+          return
+        }
+        top = Math.min(top, end - restRect.height * scale)
+      }
       const left = (vw - restRect.width * scale) / 2
-      const top = Math.max(restRect.top, vh * 0.16)
       const total = durationToken('--dur-intro', 2000)
       const travel = durationToken('--dur-intro-travel', 600)
       el.style.transformOrigin = '0 0'
       el.style.transition = 'none'
-      el.style.transform = `translate(${left - restRect.left}px, ${top - restRect.top}px) scale(${scale})`
+      // Whole hundredths: a difference of two equal places can come out as 3e-15, which is not a length to write.
+      const px = (n: number) => Math.round(n * 100) / 100
+      el.style.transform = `translate(${px(left - restRect.left)}px, ${px(top - restRect.top)}px) scale(${scale})`
       setPhase('large')
       later(() => {
         if (landed) return

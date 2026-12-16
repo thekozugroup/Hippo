@@ -118,9 +118,9 @@ describe('giver wish card: my own gift', () => {
     expect(within(card).getByRole('button', { name: 'Change' })).toBeInTheDocument()
   })
 
-  it('a pledge marked paid offers "Not paid yet"', () => {
+  it('a pledge marked paid offers "Mark not paid"', () => {
     const card = renderCard(item({ ...priced, allowContributions: true }), [claim(ME, { kind: 'pledge', status: 'purchased', amount: { amount: 5000, currency: 'USD' } })])
-    expect(within(card).getByRole('button', { name: 'Not paid yet' })).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: 'Mark not paid' })).toBeInTheDocument()
     expect(within(card).getByText('You chipped in $50.00 (paid)')).toBeInTheDocument()
   })
 
@@ -135,20 +135,20 @@ describe('giver wish card: my own gift', () => {
     // On its way: nothing flashes, and the card does not grow by a line for a send that is answered.
     hook.rerender({ pending: ['a'] })
     expect(hook.result.current).toEqual([])
-    act(() => vi.advanceTimersByTime(1999))
+    act(() => vi.advanceTimersByTime(2999))
     expect(hook.result.current).toEqual([])
     // A second gift a moment later has its own wait, and does not restart the first one's.
     hook.rerender({ pending: ['a', 'b'] })
     act(() => vi.advanceTimersByTime(1))
     expect(hook.result.current).toEqual(['a'])
-    act(() => vi.advanceTimersByTime(1999))
+    act(() => vi.advanceTimersByTime(2999))
     expect(hook.result.current).toEqual(['a', 'b'])
     // Sent. A later change to the same gift gets the same moment to go out.
     hook.rerender({ pending: ['b'] })
     expect(hook.result.current).toEqual(['b'])
     hook.rerender({ pending: ['b', 'a'] })
     expect(hook.result.current).toEqual(['b'])
-    act(() => vi.advanceTimersByTime(2000))
+    act(() => vi.advanceTimersByTime(3000))
     expect(hook.result.current).toEqual(['b', 'a'])
     hook.unmount()
 
@@ -163,7 +163,7 @@ describe('giver wish card: my own gift', () => {
     // From then on a new gift gets its moment.
     loading.rerender({ pending: ['c', 'e'], ready: true })
     expect(loading.result.current).toEqual(['c'])
-    act(() => vi.advanceTimersByTime(2000))
+    act(() => vi.advanceTimersByTime(3000))
     expect(loading.result.current).toEqual(['c', 'e'])
     loading.unmount()
 

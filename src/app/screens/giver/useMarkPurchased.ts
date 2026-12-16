@@ -6,7 +6,7 @@ import { actionErrorMessage } from './giverText.ts'
 import { useTurn } from './useTurn.ts'
 
 /**
- * "Mark bought" and "Not bought yet" on one of my gifts ("paid" for an amount chipped in). A press
+ * "Mark bought" and "Mark not bought" on one of my gifts ("paid" for an amount chipped in). A press
  * made before the one before it is saved here does nothing; once it is saved and told, the next
  * press is taken, and sending goes on behind it.
  */

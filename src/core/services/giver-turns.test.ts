@@ -399,6 +399,42 @@ describe('GiverListSession: a gift made while the browser is offline', () => {
   })
 })
 
+describe('GiverListSession: a browser that says it is offline on a network that works', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('sends the gift with the first repair the relays answer, dated then', async () => {
+    const { clock, device, session, itemIds } = await setup(1)
+    const net = relays(device, 'up')
+    vi.stubGlobal('navigator', { onLine: false })
+    const mine = await session.claim(itemIds[0]!, 1)
+    expect(mine.result.ok).toBe(false)
+    expect(net.publish).not.toHaveBeenCalled()
+
+    // The browser still says offline; the relays answer the repair's question, so it sends.
+    clock.advance(2_000)
+    await session.repair()
+    expect(net.publish).toHaveBeenCalledTimes(1)
+    expect(waiting(session).pending.size).toBe(0)
+    expect(waiting(session).unsent.size).toBe(0)
+    expect(row(session, mine.claim.id)).toMatchObject({ conflict: false })
+    const sent = net.publish.mock.calls[0]![0]
+    expect(sent.created_at).toBe(Math.floor(clock.now() / 1000))
+  })
+
+  it('does not send while the relays do not answer either', async () => {
+    const { device, session, itemIds } = await setup(1)
+    const net = relays(device, 'down')
+    // No relay answers the repair's question: nothing came back.
+    vi.spyOn(device.transport, 'fetch').mockResolvedValue([])
+    vi.stubGlobal('navigator', { onLine: false })
+    await session.claim(itemIds[0]!, 1)
+    await session.repair()
+    // (The repair offers the relays the list's other events, which they did not return. Not my gift.)
+    expect(waiting(session).unsent.size).toBe(1)
+    expect(net.publish.mock.calls.some(([e]) => waiting(session).unsent.has(e.id))).toBe(false)
+  })
+})
+
 describe('GiverListSession: two changes to one claim made at the same moment', () => {
   it('keeps both: the second is built from the first', async () => {
     const { session, itemIds } = await setup(1, NEVER, 3)
@@ -468,5 +504,35 @@ describe('GiverListSession: a new nickname sent with the gifts already marked', 
     expect(rows(session).map((r) => r.status)).toEqual(['purchased', 'purchased'])
     expect(rows(session).map((r) => r.nickname)).toEqual(['Sam', 'Sam'])
     expect(session.getSnapshot().pendingClaimIds).toEqual([])
+  })
+})
+
+describe('GiverListSession.refresh: the list read again, with nothing sent', () => {
+  it('takes in a gift the relays hold that this session was never shown, and sends none of mine', async () => {
+    const { device, session, network, clock, link, itemIds } = await setup(1)
+    // My gift cannot be sent, so it waits.
+    const net = relays(device, 'down')
+    const mine = await session.claim(itemIds[0]!, 1)
+    expect(mine.result.ok).toBe(false)
+
+    // Someone else's gift for the same wish reaches the relays, but this session does not hear of it.
+    const hear = deaf(session)
+    const other = testDevice(network, clock, 'other')
+    const theirs = await openGuestList(other, (await addGuestListFromLink(other, link)).topic, { eoseTimeoutMs: 200, retryMs: NEVER, firstRetryMs: NEVER })
+    sessions.push(theirs)
+    await theirs.start()
+    await waitFor(() => theirs.getSnapshot().status === 'live')
+    expect((await theirs.claim(itemIds[0]!, 1)).result.ok).toBe(true)
+    expect(rows(session)).toHaveLength(1)
+
+    hear()
+    net.up()
+    const sends = net.publish.mock.calls.length
+    const remote = await session.refresh()
+    expect(remote.length).toBeGreaterThan(0)
+    // The other gift is known now; the read sent nothing, so mine still waits.
+    expect(rows(session)).toHaveLength(2)
+    expect(net.publish.mock.calls.length).toBe(sends)
+    expect(session.getSnapshot().pendingClaimIds).toEqual([mine.claim.id])
   })
 })

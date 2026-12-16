@@ -50,6 +50,7 @@ import {
 import { useCore } from '../../core/context.ts'
 import { useCategories, useItems, useListPlaceInWishlist, useMainList, useSharedList } from '../../core/data.ts'
 import { nudgeSyncRetry } from '../../core/core.ts'
+import { useHeld } from '../../lib/useHeld.ts'
 import { useNotify } from '../../core/notify.ts'
 import { useCopied } from '../../lib/copied.ts'
 import { requestPersistentStorage } from '../../core/storage.ts'
@@ -398,18 +399,6 @@ function useFocusAfterShare(area: RefObject<HTMLElement | null>, busy: string | 
 
 /** How long changes may be on their way before the page says they have not reached friends yet. */
 const SYNC_NOTE_MS = 2000
-
-/** True once `on` has been true for `ms` without a break. */
-function useHeld(on: boolean, ms: number): boolean {
-  const [held, setHeld] = useState(false)
-  if (!on && held) setHeld(false)
-  useEffect(() => {
-    if (!on) return
-    const t = setTimeout(() => setHeld(true), ms)
-    return () => clearTimeout(t)
-  }, [on, ms])
-  return on && held
-}
 
 /** Sends this list's change, and every other shared list it changed (the wishlist showing it). */
 async function syncAfterChange(core: Core, id: string): Promise<SyncReport[]> {

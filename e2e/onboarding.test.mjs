@@ -101,7 +101,9 @@ test('setup: a new owner answers each step with the keyboard and lands on Home w
   await page.waitForURL(/#\/$/)
   // No install task on a computer either.
   await page.getByRole('heading', { name: 'Get set up · 0 of 3' }).waitFor()
-  await page.getByText('All set, Ann.').waitFor()
+  // Home shows what setup made; "All set" is said to screen readers and is no toast over Home's actions.
+  assert.match((await page.locator('[data-notify-quiet]').textContent()) ?? '', /All set, Ann\./)
+  assert.equal(await page.locator('.toast').count(), 0)
   await page.getByRole('link', { name: /Wool scarf/ }).waitFor()
   await page.getByRole('link', { name: /Birthday 2027/ }).click()
   await h1(page, 'Birthday 2027').waitFor()

@@ -196,9 +196,12 @@
     scale: var(--object-old-scale, 1);
   }
 }
-/* The page under the name waits a moment, so the name has left the sheet before text appears there. */
+/* The page under the name waits until the name has left the sheet (the first 30% of the move,
+   while the row's dark letters are still whole), so the name never passes over text that is
+   already showing. It takes the rest of the move to arrive, and both end together. */
 :root[data-nav-object][data-nav-dir='forward']::view-transition-new(hippo-page) {
-  animation-delay: calc(var(--dur-sheet) - var(--dur-page));
+  animation-delay: calc(var(--dur-sheet) * 0.3);
+  animation-duration: calc(var(--dur-sheet) * 0.7);
 }
 /* The page has no such title after all: the row's name goes with the rest of its page. */
 ::view-transition-old(hippo-object):only-child {
@@ -328,13 +331,16 @@
 /* ---- Small enter effects, shared by components and screens ---- */
 
 /* Something new appears in place (a confirmation, a status pill, a new row): it rises a few
-   pixels and fades in. Not on first paint: only once the app has booted (html[data-booted]). */
+   pixels and fades in. Not on first paint: only once the app has booted (html[data-booted]).
+   The animation ends at the part's own state and holds nothing afterwards (`backwards`, not
+   `both`): a part that kept a finished animation would stay a layer of its own for good, and a
+   layer scrolled into view is drawn a moment late, as an empty box. */
 :root[data-booted] .motion-enter:not([data-shown]) {
-  animation: motion-enter var(--dur) var(--ease-sheet) both;
+  animation: motion-enter var(--dur) var(--ease-sheet) backwards;
 }
 /* Content replacing a loading placeholder cross-fades in place. */
 :root[data-booted] .motion-reveal:not([data-shown]) {
-  animation: vt-fade-in var(--dur) var(--ease) both;
+  animation: vt-fade-in var(--dur) var(--ease) backwards;
 }
 
 /* A named part opens in place (a share link's box, a confirmation, a field asked for): it is wiped
@@ -371,6 +377,6 @@
   }
   :root[data-booted] .motion-enter:not([data-shown]),
   :root[data-booted] .motion-unfold:not([data-shown]) {
-    animation: vt-fade-in var(--dur-press) linear both;
+    animation: vt-fade-in var(--dur-press) linear backwards;
   }
 }

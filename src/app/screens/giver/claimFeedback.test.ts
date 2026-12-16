@@ -260,3 +260,134 @@ describe('claimFeedback: an action judged only at the end (a nickname)', () => {
   })
 })
 
+
+describe('"Sent." on the giver screen waits for the list to be read again', () => {
+  const LOST = 'Someone else got Wool socks first, so yours does not count.'
+
+  /** A watch as the screen makes it: `read` is the list being read again, ended by `answer()`. */
+  function screenWatch() {
+    const log: string[] = []
+    let pending: string[] = ['c1']
+    let gifts: MyGift[] = [{ id: 'c1', title: 'Wool socks', lost: null }]
+    let answer: () => void = () => undefined
+    let reads = 0
+    const watch = createSentWatch(
+      () => pending,
+      (m) => log.push(m),
+      () => gifts,
+      () => log.push('SENT'),
+      {
+        confirm: () => {
+          reads += 1
+          return new Promise<void>((resolve) => (answer = resolve))
+        },
+        hold: (holding) => log.push(holding ? 'hold' : 'release'),
+        unsay: () => log.push('UNSAY'),
+      },
+    )
+    watch.check()
+    return {
+      watch,
+      log,
+      reads: () => reads,
+      setPending: (ids: string[]) => {
+        pending = ids
+        watch.check()
+      },
+      setGifts: (next: MyGift[]) => {
+        gifts = next
+        watch.check()
+      },
+      answer: async () => {
+        answer()
+        await Promise.resolve()
+        await Promise.resolve()
+        await Promise.resolve()
+      },
+    }
+  }
+
+  it('holds the line while it reads, then says "Sent." for a gift that still counts', async () => {
+    const h = screenWatch()
+    expect(h.watch.watch(['c1'])).toBe(true)
+    h.setPending([])
+    // Accepted by the servers: not "Sent." yet, and the line is held as it is.
+    expect(h.log).toEqual(['hold'])
+    expect(h.reads()).toBe(1)
+    await h.answer()
+    expect(h.log).toEqual(['hold', 'release', 'SENT'])
+  })
+
+  it('never says "Sent." for a gift the read shows was beaten: only its own message', async () => {
+    const h = screenWatch()
+    h.watch.watch(['c1'])
+    h.setPending([])
+    // The read brings the other giver's earlier gift.
+    h.setGifts([{ id: 'c1', title: 'Wool socks', lost: 'taken' }])
+    await h.answer()
+    expect(h.log).toEqual(['hold', LOST, 'release'])
+  })
+
+  it('takes "Sent." back when the gift it was said for is beaten a moment later', async () => {
+    const h = screenWatch()
+    h.watch.watch(['c1'])
+    h.setPending([])
+    await h.answer()
+    h.setGifts([{ id: 'c1', title: 'Wool socks', lost: 'taken' }])
+    h.setGifts([{ id: 'c1', title: 'Wool socks', lost: 'taken' }])
+    expect(h.log).toEqual(['hold', 'release', 'SENT', 'UNSAY', LOST])
+  })
+
+  it('keeps "Sent." while one of the gifts it was said for still counts', async () => {
+    const h = screenWatch()
+    h.setGifts([
+      { id: 'c1', title: 'Wool socks', lost: null },
+      { id: 'c2', title: 'Tea set', lost: null },
+    ])
+    h.setPending(['c1', 'c2'])
+    h.watch.watch(['c1', 'c2'])
+    h.setPending([])
+    await h.answer()
+    h.setGifts([
+      { id: 'c1', title: 'Wool socks', lost: 'taken' },
+      { id: 'c2', title: 'Tea set', lost: null },
+    ])
+    expect(h.log).toEqual(['hold', 'release', 'SENT', LOST])
+  })
+
+  it('a gift that begins to wait during the read joins the others: one "Sent." for all, after one more read', async () => {
+    const h = screenWatch()
+    h.watch.watch(['c1'])
+    h.setPending([])
+    h.setGifts([
+      { id: 'c1', title: 'Wool socks', lost: null },
+      { id: 'c2', title: 'Tea set', lost: null },
+    ])
+    h.setPending(['c2'])
+    h.watch.watch(['c2'])
+    await h.answer()
+    expect(h.log).toEqual(['hold', 'release'])
+    h.setPending([])
+    expect(h.reads()).toBe(2)
+    await h.answer()
+    expect(h.log).toEqual(['hold', 'release', 'hold', 'release', 'SENT'])
+  })
+
+  it('says "Sent." on the servers\' own word when the read fails', async () => {
+    const log: string[] = []
+    let pending = ['c1']
+    const watch = createSentWatch(
+      () => pending,
+      (m) => log.push(m),
+      () => [{ id: 'c1', title: 'Wool socks', lost: null }],
+      () => log.push('SENT'),
+      { confirm: () => Promise.reject(new Error('no answer')) },
+    )
+    watch.watch(['c1'])
+    pending = []
+    watch.check()
+    expect(log).toEqual([])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(log).toEqual(['SENT'])
+  })
+})

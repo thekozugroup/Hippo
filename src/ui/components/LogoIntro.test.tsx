@@ -135,4 +135,53 @@ describe('LogoIntro', () => {
     expect(onPlay).toHaveBeenCalledTimes(1)
     expect(logoOf(container).style.transform).toMatch(/scale\(/)
   })
+
+  describe('with text under it (a step\'s title)', () => {
+    // The logo rests at 22 to 50 (28 high); large it would be 3.5 times that, from 16% of the window (about 123).
+    const titleAt = (top: number) => () => ({ getBoundingClientRect: () => ({ top, height: 40 }) }) as unknown as Element
+    const placed = (logo: HTMLElement) => {
+      // The style comes back in its shortest form: a move of 0 down is left out.
+      const m = /translate\(([-\d.]+)px(?:, ([-\d.]+)px)?\) scale\(([\d.]+)\)/.exec(logo.style.transform)
+      const down = Number(m?.[2] ?? 0)
+      return m ? { top: 22 + down, bottom: 22 + down + 28 * Number(m[3]), scale: Number(m[3]) } : null
+    }
+
+    it('is where it always is when the text starts well below it', () => {
+      stubMotion(false)
+      const { container } = render(<LogoIntro play clearOf={titleAt(300)} />)
+      const at = placed(logoOf(container))
+      expect(at?.scale).toBe(3.5)
+      expect(at?.top).toBeCloseTo(window.innerHeight * 0.16)
+    })
+
+    it('moves up to end above text that starts higher (large text, a long title)', () => {
+      stubMotion(false)
+      const { container } = render(<LogoIntro play clearOf={titleAt(150)} />)
+      const at = placed(logoOf(container))
+      expect(at?.scale).toBe(3.5)
+      expect(at?.bottom).toBeCloseTo(150 - 16)
+    })
+
+    it('is smaller when even from its own place it would reach the text', () => {
+      stubMotion(false)
+      const { container } = render(<LogoIntro play clearOf={titleAt(100)} />)
+      const at = placed(logoOf(container))
+      expect(at?.top).toBeCloseTo(22)
+      expect(at?.bottom).toBeCloseTo(100 - 16)
+      expect(at?.scale).toBeGreaterThan(1.5)
+      expect(at?.scale).toBeLessThan(3.5)
+    })
+
+    it('does not play when there is no room to be noticeably larger: it is never drawn over the words', () => {
+      stubMotion(false)
+      const onPlay = vi.fn()
+      const { container } = render(<LogoIntro play onPlay={onPlay} clearOf={titleAt(70)} />)
+      expect(logoOf(container).style.transform).toBe('')
+      expect(container.querySelector('.logo--intro, .logo--blink')).toBeNull()
+      // Still counted as played, so it does not try again on every visit.
+      expect(onPlay).toHaveBeenCalledTimes(1)
+      act(() => void vi.advanceTimersByTime(INTRO_DEADLINE_MS))
+      expect(logoOf(container).style.transform).toBe('')
+    })
+  })
 })

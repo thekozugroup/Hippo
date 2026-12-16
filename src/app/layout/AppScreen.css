@@ -181,6 +181,8 @@
 /* Chip rows that scroll sideways rather than wrap */
 .app-chips {
   display: flex;
+  /* A chip keeps its own height: one whose label fits on a line stays a pill beside one that wraps. */
+  align-items: flex-start;
   gap: var(--sp-2);
   overflow-x: auto;
   margin-inline: calc(-1 * var(--gutter));

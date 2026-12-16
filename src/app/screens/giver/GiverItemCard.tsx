@@ -4,7 +4,7 @@ import { Button, DotProgress, ImportanceMark, MoneyText, StatusPill, SuccessChec
 import type { ClaimRow, GiverItemView } from '../../../core/index.ts'
 import { importanceLevel, safeUrl } from '../../lib/format.ts'
 import type { SheetRequest } from './ClaimSheet.tsx'
-import { describeRow, fundingProgress, giverStatus, itemHeadingId, rowNeedsText } from './giverText.ts'
+import { describeRow, fundingProgress, giverStatus, itemHeadingId, rowNeedsText, takeBackOf } from './giverText.ts'
 
 export interface GiverItemCardProps {
   view: GiverItemView
@@ -152,8 +152,9 @@ export function GiverItemCard({ view, notSentClaimIds, onRequest, onMarkPurchase
             >
               {!row.conflict ? (
                 <Button variant="ghost" size="md" aria-describedby={titleId} onClick={() => onMarkPurchased(row, row.status !== 'purchased')}>
-                  {/* An amount chipped in is paid, not bought: the gift is bought once, by whoever gets it. */}
-                  {row.kind === 'pledge' ? (row.status === 'purchased' ? 'Not paid yet' : 'Mark paid') : row.status === 'purchased' ? 'Not bought yet' : 'Mark bought'}
+                  {/* An amount chipped in is paid, not bought: the gift is bought once, by whoever gets it.
+                      Both ways the label is the action ("Mark ..."), never a second status under the pill. */}
+                  {row.kind === 'pledge' ? (row.status === 'purchased' ? 'Mark not paid' : 'Mark paid') : row.status === 'purchased' ? 'Mark not bought' : 'Mark bought'}
                 </Button>
               ) : null}
               {/* A gift for a wish wanted once has nothing to change (one of one): "Take back" undoes it. */}
@@ -162,7 +163,7 @@ export function GiverItemCard({ view, notSentClaimIds, onRequest, onMarkPurchase
                   Change
                 </Button>
               ) : null}
-              <Button variant="ghost" size="md" aria-describedby={titleId} onClick={() => onRequest({ mode: 'withdraw', title: item.title, claimId: row.claimId, itemId: item.id })}>
+              <Button variant="ghost" size="md" aria-describedby={titleId} onClick={() => onRequest({ mode: 'withdraw', title: item.title, claimId: row.claimId, itemId: item.id, what: takeBackOf(row) })}>
                 Take back
               </Button>
             </MyGiftLine>

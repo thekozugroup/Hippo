@@ -240,7 +240,9 @@ function SetupFlow({ initial, step }: { initial: Flow; step: WelcomeStep }) {
     setBusy(false)
     if (status === 'completed') {
       const name = f.answers.name.trim()
-      notify(name ? `All set, ${name}.` : 'All set.')
+      // Home opens with what was made (the checklist, the wish, the list): the words are for screen
+      // readers, and no toast sits over Home's first actions.
+      notify(name ? `All set, ${name}.` : 'All set.', { quiet: true })
     }
     returnTo(flowBase ?? historyIndex(), target)
   }

@@ -299,6 +299,25 @@ test('feel: a one-press claim moves the cards below into place, and the waiting 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForTimeout(400)
 
+  // Focus is never left out of view: with the wish's name scrolled above the window and its
+  // actions still in it, a press from the keyboard brings the name in by the shortest scroll.
+  const nameInView = () =>
+    page.evaluate(() => {
+      const el = document.activeElement
+      const r = el.getBoundingClientRect()
+      return el.tagName === 'H3' && r.top >= 0 && r.bottom <= innerHeight
+    })
+  for (const [press, after] of [['Take back', "I'll get this"], ["I'll get this", 'Take back']]) {
+    await first.locator('h3').evaluate((h) => window.scrollBy(0, h.getBoundingClientRect().bottom + 2))
+    assert.ok(await first.locator('h3').evaluate((h) => h.getBoundingClientRect().bottom < 0), 'the name starts above the window')
+    await first.getByRole('button', { name: press }).focus()
+    await page.keyboard.press('Enter')
+    await first.getByRole('button', { name: after }).waitFor()
+    await page.waitForTimeout(400)
+    assert.ok(await nameInView(), `after "${press}" the focused name is in the window`)
+  }
+  await page.waitForTimeout(400)
+
   // A gift that cannot be sent: the fixed line comes, and the page keeps room for it at its end.
   relay.pause()
   try {
@@ -322,6 +341,8 @@ test('feel: a one-press claim moves the cards below into place, and the waiting 
   }
   // Sent: the line itself says so, with the check, where the wait was said, and then goes. No toast.
   await page.locator('.giver-sending__line--sent').waitFor({ timeout: 20000 })
+  // The wait fades out as "Sent." fades in, in one place; then "Sent." is all the line says.
+  await page.locator('.giver-sending__line.is-leaving').waitFor({ state: 'detached', timeout: 2000 })
   assert.equal(await page.locator('.giver-sending').textContent(), 'Sent.')
   assert.equal(await page.locator('.toast').count(), 0)
   await page.locator('.giver-sending__line').waitFor({ state: 'detached', timeout: 6000 })
@@ -350,5 +371,24 @@ test('feel: a list made after the wishlist is shared is with friends at once, an
   await u.page.getByRole('button', { name: 'Birthday' }).waitFor({ timeout: 5000 })
   assertNoProblems(u.problems)
   assertNoProblems(owner.problems)
+
+  // The other side of the same rule: a list that cannot be sent says so once it has waited, keeps
+  // saying so while the servers are away, and stops when the list has reached them, with no press.
+  const note = page.getByText('Some changes have not reached friends yet')
+  relay.pause()
+  try {
+    await page.goto(baseUrl + '#/list/new')
+    // The page left has a "List name" field too: wait for the new one.
+    await page.getByRole('button', { name: 'Create list' }).waitFor()
+    await page.getByRole('textbox', { name: 'List name' }).fill('Graduation')
+    await page.getByRole('button', { name: 'Create list' }).click()
+    await page.getByRole('heading', { level: 1, name: 'Graduation' }).waitFor()
+    assert.equal(await note.count(), 0, 'the note waits before it shows')
+    await note.waitFor({ timeout: 12000 })
+  } finally {
+    relay.resume()
+  }
+  await note.waitFor({ state: 'detached', timeout: 45000 })
+  await u.page.getByRole('button', { name: 'Graduation' }).waitFor({ timeout: 10000 })
   await u.context.close()
 })

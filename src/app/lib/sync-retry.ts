@@ -142,3 +142,19 @@ export function startSyncRetry(run: () => Promise<RetryPass>, options: SyncRetry
     },
   }
 }
+
+/**
+ * Tells `changed` when a list starts waiting for a relay. Feed it every state of the shared
+ * lists: the first one is where things stand (what waits then is the start pass's work), and
+ * after that a list counts when it waits and did not in the state before. A list that goes on
+ * waiting (a send that keeps failing) is not news, so it never shortens the backoff.
+ */
+export function pendingWatch(changed: () => void): (lists: readonly { id: string; syncPending?: boolean }[]) => void {
+  let waiting: ReadonlySet<string> | null = null
+  return (lists) => {
+    const now = new Set(lists.filter((l) => l.syncPending === true).map((l) => l.id))
+    const before = waiting
+    waiting = now
+    if (before !== null && [...now].some((id) => !before.has(id))) changed()
+  }
+}

@@ -1,7 +1,7 @@
 import type { ClaimRow, GiverItemView, GiverListSession } from '../../../core/index.ts'
 import { useNotify } from '../../core/notify.ts'
 import { claimFeedback, type SentWatch } from './claimFeedback.ts'
-import { actionErrorMessage, TAKEN_BACK, TAKEN_BACK_OFFLINE } from './giverText.ts'
+import { actionErrorMessage, takeBackOf, takenBack } from './giverText.ts'
 import { useTurn } from './useTurn.ts'
 
 /**
@@ -31,15 +31,18 @@ export function useTakeBack(session: GiverListSession, sent: SentWatch, onSettle
   return async (claimId, itemId) => {
     const done = begin()
     if (!done) return
+    // What is said goes by the gift as it is at the press: a gift that did not count leaves the
+    // wish with whoever has it, so nothing is "open again".
+    const what = takeBackOf(myRow(session.getSnapshot().items, itemId, claimId))
     const fb = claimFeedback({
-      ok: TAKEN_BACK,
-      offline: TAKEN_BACK_OFFLINE,
+      ok: takenBack(what),
+      offline: takenBack(what, true),
       notify,
       sent,
       first: (message, _counted, plain) => {
         done()
         onSettled(itemId)
-        // The card is open again, and says so: a toast is for what the card cannot say.
+        // The card shows the outcome (open again, or whose it is): a toast is for what it cannot say.
         notify(message, { quiet: plain })
       },
     })

@@ -595,7 +595,7 @@ export class GiverListSession {
   }
 
   /** Reports a signed version as saved, sends it, and settles what waits for it. */
-  private async deliver({ event, payload, local }: SignedClaim, onLocal?: OnLocalClaim): Promise<ClaimActionResult> {
+  private async deliver({ event, payload, local }: SignedClaim, onLocal?: OnLocalClaim, answered = false): Promise<ClaimActionResult> {
     const d = claimSlot(this.topic, payload.id)
     try {
       onLocal?.({ claim: payload, outcome: local })
@@ -608,8 +608,10 @@ export class GiverListSession {
       // Made while the browser is offline, a gift is not on its way: it waits, and gets its date
       // when it is first sent (the retry, or the browser coming back online), not the date it
       // was written. A send begun now could sit out the timeout and arrive with this moment's
-      // date, ahead of a gift someone else made and saw counted in the meantime.
-      result = browserOffline() ? { ok: false, relays: [] } : await this.transport.publish(event)
+      // date, ahead of a gift someone else made and saw counted in the meantime. The browser's
+      // word is not the last one: a repair that the relays have just answered (`answered`) sends,
+      // since a browser can say it is offline on a network that works.
+      result = !answered && browserOffline() ? { ok: false, relays: [] } : await this.transport.publish(event)
     } finally {
       inFlight.delete(`${this.deps.db.name}:${event.id}`)
     }
@@ -658,14 +660,14 @@ export class GiverListSession {
    * A resend the app decides on (repair, a new nickname): `build` sees the claim as it is when
    * its turn comes and returns nothing when there is no longer anything to send.
    */
-  private async resend(claimId: string, build: (current: AcceptedClaim) => ClaimPayload | null): Promise<ClaimActionResult | null> {
+  private async resend(claimId: string, build: (current: AcceptedClaim) => ClaimPayload | null, answered = false): Promise<ClaimActionResult | null> {
     const signed = await this.turn(claimId, async () => {
       const current = this.state.get(claimSlot(this.topic, claimId))
       if (!current || current.type !== 'claim' || current.event.pubkey !== this.myPubkey) return null
       const next = build(current)
       return next ? this.sign(next, false) : null
     })
-    return signed ? this.deliver(signed) : null
+    return signed ? this.deliver(signed, undefined, answered) : null
   }
 
   /**
@@ -826,11 +828,20 @@ export class GiverListSession {
 
   // ---- Repair (PROTOCOL.md section 8) ----
 
-  /** Fetches the topic from relays and republishes cached events they are missing. */
-  async repair(options: { timeoutMs?: number } = {}): Promise<PublishResult[]> {
+  /**
+   * Reads the topic again from the relays and takes in what they hold; sends nothing. For a
+   * caller that is about to tell the giver a claim was sent: a relay that accepted it says
+   * nothing about a claim for the same wish it already held, and this read brings that one in.
+   */
+  async refresh(options: { timeoutMs?: number } = {}): Promise<NostrEvent[]> {
     const remote = await this.transport.fetch(giverFilter(this.topic), options.timeoutMs === undefined ? undefined : { timeoutMs: options.timeoutMs })
     for (const e of remote) this.receive(e)
-    return this.repairFrom(remote)
+    return remote
+  }
+
+  /** Fetches the topic from relays and republishes cached events they are missing. */
+  async repair(options: { timeoutMs?: number } = {}): Promise<PublishResult[]> {
+    return this.repairFrom(await this.refresh(options))
   }
 
   /**
@@ -845,6 +856,8 @@ export class GiverListSession {
     const now = this.deps.now()
     const results: PublishResult[] = []
     const resent = new Set<string>()
+    // The relays hold this list's events, so an answer with events in it is a connection that works.
+    const answered = remote.length > 0
 
     // Sending one claim can take seconds, so each is read again when its turn comes: what is
     // sent is the claim as it is then, never a copy from before a change made in the meantime.
@@ -858,7 +871,7 @@ export class GiverListSession {
           return { ...payload, createdAt: at, updatedAt: Math.max(at, payload.updatedAt) }
         }
         return payload.status !== 'withdrawn' && expiresSoon(event, now) ? payload : null
-      })
+      }, answered)
       if (sent) {
         results.push(sent.result)
         resent.add(d)

@@ -87,6 +87,17 @@ test('two givers claim the same wish at once; the later one sees the conflict', 
   await Promise.all([openGiver(b.page, state.r.link), openGiver(c.page, state.r.link)])
   // Neither can see the other's claim before making their own: both claim while the relay is unreachable,
   // and both claims go out when it is back (each giver's view retries unsent claims).
+  // Every word the waiting line ever shows is kept, however briefly it shows it.
+  for (const u of [b, c]) {
+    await u.page.evaluate(() => {
+      window.__line = []
+      new MutationObserver(() => {
+        for (const el of document.querySelectorAll('.giver-sending__line:not(.is-leaving)')) {
+          if (!window.__line.includes(el.textContent)) window.__line.push(el.textContent)
+        }
+      }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true })
+    })
+  }
   relay.pause()
   try {
     for (const u of [b, c]) {
@@ -103,8 +114,7 @@ test('two givers claim the same wish at once; the later one sees the conflict', 
   const listen = async () => {
     for (const [u, heard] of told) {
       for (const t of await u.page.locator('.toast-region:not(.toast-region--inline) .toast').allTextContents()) heard.add(t)
-      const line = await u.page.locator('.giver-sending').textContent()
-      if (line) heard.add(line)
+      for (const line of await u.page.evaluate(() => window.__line)) heard.add(line)
     }
   }
   let counts = [0, 0]

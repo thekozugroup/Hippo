@@ -134,7 +134,7 @@ export function StepScreen({
       <HeroBackground variant="night" />
       <div className="step-screen__col">
         <header className="step-screen__top">
-          <LogoIntro size={28} play={logoIntro} {...(onLogoIntro ? { onPlay: onLogoIntro } : {})} />
+          <LogoIntro size={28} play={logoIntro} clearOf={() => document.getElementById(titleId)} {...(onLogoIntro ? { onPlay: onLogoIntro } : {})} />
           {topEnd ? <div className="step-screen__top-end">{topEnd}</div> : null}
         </header>
         <Main className="step-screen__main">

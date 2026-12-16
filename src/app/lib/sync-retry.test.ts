@@ -1,4 +1,4 @@
-import { startSyncRetry } from './sync-retry.ts'
+import { pendingWatch, startSyncRetry } from './sync-retry.ts'
 
 function fakeEnv() {
   const target = new EventTarget()
@@ -116,5 +116,35 @@ describe('background sync retry', () => {
     r.changed()
     await vi.advanceTimersByTimeAsync(60_000)
     expect(run).toHaveBeenCalledTimes(4)
+  })
+})
+
+describe('pendingWatch: a list that starts waiting', () => {
+  it('is news once, and what waits at start or goes on waiting is not', () => {
+    const changed = vi.fn()
+    const see = pendingWatch(changed)
+    // Where things stand at start: the first pass sends it.
+    see([{ id: 'a', syncPending: true }, { id: 'b' }])
+    expect(changed).not.toHaveBeenCalled()
+    // Still waiting (a send that failed), and any other change to the lists: not news.
+    see([{ id: 'a', syncPending: true }, { id: 'b' }])
+    see([{ id: 'a', syncPending: true }, { id: 'b' }, { id: 'c' }])
+    expect(changed).not.toHaveBeenCalled()
+    // Another list starts waiting.
+    see([{ id: 'a', syncPending: true }, { id: 'b', syncPending: true }, { id: 'c' }])
+    expect(changed).toHaveBeenCalledTimes(1)
+    // Sent, then waiting again: news again.
+    see([{ id: 'a' }, { id: 'b' }, { id: 'c' }])
+    expect(changed).toHaveBeenCalledTimes(1)
+    see([{ id: 'a', syncPending: true }, { id: 'b' }, { id: 'c' }])
+    expect(changed).toHaveBeenCalledTimes(2)
+  })
+
+  it('with nothing waiting at start, the first list that waits is news', () => {
+    const changed = vi.fn()
+    const see = pendingWatch(changed)
+    see([])
+    see([{ id: 'new', syncPending: true }])
+    expect(changed).toHaveBeenCalledTimes(1)
   })
 })

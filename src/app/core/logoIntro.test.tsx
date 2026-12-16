@@ -16,7 +16,11 @@ describe('logo intro on the first setup step', () => {
 
   it('is marked as played after the first run, and does not play again', async () => {
     Element.prototype.animate = vi.fn(() => ({ cancel: () => undefined, onfinish: null, oncancel: null }) as unknown as Animation) as unknown as typeof Element.prototype.animate
-    Element.prototype.getBoundingClientRect = () => ({ x: 24, y: 22, left: 24, top: 22, right: 124, bottom: 50, width: 100, height: 28, toJSON: () => ({}) })
+    // The logo at the top of the step, and the step's title well below it (the large logo ends above the title).
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const top = this.tagName === 'H1' ? 420 : 22
+      return { x: 24, y: top, left: 24, top, right: 124, bottom: top + 28, width: 100, height: 28, toJSON: () => ({}) }
+    }
     window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia
     expect(shouldPlayLogoIntro()).toBe(true)
     window.location.hash = '#/welcome/start'

@@ -14,17 +14,56 @@ export const OWNER_HIDDEN_NOTE = 'The list owner does not see who is getting wha
 /** Said once when a gift the giver was told is saved has not reached any sync server yet. */
 export const NOT_SENT_NOTE = 'Not sent yet. Hippo keeps trying.'
 
-/** What taking a gift back means for everyone else, and what is said once it is done. */
-export const OPEN_AGAIN = 'Others will see it as open again.'
-export const TAKEN_BACK = `Taken back. ${OPEN_AGAIN}`
-export const TAKEN_BACK_OFFLINE = 'Taken back on this device. Others will see it as open again once you are back online.'
+/**
+ * What taking one of my gifts back changes for everyone else: the wish is open again, an amount
+ * comes off it, or nothing (the gift did not count, or the wish has left the list). The sheet that
+ * asks and the words said afterwards both go by it, so neither promises what will not happen.
+ */
+export type TakeBack = { kind: 'open' | 'not-counted' | 'gone' } | { kind: 'money'; amount: Money }
+
+/** `row` is my gift as the list shows it now; none when its wish is no longer on the list. */
+export function takeBackOf(row: ClaimRow | undefined): TakeBack {
+  if (!row) return { kind: 'gone' }
+  if (row.conflict || row.currencyMismatch) return { kind: 'not-counted' }
+  if (row.kind === 'pledge' && row.amount) return { kind: 'money', amount: row.amount }
+  return { kind: 'open' }
+}
+
+/** Under "Take this back?", in the sheet that asks first. */
+export function takeBackQuestion(what: TakeBack, title: string): string {
+  switch (what.kind) {
+    case 'open':
+      return `${title}. Others will see it as open again.`
+    case 'money':
+      return `Your ${moneyText(what.amount)} comes off ${title}.`
+    case 'gone':
+      return `${title} is no longer on the list. This clears it from your gifts.`
+    case 'not-counted':
+      return `${title}. Your gift does not count, so nothing changes for others.`
+  }
+}
+
+/** Said once a gift is taken back; `offline` when it is saved on this device and sent later. */
+export function takenBack(what: TakeBack, offline = false): string {
+  switch (what.kind) {
+    case 'open':
+      return offline ? 'Taken back on this device. Others will see it as open again once you are back online.' : 'Taken back. Others will see it as open again.'
+    case 'money':
+      return offline ? `Taken back on this device. Your ${moneyText(what.amount)} comes off once you are back online.` : `Taken back. Your ${moneyText(what.amount)} no longer counts.`
+    case 'gone':
+    case 'not-counted':
+      return offline ? 'Taken back on this device. It is sent once you are back online.' : 'Taken back.'
+  }
+}
 
 /**
  * How long a gift may be on its way before the screen says it is not sent yet (its line, and the
  * line for all waiting gifts). A send usually ends sooner, also on a slow connection, and then
- * nothing is shown.
+ * nothing is shown. It is longer than the wait before the first retry (2 seconds, counted from
+ * the same moment) by the time a retry takes to be answered: a send that fails once and goes
+ * out with its first retry shows nothing either.
  */
-export const LATE_SEND_MS = 2000
+export const LATE_SEND_MS = 3000
 /** How long the waiting line says "Sent." before it goes. */
 export const SENT_SHOWN_MS = 2400
 
