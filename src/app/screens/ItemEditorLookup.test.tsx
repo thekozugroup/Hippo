@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createCore, getSettings, LINK_PREVIEW_HOST, MemoryTransport, setLinkPreviewEnabled, type Core } from '../../core/index.ts'
 import { App } from '../App.tsx'
@@ -35,7 +35,12 @@ const linkField = () => screen.getByRole('textbox', { name: 'Shop link' })
 const nameField = () => screen.getByRole('textbox', { name: 'Name' })
 /** The hint under the link field and the screen reader copy of it say the same thing. */
 const said = (text: string) => screen.findAllByText(text)
-const pictureField = () => screen.getByRole('textbox', { name: 'Picture link' })
+/** The picture link is under "More details", which is closed while it holds nothing: opened to read it. */
+const pictureField = () => {
+  const more = screen.getByRole('button', { name: 'More details' })
+  if (more.getAttribute('aria-expanded') !== 'true') fireEvent.click(more)
+  return screen.getByRole('textbox', { name: 'Picture link' })
+}
 
 async function pasteLink(user: ReturnType<typeof userEvent.setup>, link = LINK) {
   await user.click(linkField())

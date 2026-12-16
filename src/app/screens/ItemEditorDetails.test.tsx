@@ -15,8 +15,11 @@ async function openAt(core: Core, hash: string, heading: string) {
   return view
 }
 
-/** The "More details" disclosure. */
-const more = () => screen.getByText('More details').closest('details') as HTMLDetailsElement
+/** The "More details" button, and whether the part it opens is open. */
+const more = () => screen.getByRole('button', { name: 'More details' })
+const isOpen = () => more().getAttribute('aria-expanded') === 'true'
+/** The part it opens. */
+const body = () => document.getElementById(more().getAttribute('aria-controls') ?? '') as HTMLElement
 const preview = () => document.querySelector('.item-form .thumb')
 
 describe('wish form: More details', () => {
@@ -26,9 +29,15 @@ describe('wish form: More details', () => {
   })
 
   it('keeps how many, chipping in, notes and the picture link behind a closed "More details" on a new wish', async () => {
+    const user = userEvent.setup()
     await openAt(testCore(), '#/item/new', 'Add a wish')
-    const details = more()
-    expect(details.open).toBe(false)
+    expect(isOpen()).toBe(false)
+    // Closed, the part is there for the button that names it, hidden and empty.
+    expect(body()).toHaveAttribute('hidden')
+    expect(screen.queryByRole('spinbutton', { name: 'How many?' })).toBeNull()
+    await user.click(more())
+    expect(isOpen()).toBe(true)
+    const details = body()
     for (const field of [
       screen.getByRole('spinbutton', { name: 'How many?' }),
       screen.getByRole('switch', { name: 'Let friends chip in' }),
@@ -54,10 +63,10 @@ describe('wish form: More details', () => {
     const plain = await createItem(core.db, { title: 'Kite' })
     const noted = await createItem(core.db, { title: 'Teapot', notes: 'Blue' })
     const view = await openAt(core, `#/item/${plain.id}`, 'Edit wish')
-    expect(more().open).toBe(false)
+    expect(isOpen()).toBe(false)
     view.unmount()
     await openAt(core, `#/item/${noted.id}`, 'Edit wish')
-    expect(more().open).toBe(true)
+    expect(isOpen()).toBe(true)
   })
 
   it('opens by itself for a shared page that brought a picture', async () => {
@@ -66,7 +75,7 @@ describe('wish form: More details', () => {
       { replaceState: () => undefined } as unknown as History,
     )
     await openAt(testCore(), '#/item/new', 'Add a wish')
-    expect(more().open).toBe(true)
+    expect(isOpen()).toBe(true)
     expect(screen.getByRole('textbox', { name: 'Picture link' })).toHaveValue('https://img.example/lamp.jpg')
   })
 
@@ -75,18 +84,21 @@ describe('wish form: More details', () => {
     await openAt(testCore(), '#/item/new', 'Add a wish')
     await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Kite')
     // Closed again by hand with a bad picture link in it.
-    more().open = true
+    await user.click(more())
     await user.type(screen.getByRole('textbox', { name: 'Picture link' }), 'not a link')
-    more().open = false
-    await waitFor(() => expect(more().open).toBe(false))
+    // (A picture link is a detail: the part stays open by itself for it, and is closed by hand.)
+    await user.click(more())
+    await waitFor(() => expect(isOpen()).toBe(false))
     await user.click(screen.getByRole('button', { name: 'Add to wishlist' }))
-    await waitFor(() => expect(more().open).toBe(true))
+    await waitFor(() => expect(isOpen()).toBe(true))
     expect(await screen.findByText('Use an image address that starts with https://')).toBeInTheDocument()
   })
 
   it('shows the preview tile only once there is a name or a picture', async () => {
     const user = userEvent.setup()
     await openAt(testCore(), '#/item/new', 'Add a wish')
+    // (The tile is with the picture link, under "More details".)
+    await user.click(more())
     expect(preview()).toBeNull()
     await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Kite')
     expect(preview()).not.toBeNull()

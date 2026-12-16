@@ -13,7 +13,7 @@ import type { CoreDeps } from '../services/deps.ts'
 import { createItem } from '../services/wishlist.ts'
 import { startMockRelay, type MockRelay } from '../testing/mock-relay.ts'
 import { waitFor } from '../testing/fixtures.ts'
-import { NostrTransport, createNostrTransportProvider, openPublishes } from './nostr.ts'
+import { NostrTransport, createNostrTransportProvider, lastSendAnswerAt, openPublishes } from './nostr.ts'
 import type { EoseInfo, NostrEvent } from './types.ts'
 
 // Nothing listens on port 1; connections are refused immediately.
@@ -342,10 +342,15 @@ describe('NostrTransport against the mock relay', () => {
       expect((await t.publish(event('warm', 1000))).ok).toBe(true)
       relay.setLatency(1500)
       const e = event('slot', 1003)
+      const sent = Date.now()
       expect((await t.publish(e)).relays[0]?.message).toBe('publish timed out')
+      // No relay has answered since that send began: for all it knows, they are silent.
+      expect(lastSendAnswerAt()).toBeLessThan(sent)
       // The answer arrives while nothing waits for it. The relay then goes slower still.
       await waitFor(() => relay.events.some((x) => x.id === e.id), 3000)
       await new Promise((resolve) => setTimeout(resolve, 700))
+      // A relay answered after the send began: the relays answer, only slowly.
+      expect(lastSendAnswerAt()).toBeGreaterThanOrEqual(sent)
       relay.setLatency(3000)
       const began = Date.now()
       expect((await t.publish(e)).relays.map((r) => r.ok)).toEqual([true])

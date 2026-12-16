@@ -15,7 +15,19 @@ export interface NotifyOptions {
    * has been overtaken, and another toast that came since is none of its business).
    */
   replace?: boolean | string
+  /**
+   * With `quiet`: words said a moment ago that these overtake (a change said as "not sent" that
+   * went out a blink later). Where they have not been begun on yet (`SAID_TOGETHER_MS`), they
+   * are taken back, and only the new words are said: not both, one after the other.
+   */
+  unsay?: string
 }
+
+/**
+ * Words that come this soon after others are said with them, not in their place: a screen reader
+ * has not begun on the first ones yet, and would only say the last.
+ */
+export const SAID_TOGETHER_MS = 500
 
 export interface Notify {
   /** Shows a short message in the toast, which is also the polite live region. A newer message replaces the one showing. With `quiet` it is only said. */

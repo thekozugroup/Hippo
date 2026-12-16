@@ -16,9 +16,17 @@ export const LINK_WORDS = {
   shared: 'Shared. Copy the link and send it.',
   stopped: 'Sharing stopped.',
   newLink: 'New link ready. The old link no longer works.',
-  newLinkOldOn: 'New link ready. The old link stops working once Hippo reaches the sync servers.',
+  newLinkOldOn: 'New link ready. The old link stops working once the sync servers have it.',
   oldOff: 'The old link no longer works.',
 } as const
+
+/**
+ * What is shown, and said, of a send that no server took: the reason is the browser being
+ * offline, or the servers. `online`: as `useOnlineWords` (shown) or the browser (said) has it.
+ */
+export function notSentWords(online: boolean): string {
+  return online ? 'Not sent yet. Hippo keeps trying.' : 'Not sent yet. You are offline. Hippo sends it when you are back online.'
+}
 
 export interface LinkWordsInput {
   /** The part of the page the link's state is shown in. */

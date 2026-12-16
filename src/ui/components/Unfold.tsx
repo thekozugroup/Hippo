@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type Ref } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode, type Ref } from 'react'
 import { cx } from '../cx.ts'
 import { glideFollowers } from '../followMotion.ts'
 import { durationToken, motionOff, useOwnAnchoring } from '../motion.ts'
@@ -47,8 +47,9 @@ const LEAVE_SPARE_MS = 100
  * by path.
  *
  * The element is always there (hidden while closed), so a control can name it with
- * `aria-controls`; its children are only there while it is open or leaving. A part that is open
- * when the screen arrives was not opened by a press, and does not unfold.
+ * `aria-controls`; its children are only there while it is open or leaving, and while it leaves
+ * they are the ones of its last open render. A part that is open when the screen arrives was not
+ * opened by a press, and does not unfold.
  */
 export function Unfold({ open, follow = true, className, children, ref: outer, ...rest }: UnfoldProps) {
   const ref = useRef<HTMLDivElement>(null)
@@ -111,6 +112,13 @@ export function Unfold({ open, follow = true, className, children, ref: outer, .
     const t = setTimeout(() => setLeaving(false), (follow ? durationToken('--dur-exit', 160) : durationToken('--dur-page', 280)) + LEAVE_SPARE_MS)
     return () => clearTimeout(t)
   }, [leaving, follow])
+  // While it leaves it shows what it held when it was last open: the press that closes a part
+  // often takes its content away in the same render (a link's box that is only there while a
+  // switch is on), and the part would be empty before it is wiped out.
+  // (Kept as state, set while rendering: the component runs once more with the same children
+  // and what is inside it is rendered once.)
+  const [held, setHeld] = useState<ReactNode>(children)
+  if (open && held !== children) setHeld(children)
   const shown = open || leaving
   return (
     <div
@@ -122,7 +130,7 @@ export function Unfold({ open, follow = true, className, children, ref: outer, .
       // Only the part's own end counts: what is inside may have animations of its own.
       onAnimationEnd={leaving ? (e) => e.target === e.currentTarget && setLeaving(false) : undefined}
     >
-      {shown ? children : null}
+      {open ? children : leaving ? held : null}
     </div>
   )
 }

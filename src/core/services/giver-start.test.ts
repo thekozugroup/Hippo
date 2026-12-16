@@ -12,6 +12,7 @@ import { createItem } from './wishlist.ts'
 const sessions: GiverListSession[] = []
 afterEach(() => {
   for (const s of sessions.splice(0)) s.stop()
+  vi.unstubAllGlobals()
 })
 
 describe('a giver session whose start fails', () => {
@@ -350,7 +351,101 @@ describe('a list that is read for the first time', () => {
     events.dispatchEvent(new Event('online'))
     expect(asked).toBe(2)
     await waitFor(() => s.getSnapshot().status === 'loading')
-    vi.unstubAllGlobals()
+  })
+
+  it('"Try again" asks anew where the sync servers closed the question at once and hold none', async () => {
+    const { ann, guest } = await shared()
+    let asked = 0
+    const transports = ann.transports
+    ann.transports = (relays) => {
+      const t = transports(relays)
+      const subscribe = t.subscribe.bind(t)
+      t.subscribe = (filter, onEvent, onEose) => {
+        asked++
+        // The first question is refused within a moment (a server that is busy); the next is answered.
+        if (asked > 1) return subscribe(filter, onEvent, onEose)
+        setTimeout(() => onEose?.({ relaysReached: 1, relaysAnswered: 0, relaysTotal: 1 }), 20)
+        return () => undefined
+      }
+      return t
+    }
+    // (The app's pace: the next try by itself would be seconds away.)
+    const s = await openGuestList(ann, guest.topic, { eoseTimeoutMs: 8000, firstRetryMs: 2000, retryMs: 15_000 })
+    sessions.push(s)
+    await s.start()
+    await waitFor(() => s.getSnapshot().status === 'offline')
+    expect(s.getSnapshot()).toMatchObject({ silent: true, meta: null })
+    expect(asked).toBe(1)
+    s.retryNow()
+    expect(asked).toBe(2)
+    await waitFor(() => s.getSnapshot().status === 'live')
+    expect(s.getSnapshot().items.map((i) => i.item?.title)).toEqual(['Lamp'])
+  })
+
+  it('a second "Try again" while the first one waits does not bring "not heard back" back sooner', async () => {
+    const { ann, guest } = await shared()
+    const transports = ann.transports
+    ann.transports = (relays) => {
+      const t = transports(relays)
+      t.subscribe = (_filter, _onEvent, onEose) => {
+        setTimeout(() => onEose?.({ relaysReached: 1, relaysAnswered: 0, relaysTotal: 1 }), 150)
+        return () => undefined
+      }
+      return t
+    }
+    const s = await openGuestList(ann, guest.topic, { eoseTimeoutMs: 5000, firstRetryMs: 100, retryMs: 60_000 })
+    sessions.push(s)
+    await s.start()
+    await waitFor(() => s.getSnapshot().status === 'offline')
+    const seen: string[] = []
+    s.subscribe(() => seen.push(s.getSnapshot().status))
+    s.retryNow()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    s.retryNow()
+    await waitFor(() => s.getSnapshot().status === 'offline')
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    // One wait, said once: the second press started no wait of its own.
+    expect(seen).toEqual(['loading', 'offline'])
+  })
+
+  it('a list shown as not reached stays shown when more of it comes late', async () => {
+    const network = new MemoryNetwork()
+    const clock = testClock()
+    const owner = testDevice(network, clock, 'owner')
+    const ids = []
+    for (const title of ['Lamp', 'Socks']) ids.push((await createItem(owner.db, { title }, clock.now())).id)
+    const list = await createSharedList(owner, { name: 'Birthday', itemIds: ids })
+    await publishList(owner, list.id)
+    const ann = testDevice(network, clock, 'ann')
+    const guest = await addGuestListFromLink(ann, buildShareLink(list, 'https://hippo.example/app/'))
+    const isMeta = (e: { tags: string[][] }) => e.tags.some((tag) => tag[0] === 'd' && tag[1] === metaSlot(guest.topic))
+    // The servers send the list's own event and one wish, then nothing for a long while.
+    const late: Array<() => void> = []
+    const transports = ann.transports
+    ann.transports = (relays) => {
+      const t = transports(relays)
+      const subscribe = t.subscribe.bind(t)
+      t.subscribe = (filter, onEvent, onEose) => {
+        let wishes = 0
+        const stop = subscribe(filter, (e) => (isMeta(e) || wishes++ === 0 ? onEvent(e) : late.push(() => onEvent(e))))
+        setTimeout(() => onEose?.({ relaysReached: 1, relaysAnswered: 0, relaysTotal: 1 }), 50)
+        return stop
+      }
+      return t
+    }
+    const s = await openGuestList(ann, guest.topic, { eoseTimeoutMs: 5000, firstRetryMs: 600, retryMs: 60_000 })
+    sessions.push(s)
+    await s.start()
+    await waitFor(() => s.getSnapshot().status === 'offline')
+    expect(s.getSnapshot().items.length).toBe(1)
+    const seen: string[] = []
+    s.subscribe(() => seen.push(`${s.getSnapshot().meta === null ? 'none' : s.getSnapshot().items.length}`))
+    expect(late.length).toBe(1)
+    late[0]?.()
+    await waitFor(() => s.getSnapshot().items.length === 2)
+    // At no moment was the list taken off the page to wait for the rest.
+    expect(seen).not.toContain('none')
+    expect(s.getSnapshot().status).toBe('offline')
   })
 
   it('slow sync servers that never answer are asked again after as long again, at every try', async () => {

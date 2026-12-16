@@ -125,7 +125,7 @@ async function ownListShared(page, baseUrl) {
   await page.waitForTimeout(800)
 }
 
-test('fixes: a switch and a wish taken off during an outage are with friends once the servers are back, and the page stops saying they are not', async ({ browser, relay, baseUrl, state }) => {
+test('fixes: a switch and a wish taken off during an outage are with friends once the servers are back, and the page stops saying they are not; out of view of that, a toast says it', async ({ browser, relay, baseUrl, state }) => {
   const u = await newUser(browser, relay, 'fx-outage', state)
   const { page } = u
   await page.setViewportSize({ width: 390, height: 844 })
@@ -143,8 +143,12 @@ test('fixes: a switch and a wish taken off during an outage are with friends onc
     await page.getByRole('button', { name: 'Take Mug off this list' }).click()
     await line.waitFor({ timeout: 10000 })
     assert.match(await line.textContent(), /Some changes have not reached friends yet\. Hippo keeps trying\./)
-    // The wish taken off is said with the same news as the switch.
-    await page.waitForFunction(() => document.querySelector('[data-notify-quiet]')?.textContent?.includes('Mug taken off the list. Not sent to friends yet.'), null, { timeout: 8000 })
+    // The wish taken off is answered with the same news as the switch. Its row is at the
+    // page's end and the line is with the link, out of view: the row leaves as if all were
+    // well, so a toast says that it is not.
+    await page.locator('.toast:not(.is-leaving) .toast__message').filter({ hasText: 'Mug taken off the list. Not sent to friends yet. Hippo keeps trying.' }).waitFor({ timeout: 8000 })
+    const at = await line.boundingBox()
+    assert.ok(at.y < 0 || at.y + at.height > 844, `the line was not whole in the window (${JSON.stringify(at)})`)
     await page.waitForTimeout(1500)
   } finally {
     relay.resume()
@@ -164,8 +168,9 @@ test('fixes: a switch and a wish taken off during an outage are with friends onc
   await g.page.waitForTimeout(800)
   assert.deepEqual(await g.page.locator('.giver-items > article h3').allTextContents(), ['Lamp', 'Socks'])
   assert.equal(await g.page.getByText('12', { exact: false }).count(), 0, 'no price shows')
-  assertNoProblems(u.problems)
   await g.context.close()
+
+  assertNoProblems(u.problems)
   await u.context.close()
 })
 
@@ -187,6 +192,7 @@ test('fixes: a stop is said once, and a new link made during an outage is announ
       for (const el of document.querySelectorAll('.list-own .app-banner__title, .list-own .app-note')) if (el.getClientRects().length > 0) window.__said.add(el.textContent.trim())
       const quiet = document.querySelector('[data-notify-quiet]')?.textContent?.trim()
       if (quiet) window.__said.add(`said: ${quiet}`)
+      if (document.activeElement?.tagName === 'H1') window.__said.add('focus: the heading')
       requestAnimationFrame(look)
     }
     look()
@@ -208,6 +214,12 @@ test('fixes: a stop is said once, and a new link made during an outage is announ
   assert.equal(said.some((s) => s.includes('Shared. Copy the link')), false, 'and it is not said to be shared for the first time')
   // (No line said that changes waited: a warning stood in the link's place.)
   assert.equal(said.some((s) => s.includes('Your changes have reached friends')), false, `nor are changes said to have reached friends (${said.join(' / ')})`)
+  // The warning stayed until all of the new link was out, so the link did not come with a line
+  // under it about changes that wait (nobody had changed anything).
+  assert.equal(said.some((s) => s.startsWith('Some changes have not reached friends')), false, `and no line spoke of changes that wait (${said.join(' / ')})`)
+  // The pressed button went away with the sheet that confirmed it: focus went to "Try again",
+  // and to the link's "Copy" after it, and was at no frame on the page's heading.
+  assert.equal(said.includes('focus: the heading'), false, 'focus did not pass over the heading')
 
   // A stop: its result says it, and the note that says the same is not put over it.
   await page.evaluate(() => window.__said.clear())
@@ -218,6 +230,7 @@ test('fixes: a stop is said once, and a new link made during an outage is announ
   await page.waitForTimeout(600)
   said = await page.evaluate(() => [...window.__said])
   assert.equal(said.some((s) => s.startsWith('Sharing is stopped.')), false, `the stop is on the page once (${said.join(' / ')})`)
+  assert.equal(said.includes('focus: the heading'), false, 'focus went from "Stop sharing" to "Share again", not over the heading')
   // Opened again later there is no result, and the note says it.
   await page.reload()
   await page.getByRole('heading', { level: 1, name: 'Kites' }).waitFor()

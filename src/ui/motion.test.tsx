@@ -516,18 +516,20 @@ describe('useShiftMotion', () => {
 
   it('a change while a glide is under way starts from where the part is seen', () => {
     tops.set('part', 200)
-    const { rerender, container } = render(<Part />)
+    const { rerender } = render(<Part />)
+    // 20px of the 52px glide are left when the line above goes again.
+    let ended = 0
+    const noted = Element.prototype.animate
+    Element.prototype.animate = function (this: Element, frames: Keyframe[], options: KeyframeAnimationOptions) {
+      noted.call(this, frames, options)
+      return { playState: 'running', currentTime: 150, effect: { getComputedTiming: () => ({ endTime: 280, progress: 32 / 52 }) }, cancel: () => void ended++ } as unknown as Animation
+    } as never
     tops.set('part', 252)
     rerender(<Part />)
-    // 20px of that glide are left when the line above goes again.
-    const part = container.querySelector('#part')!
-    const real = window.getComputedStyle.bind(window)
-    vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element, pseudo?: string | null) =>
-      el === part ? ({ transform: 'matrix(1, 0, 0, 1, 0, -20)' } as CSSStyleDeclaration) : real(el, pseudo),
-    )
     tops.set('part', 200)
     rerender(<Part />)
     expect(moves[1]).toEqual({ id: 'part', from: 'translateY(32px)' })
+    expect(ended).toBe(1)
   })
 
   it('does not move on the render that follows loading, or after the window changed width', () => {

@@ -1,6 +1,7 @@
 import { captureEpoch, captureShared, handleStartupCapture, peekCaptureDraft, clearCaptureDraft, subscribeCapture } from '../core/capture.ts'
 import { bookmarkletCode, shortcutScript } from './capture-tools.ts'
 import { formatEventDate, listPlaceLabel, moneyInputValue, parseMoneyInput, safeUrl, summariseSync } from './format.ts'
+import { unsentNote } from './sync.ts'
 
 function fakeLocation(href: string): Location {
   const u = new URL(href)
@@ -144,5 +145,19 @@ describe('capture scripts send a clean page address', () => {
   it('without a canonical link, uses the page address without its fragment', () => {
     window.history.replaceState(null, '', '/item?id=7&gclid=abc#secret-part')
     expect(runShortcut().searchParams.get('url')).toBe(`${window.location.origin}/item?id=7`)
+  })
+})
+
+describe('what is said of a change no server has yet (unsentNote)', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('gives the servers as the reason while the browser is online, and the browser when it is not', () => {
+    expect(unsentNote()).toBe('Saved here. Not sent to friends yet. Hippo keeps trying.')
+    vi.stubGlobal('navigator', { onLine: false })
+    expect(unsentNote()).toBe('Saved here. Friends see the change once you are back online.')
+  })
+
+  it("says the action's own words again, so one toast holds both", () => {
+    expect(unsentNote('Deleted Mug.')).toBe('Deleted Mug. Not sent to friends yet. Hippo keeps trying.')
   })
 })

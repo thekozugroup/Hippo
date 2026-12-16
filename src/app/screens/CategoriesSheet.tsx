@@ -86,6 +86,7 @@ function CategoryRow({ category, index, total, all }: { category: Category; inde
         core,
         due.map((l) => l.id),
         notify,
+        `Deleted ${category.name}. Its wishes stay.`,
       )
     }, `Could not delete ${category.name}. Please try again.`)
 

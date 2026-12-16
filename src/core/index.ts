@@ -189,7 +189,7 @@ export { parseShareLink, extractSharePayload, type SharePayload } from './crypto
 export type { Transport, TransportProvider, PublishResult, RelayResult, EoseInfo, Unsubscribe } from './transport/types.ts'
 export { staticTransport } from './transport/types.ts'
 export { MemoryTransport, MemoryNetwork } from './transport/memory.ts'
-export { NostrTransport, createNostrTransportProvider, TIMED_OUT_MESSAGE } from './transport/nostr.ts'
+export { NostrTransport, createNostrTransportProvider, TIMED_OUT_MESSAGE, lastSendAnswerAt } from './transport/nostr.ts'
 
 export { isFramed, blockIfFramed, FRAME_BLOCK_MESSAGE, FRAME_BLOCK_LINK_TEXT, type FrameWindowLike } from './services/frame-guard.ts'
 export {

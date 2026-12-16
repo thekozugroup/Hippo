@@ -82,24 +82,26 @@
   gap: var(--sp-2);
 }
 
-/* "More details": the optional fields behind one quiet row, like Settings' Deployment checks. */
+/* "More details": the optional fields behind one quiet row, like Settings' Deployment checks.
+   A button that opens the part below it (`aria-expanded`), drawn as a row and not as a pill. */
 .item-more__summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-related);
+  inline-size: 100%;
   min-height: var(--h-md);
-  padding-block: var(--sp-2);
+  padding: var(--sp-2) 0;
+  border: 0;
   border-block: 1px solid var(--hairline);
+  background: none;
   color: var(--text-2);
+  font: inherit;
   font-size: var(--fs-body);
   line-height: var(--lh-body);
   font-weight: 500;
+  text-align: start;
   cursor: pointer;
-  list-style: none;
-}
-.item-more__summary::-webkit-details-marker {
-  display: none;
 }
 .item-more__chevron {
   flex: none;
@@ -107,7 +109,7 @@
   height: 20px;
   transition: transform var(--dur) var(--ease);
 }
-.item-more[open] .item-more__chevron {
+.item-more__summary[aria-expanded='true'] .item-more__chevron {
   transform: rotate(180deg);
 }
 .item-more__body {

@@ -1,6 +1,8 @@
 import { CloudOff } from 'lucide-react'
 import { cx, SuccessCheck } from '../../../ui/index.ts'
 import { hostOf, type SyncSummary } from '../../lib/format.ts'
+import { useOnlineWords } from '../../lib/useOnlineWords.ts'
+import { notSentWords } from './useLinkWords.ts'
 
 /** What the last action sent: the list (shared or updated), its end (sharing stopped), or a new link. */
 export type FeedbackKind = 'sent' | 'stopped' | 'rotated'
@@ -32,6 +34,7 @@ const WORDS: Record<FeedbackKind, { all: string; some: (accepted: number, total:
  * link it is the result for, where the page has to find it (`data-link-result`).
  */
 export function SyncFeedback({ summary, kind = 'sent', unfold = true, part }: { summary: SyncSummary; kind?: FeedbackKind; unfold?: boolean; part?: string | undefined }) {
+  const online = useOnlineWords()
   if (summary.empty) {
     return (
       <p className="app-note motion-enter" data-link-result={part}>
@@ -46,7 +49,7 @@ export function SyncFeedback({ summary, kind = 'sent', unfold = true, part }: { 
     <div className={cx('app-banner', none && 'app-banner--warn', unfold && 'motion-unfold')} data-link-result={part}>
       {none ? <CloudOff aria-hidden="true" /> : <SuccessCheck ring />}
       <div className="app-banner__body">
-        <p className="app-banner__title">{none ? 'Not sent yet. Hippo keeps trying.' : all ? words.all : words.some(summary.accepted, summary.total)}</p>
+        <p className="app-banner__title">{none ? notSentWords(online) : all ? words.all : words.some(summary.accepted, summary.total)}</p>
         {!none && !all ? <p>{words.enough}</p> : null}
         <details className="app-details">
           <summary>Details</summary>

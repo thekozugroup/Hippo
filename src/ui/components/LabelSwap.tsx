@@ -26,6 +26,8 @@ export interface LabelSwapProps {
  */
 export function LabelSwap({ from, to, swapped, fit = false }: LabelSwapProps) {
   const cell = useRef<HTMLSpanElement>(null)
+  // The glides under way (`fit`): a swap that comes during one starts from where its parts are seen.
+  const glides = useRef<Animation[]>([])
   useLayoutEffect(() => {
     const el = cell.current
     if (!fit || !el) return
@@ -59,6 +61,9 @@ export function LabelSwap({ from, to, swapped, fit = false }: LabelSwapProps) {
         return box.left + box.width / 2
       }
       const was = parts.map(middle)
+      // (Their new places are read without the glide before this one: it ends here, and the
+      // new one takes over from where it had brought them.)
+      for (const glide of glides.current.splice(0)) glide.cancel()
       // The label that does not show keeps its own width too, centred over the cell: laid out
       // in a cell that is narrower than its words it would wrap, which would make the button
       // taller at rest and show the label on two lines while it fades.
@@ -66,10 +71,12 @@ export function LabelSwap({ from, to, swapped, fit = false }: LabelSwapProps) {
       parts.forEach((part, i) => {
         const by = (was[i] ?? 0) - middle(part)
         if (Math.abs(by) < 0.5) return
-        part.animate([{ transform: `translateX(${by}px)` }, { transform: 'none' }], {
-          duration: durationToken('--dur', 180),
-          easing: easingToken('--ease-move', 'ease-out'),
-        })
+        glides.current.push(
+          part.animate([{ transform: `translateX(${by}px)` }, { transform: 'none' }], {
+            duration: durationToken('--dur', 180),
+            easing: easingToken('--ease-move', 'ease-out'),
+          }),
+        )
       })
     }
     size(true)

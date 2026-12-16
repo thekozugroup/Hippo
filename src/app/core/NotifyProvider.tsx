@@ -1,14 +1,9 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Toast } from '../../ui/index.ts'
-import { NotifyContext, type NotifyOptions } from './notify.ts'
+import { NotifyContext, SAID_TOGETHER_MS, type NotifyOptions } from './notify.ts'
 
 /** How long a message that is only said stays in its live region (milliseconds). */
 const SAID_MS = 3000
-/**
- * Words that come this soon after others are said with them, not in their place: a screen reader
- * has not begun on the first ones yet, and would only say the last.
- */
-const SAID_TOGETHER_MS = 500
 const SAID_TOGETHER_MAX = 3
 
 /** One toast for the whole app. Status changes are announced through its live region. */
@@ -35,8 +30,10 @@ export function NotifyProvider({ children }: { children: ReactNode }) {
           if (prev === null || at - prev.at >= SAID_TOGETHER_MS) return { messages: [message], n, at }
           // (Words that are among them already stay where they are: the others are not dropped
           // for them, and the count makes the region change so that all are said.)
-          if (prev.messages.includes(message)) return { ...prev, n }
-          return { messages: [...prev.messages, message].slice(-SAID_TOGETHER_MAX), n, at: prev.at }
+          // (Words these overtake are taken back: they have not been begun on.)
+          const before = options.unsay === undefined ? prev.messages : prev.messages.filter((m) => m !== options.unsay)
+          if (before.includes(message)) return { ...prev, messages: before, n }
+          return { messages: [...before, message].slice(-SAID_TOGETHER_MAX), n, at: prev.at }
         })
       }
       const { replace } = options

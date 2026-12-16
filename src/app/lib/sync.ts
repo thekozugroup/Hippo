@@ -6,28 +6,32 @@
 import { syncList, syncListsForItem, type Core, type SyncReport } from '../../core/index.ts'
 import { nudgeSyncRetry } from '../core/core.ts'
 
-export const OFFLINE_NOTE = 'Saved here. Shared lists update once online.'
-
-function settle(p: Promise<SyncReport[]>, notify: (m: string) => void): void {
-  p.then(
-    (reports) => {
-      if (reports.some((r) => !r.ok)) {
-        nudgeSyncRetry()
-        notify(OFFLINE_NOTE)
-      }
-    },
-    () => {
-      nudgeSyncRetry()
-      notify(OFFLINE_NOTE)
-    },
-  )
+/**
+ * What is said when a change is saved on the device and no sync server has it yet. The reason
+ * is the browser being offline, or the servers, as on a list's page. `said`: what the action's
+ * own toast said ("Deleted Mug."): it is said again with the news, in one toast, so the first
+ * is not replaced by the second before it could be read.
+ */
+export function unsentNote(said = 'Saved here.'): string {
+  return `${said} ${typeof navigator !== 'undefined' && navigator.onLine === false ? 'Friends see the change once you are back online.' : 'Not sent to friends yet. Hippo keeps trying.'}`
 }
 
-export function resyncItem(core: Core, itemId: string, notify: (m: string) => void): void {
-  settle(syncListsForItem(core, itemId), notify)
+function settle(p: Promise<SyncReport[]>, notify: (m: string) => void, said?: string): void {
+  const unsent = () => {
+    nudgeSyncRetry()
+    notify(unsentNote(said))
+  }
+  p.then((reports) => {
+    if (reports.some((r) => !r.ok)) unsent()
+  }, unsent)
 }
 
-export function resyncLists(core: Core, listIds: readonly string[], notify: (m: string) => void): void {
+/** Sends the shared lists a wish is on, after a change to it. `said`: see `unsentNote`. */
+export function resyncItem(core: Core, itemId: string, notify: (m: string) => void, said?: string): void {
+  settle(syncListsForItem(core, itemId), notify, said)
+}
+
+export function resyncLists(core: Core, listIds: readonly string[], notify: (m: string) => void, said?: string): void {
   if (listIds.length === 0) return
-  settle(Promise.all(listIds.map((id) => syncList(core, id))), notify)
+  settle(Promise.all(listIds.map((id) => syncList(core, id))), notify, said)
 }

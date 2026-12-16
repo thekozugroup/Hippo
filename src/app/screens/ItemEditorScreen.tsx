@@ -503,6 +503,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
   const newCatChip = useRef<HTMLButtonElement>(null)
   const newCatField = useRef<HTMLInputElement>(null)
   const newCatId = useId()
+  const moreId = useId()
   // Focus follows the part that opened or closed, once it is on the page: into the field when it
   // opens, and back to the chip when a category has been added and the field is gone.
   const newCatAdded = useRef(false)
@@ -664,11 +665,12 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
       if (item.archivedAt === undefined) {
         await archiveItem(core.db, item.id, core.now())
         notify('Archived. It is left off shared lists.')
+        resyncItem(core, item.id, notify, 'Archived.')
       } else {
         await unarchiveItem(core.db, item.id, core.now())
         notify('Back in your wishlist.')
+        resyncItem(core, item.id, notify, 'Back in your wishlist.')
       }
-      resyncItem(core, item.id, notify)
     } catch {
       notify(item.archivedAt === undefined ? 'Could not archive this wish. Please try again.' : 'Could not unarchive this wish. Please try again.')
     } finally {
@@ -683,7 +685,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
       const changed = await deleteItem(core.db, item.id, core.now())
       saved.current = true
       clearFormDraft(draftKey)
-      resyncLists(core, changed, notify)
+      resyncLists(core, changed, notify, `Deleted ${item.title}.`)
       setConfirmDelete(false)
       notify(`Deleted ${item.title}.`)
       navigate('/wishlist')
@@ -857,19 +859,14 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
         </Unfold>
       </fieldset>
 
-      <details
-        className="item-more"
-        open={moreOpen}
-        onToggle={(e) => {
-          const now = e.currentTarget.open
-          if (now !== moreOpen) setMoreOpen(now)
-        }}
-      >
-        <summary className="item-more__summary">
+      {/* A part of several fields above the form's own button: it unfolds, and the button
+          glides for it (a native disclosure would move it the whole way in one frame). */}
+      <div className="item-more">
+        <button type="button" className="item-more__summary" aria-expanded={moreOpen} aria-controls={moreId} onClick={() => setMoreOpen((open) => !open)}>
           <span>More details</span>
           <ChevronDown className="item-more__chevron" aria-hidden="true" />
-        </summary>
-        <div className="app-stack app-stack--loose item-more__body">
+        </button>
+        <Unfold open={moreOpen} id={moreId} className="app-stack app-stack--loose item-more__body">
           <TextField
             label="How many?"
             type="number"
@@ -925,8 +922,8 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
             />
             {f.title.trim() || picture ? <Thumb name={f.title} src={picture} size="lg" /> : null}
           </div>
-        </div>
-      </details>
+        </Unfold>
+      </div>
 
       {item && lists.length > 0 ? <ItemLists item={item} lists={lists} /> : null}
 

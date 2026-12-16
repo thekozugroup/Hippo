@@ -499,15 +499,42 @@ export function useShiftMotion(ref: RefObject<HTMLElement | null>, enabled = tru
   })
 }
 
+/** The glide each part is on, and how far off its place that one began: the next carries on from it. */
+const glides = new WeakMap<HTMLElement, { glide: Animation; from: number }>()
+
 /**
- * Glides `el` to its place from `by` pixels off it, carrying on from a glide that is under way.
- * `quick`: over the time a part takes to leave (`--dur-exit`), for what moves into its place.
+ * Glides `el` to its place from `by` pixels off it. `quick`: over the time a part takes to leave
+ * (`--dur-exit`), for what moves into its place.
+ *
+ * A glide that is under way ends here, and this one carries on from where the part is, at the
+ * speed it has: its curve begins as steep as the part is moving (a curve that began at rest
+ * would hold the part for a moment in the middle of its way, each time a line comes or goes
+ * under what it is gliding for). Only a part that has to turn back begins at rest. It takes at
+ * least the time the first had left: left running under a quicker one, that one would show
+ * again with what remained of it when the quick one was over.
  */
 export function glideFrom(el: HTMLElement, by: number, quick = false): void {
-  // What is left of a glide still under way (the sixth number of its matrix) is where this one starts.
-  const midway = Number.parseFloat(getComputedStyle(el).transform.split(',')[5] ?? '') || 0
-  el.animate([{ transform: `translateY(${by + midway}px)` }, { transform: 'none' }], {
-    duration: quick ? durationToken('--dur-exit', 160) : durationToken('--dur-page', 280),
-    easing: easingToken('--ease-move', 'ease-out'),
-  })
+  let duration = quick ? durationToken('--dur-exit', 160) : durationToken('--dur-page', 280)
+  let easing = easingToken('--ease-move', 'ease-out')
+  let from = by
+  const before = glides.get(el)
+  if (before && before.glide.playState !== 'finished' && before.glide.playState !== 'idle') {
+    const { glide } = before
+    const at = Number(glide.currentTime ?? 0)
+    const timing = () => glide.effect?.getComputedTiming()
+    const done = () => Number(timing()?.progress ?? 1)
+    const here = done()
+    // How far it goes in the next millisecond.
+    glide.currentTime = at + 1
+    const speed = before.from * (done() - here)
+    duration = Math.max(duration, Number(timing()?.endTime ?? 0) - at)
+    glide.cancel()
+    from = Math.round((by + before.from * (1 - here)) * 100) / 100
+    // The curve's first slope, as a share of the new way per share of the new time.
+    const slope = Math.abs(from) > 0.5 ? Math.min((speed * duration) / from, 40) : 0
+    if (slope > 0) easing = slope > 10 / 3 ? `cubic-bezier(${(1 / slope).toFixed(3)},1,0,1)` : `cubic-bezier(.3,${(0.3 * slope).toFixed(3)},0,1)`
+  }
+  const glide = el.animate([{ transform: `translateY(${from}px)` }, { transform: 'none' }], { duration, easing })
+  // (A test's stand-in for `animate` may return nothing to keep.)
+  if (glide && typeof glide.cancel === 'function') glides.set(el, { glide, from })
 }

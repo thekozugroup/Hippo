@@ -216,7 +216,7 @@ test('an owner edit made while the relay is down reaches givers once it is back,
     await owner.page.getByRole('textbox', { name: 'Name' }).fill('Stunt kite')
     await owner.page.getByRole('button', { name: 'Save changes' }).click()
     await owner.page.waitForURL(/#\/wishlist$/)
-    await owner.page.getByText('Saved here. Shared lists update once online.').waitFor({ timeout: 20_000 })
+    await owner.page.getByText('Saved here. Not sent to friends yet. Hippo keeps trying.').waitFor({ timeout: 20_000 })
   } finally {
     relay.resume()
   }

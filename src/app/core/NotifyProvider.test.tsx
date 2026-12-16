@@ -115,4 +115,28 @@ describe('NotifyProvider', () => {
     // What was being said is not cut off by an empty message.
     expect(quiet()).toHaveTextContent('Link copied.')
   })
+  it('words that overtake others said a moment ago are said in their place; later, they are said after them', () => {
+    vi.useFakeTimers()
+    let notify: Notify = () => undefined
+    const { container } = render(
+      <NotifyProvider>
+        <Grab onReady={(n) => (notify = n)} />
+      </NotifyProvider>,
+    )
+    const quiet = container.ownerDocument.querySelector('[data-notify-quiet]')!
+    act(() => notify('Mug taken off the list. Not sent to friends yet.', { quiet: true }))
+    act(() => vi.advanceTimersByTime(200))
+    act(() => notify('Mug taken off the list. Friends will see the update.', { quiet: true, unsay: 'Mug taken off the list. Not sent to friends yet.' }))
+    expect(quiet.textContent?.trim()).toBe('Mug taken off the list. Friends will see the update.')
+    // Words a screen reader has begun on are not taken back: the new ones take the region.
+    act(() => vi.advanceTimersByTime(800))
+    act(() => notify('Sent.', { quiet: true, unsay: 'Mug taken off the list. Friends will see the update.' }))
+    expect(quiet.textContent?.trim()).toBe('Sent.')
+    // Other words said in the same moment stay.
+    act(() => vi.advanceTimersByTime(800))
+    act(() => notify('One.', { quiet: true }))
+    act(() => notify('Two.', { quiet: true }))
+    act(() => notify('Three.', { quiet: true, unsay: 'Two.' }))
+    expect(quiet.textContent?.trim()).toBe('One. Three.')
+  })
 })

@@ -49,9 +49,9 @@ export function assertNoProblems(problems) {
  * on a new wish. A second call leaves it open.
  */
 export async function openMoreDetails(page) {
-  const details = page.locator('details.item-more')
-  if (!(await details.evaluate((d) => d.open))) await details.locator('summary').click()
-  await page.locator('details.item-more[open]').waitFor()
+  const more = page.locator('.item-more__summary')
+  if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click()
+  await page.locator('.item-more__summary[aria-expanded="true"]').waitFor()
 }
 
 export async function addItem(page, baseUrl, { title, price, qty, love, contrib, newCategory }) {

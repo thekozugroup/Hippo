@@ -42,10 +42,11 @@ describe('LabelSwap', () => {
       })
     }
     const glides = () => {
-      const seen: Array<{ on: string; from: string }> = []
+      const seen: Array<{ on: string; from: string; cancelled?: boolean }> = []
       Element.prototype.animate = function (this: Element, frames: Keyframe[]) {
-        seen.push({ on: this.className, from: String(frames[0]?.transform) })
-        return {} as Animation
+        const glide: (typeof seen)[number] = { on: this.className, from: String(frames[0]?.transform) }
+        seen.push(glide)
+        return { cancel: () => (glide.cancelled = true) } as unknown as Animation
       } as unknown as typeof Element.prototype.animate
       return seen
     }
@@ -87,6 +88,9 @@ describe('LabelSwap', () => {
       rerender(button(false))
       expect(cell.style.inlineSize).toBe('160px')
       expect(seen.at(-1)).toEqual({ on: 'spinner', from: 'translateX(30px)' })
+      // The glide before it was ended before the new places were read: its transform is in
+      // neither of the two readings, so the new one starts where the spinner was seen.
+      expect(seen[0]?.cancelled).toBe(true)
       expect([from?.style.inlineSize, to?.style.inlineSize]).toEqual(['', '100px'])
     })
 

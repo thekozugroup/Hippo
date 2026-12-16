@@ -91,6 +91,18 @@ const flights = new WeakMap<object, Map<string, Flight>>()
 /** Answers that came when no send waited for them any more, by relay address and event id. */
 const lateAnswers = new Map<string, { said: string; until: number }>()
 
+/** When a relay last answered a send (`lastSendAnswerAt`). */
+let sendAnsweredAt = -Infinity
+
+/**
+ * When a relay last answered a send from this page, as `Date.now()` (`-Infinity`: none has).
+ * A send that gave up waiting can tell relays that answer slowly (an earlier send of the same
+ * action was answered meanwhile, late) from relays that do not answer at all.
+ */
+export function lastSendAnswerAt(): number {
+  return sendAnsweredAt
+}
+
 function keepLate(key: string, said: string): void {
   const now = Date.now()
   for (const [k, v] of lateAnswers) if (v.until <= now || lateAnswers.size >= LATE_ANSWERS_MAX) lateAnswers.delete(k)
@@ -154,6 +166,7 @@ function fly(relay: SendingRelay, key: string, event: NostrEvent, lateAnswerMs: 
   flight.answer.then(
     (said) => {
       mine.delete(event.id)
+      sendAnsweredAt = Date.now()
       // Nobody is waiting any more: the next send of this event hears it.
       if (flight.waiting === 0) keepLate(key, said)
     },

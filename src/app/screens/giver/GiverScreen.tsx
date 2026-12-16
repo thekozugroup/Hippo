@@ -704,11 +704,17 @@ function GiverList({
         />
       ) : null}
 
-      {reading || waitsForIntro ? (
-        <div className="app-stack" aria-label="Loading the list">
-          <Skeleton height={120} shape="tile" />
-          <Skeleton height={120} shape="tile" />
-        </div>
+      {/* The placeholders give way to the list at once (the list is drawn where they were).
+          Where the notice above takes their place, because no sync server answered, they fold
+          away as it unfolds, and come back the same way for "Try again": what follows goes
+          from where it was seen to its new place, and is at no moment alone on an empty sheet. */}
+      {reading || waitsForIntro || (view.status === 'offline' && list === null) ? (
+        <Unfold open={reading || waitsForIntro}>
+          <div className="app-stack" role="group" aria-label="Loading the list">
+            <Skeleton height={120} shape="tile" />
+            <Skeleton height={120} shape="tile" />
+          </div>
+        </Unfold>
       ) : null}
 
       {view.status === 'live' && !meta ? (

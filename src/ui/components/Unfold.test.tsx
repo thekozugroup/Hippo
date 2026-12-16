@@ -111,6 +111,34 @@ describe('Unfold', () => {
     expect(part).toBeEmptyDOMElement()
   })
 
+  it('closed by a press that takes its content away too: it leaves with what it held', () => {
+    const page = (on: boolean) => (
+      <div className="sheet">
+        <Unfold open={on} id="part">
+          {on ? <p>Link to this list</p> : null}
+        </Unfold>
+        <div id="more" />
+      </div>
+    )
+    const { container, rerender } = render(page(true))
+    const part = container.querySelector<HTMLElement>('#part')!
+    rerender(page(false))
+    expect(part).toHaveClass('is-leaving')
+    expect(part).toHaveTextContent('Link to this list')
+    animationEnds(part)
+    expect(part).toBeEmptyDOMElement()
+    // Opened again it shows what it is given, not what it held.
+    rerender(
+      <div className="sheet">
+        <Unfold open id="part">
+          <p>Another link</p>
+        </Unfold>
+        <div id="more" />
+      </div>,
+    )
+    expect(part).toHaveTextContent('Another link')
+  })
+
   it('goes all the same where the end of its animation is not reported', () => {
     const { container, rerender } = render(<Form open />)
     const part = container.querySelector<HTMLElement>('#newcat')!
