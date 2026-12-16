@@ -189,6 +189,13 @@
   /* The row's own edge effect (bounce or stretch) plays; the swipe never becomes the page's or the browser's. */
   overscroll-behavior-x: contain;
 }
+/* In a sheet the chips wrap: every choice is in view at once. */
+.app-chips--wrap {
+  flex-wrap: wrap;
+  margin-inline: 0;
+  padding-inline: 0;
+  overflow: visible;
+}
 .app-chips::-webkit-scrollbar {
   display: none;
 }

@@ -132,8 +132,11 @@ export {
   listGuestLists,
   getGuestList,
   hideGuestList,
-  openGuestList,
   buildGuestShareLink,
+  type GuestListSummary,
+} from './services/guest-lists.ts'
+export {
+  openGuestList,
   highlightsOf,
   GiverListSession,
   type GiverHighlight,
@@ -141,7 +144,6 @@ export {
   type GiverItemView,
   type GiverListStatus,
   type RemovedItemView,
-  type GuestListSummary,
   type ClaimActionResult,
   type OnLocalClaim,
   type ClaimOutcome,

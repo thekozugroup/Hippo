@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createCategory, createCore, createItem, MemoryTransport, setOnboarding } from '../../core/index.ts'
 import { App } from '../App.tsx'
@@ -30,15 +30,40 @@ describe('wishlist count for screen readers', () => {
 
     await user.click(screen.getByRole('button', { name: 'Kitchen' }))
     await waitFor(() => expect(line).toHaveTextContent('2 wishes shown'))
-    await user.click(screen.getByRole('button', { name: 'Would love' }))
+    // Importance, order and archived wishes share one control; a choice applies at once.
+    await user.click(screen.getByRole('button', { name: 'Sort and filter' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Sort and filter' })
+    await user.click(within(sheet).getByRole('button', { name: 'Would love' }))
     await waitFor(() => expect(line).toHaveTextContent('0 wishes shown'))
+    await user.click(within(sheet).getByRole('button', { name: 'Done' }))
+    // The choice shows on the control and as a chip on the screen.
+    expect(screen.getByRole('button', { name: 'Sort and filter (1 on)' })).toBeInTheDocument()
+    expect(within(screen.getByRole('group', { name: 'Category' })).getByRole('button', { name: 'Would love' })).toHaveAttribute('aria-pressed', 'true')
     await user.click(screen.getByRole('button', { name: 'Clear filters' }))
     await waitFor(() => expect(line).toHaveTextContent('3 wishes shown'))
 
     // A sort keeps the count, but the line still changes, so it is said again.
     const before = line?.textContent
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Sort' }), 'newest')
+    await user.click(screen.getByRole('button', { name: 'Sort and filter' }))
+    await user.selectOptions(within(sheet).getByRole('combobox', { name: 'Sort' }), 'newest')
     await waitFor(() => expect(line?.textContent).not.toBe(before))
     expect(line).toHaveTextContent('3 wishes shown')
+  })
+
+  it('offers one Add a wish link on a phone, as a floating action, and takes a view choice off from its chip', async () => {
+    const user = userEvent.setup()
+    await openWishlist()
+    const add = screen.getAllByRole('link', { name: 'Add a wish' })
+    expect(add).toHaveLength(1)
+    expect(add[0]?.closest('.screen__fab')).not.toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Sort and filter' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Sort and filter' })
+    await user.click(within(sheet).getByRole('button', { name: 'Nice to have' }))
+    await user.click(within(sheet).getByRole('button', { name: 'Done' }))
+    const chip = within(screen.getByRole('group', { name: 'Category' })).getByRole('button', { name: 'Nice to have' })
+    await user.click(chip)
+    expect(screen.getByRole('button', { name: 'Sort and filter' })).toBeInTheDocument()
+    expect(within(screen.getByRole('group', { name: 'Category' })).queryByRole('button', { name: 'Nice to have' })).toBeNull()
   })
 })

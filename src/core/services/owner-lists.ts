@@ -437,6 +437,9 @@ function report(listId: string, events: PublishedEventReport[]): SyncReport {
   return { listId, ok: events.every((e) => e.result.ok), events }
 }
 
+/** How many wishes are sent to the sync servers at the same time. */
+const PUBLISH_BATCH = 4
+
 /**
  * Publishes the payloads that differ from what this device last published,
  * events close to expiry (re-signed so the list does not lapse), and any of
@@ -452,33 +455,40 @@ async function syncPublished(deps: CoreDeps, ctx: OwnerContext, list: SharedList
   const now = deps.now()
   const out: PublishedEventReport[] = []
 
-  const publishIfChanged = async (d: string, payload: ItemPayload | ListMetaPayload, kind: 'meta' | 'item'): Promise<void> => {
+  const publishIfChanged = async (d: string, payload: ItemPayload | ListMetaPayload, kind: 'meta' | 'item'): Promise<PublishedEventReport | undefined> => {
     const prev = cached.get(d)
     const prevPayload: unknown = prev === undefined ? undefined : decryptJson(contentKey, prev.event.content, d)
     // Another device signed in to the same account published a newer version: never replace it
     // with an older one; this device catches up through account sync (PROTOCOL.md section 12).
-    if (isObject(prevPayload) && typeof prevPayload.updatedAt === 'number' && prevPayload.updatedAt > payload.updatedAt) return
+    if (isObject(prevPayload) && typeof prevPayload.updatedAt === 'number' && prevPayload.updatedAt > payload.updatedAt) return undefined
     const same = prev !== undefined && stableStringify(prevPayload) === stableStringify(payload)
     if (same && !force && !expiresSoon(prev.event, now)) {
-      if (prev.pending) out.push(await publishAndCache(deps, ctx, d, prev.event, 'republish'))
-      return
+      return prev.pending ? publishAndCache(deps, ctx, d, prev.event, 'republish') : undefined
     }
     const o = signOptions(deps, ctx, prev)
     const event = kind === 'meta' ? buildMetaEvent(payload as ListMetaPayload, contentKey, o) : buildItemEvent(payload as ItemPayload, contentKey, o)
-    out.push(await publishAndCache(deps, ctx, d, event, kind))
+    return publishAndCache(deps, ctx, d, event, kind)
   }
 
-  const sharedIds: string[] = []
-  for (const item of items) {
-    const sharedId = sharedItemIdWith(ctx.slotKey, item.id)
-    sharedIds.push(sharedId)
-    await publishIfChanged(itemSlot(topic, sharedId), itemPayloadFor(item, list, sharedId), 'item')
+  // Wishes go out a few at a time (relays rate-limit bursts), so a long list does not wait on
+  // one answer per wish in turn. The reports keep the order of the wishes.
+  const sharedIds = items.map((item) => sharedItemIdWith(ctx.slotKey, item.id))
+  for (let i = 0; i < items.length; i += PUBLISH_BATCH) {
+    const batch = await Promise.all(
+      items.slice(i, i + PUBLISH_BATCH).map((item, j) => {
+        const sharedId = sharedIds[i + j]!
+        return publishIfChanged(itemSlot(topic, sharedId), itemPayloadFor(item, list, sharedId), 'item')
+      }),
+    )
+    for (const r of batch) if (r) out.push(r)
   }
   const { ownerName } = await getSettings(deps.db)
   const meta = isMainList(list)
     ? mainMetaPayload(list, items.map((i) => i.id), await deps.db.sharedLists.toArray(), ownerName)
     : metaPayloadFor(list, sharedIds, ownerName)
-  await publishIfChanged(metaSlot(topic), meta, 'meta')
+  // The meta event goes last, alone, once every wish it names has been sent.
+  const sentMeta = await publishIfChanged(metaSlot(topic), meta, 'meta')
+  if (sentMeta) out.push(sentMeta)
   return out
 }
 

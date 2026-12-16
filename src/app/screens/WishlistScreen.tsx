@@ -1,42 +1,30 @@
 import { lazy, Suspense, useState } from 'react'
-import { Plus, Share2, Tags } from 'lucide-react'
+import { Plus, Share2, SlidersHorizontal, Tags } from 'lucide-react'
 import {
   Button,
   Chip,
   EmptyState,
+  IconButton,
   IconLink,
   ImportanceMark,
   LinkButton,
   List,
   ListRow,
   MoneyText,
-  Select,
   Skeleton,
   Thumb,
   TwoTone,
 } from '../../ui/index.ts'
-import { filterAndSortItems, IMPORTANCE_LEVELS, type Importance, type ItemSort } from '../../core/index.ts'
+import { filterAndSortItems, type Importance, type ItemSort } from '../../core/index.ts'
 import { useCategories, useItems } from '../core/data.ts'
 import { AppScreen } from '../layout/AppScreen.tsx'
 import { IMPORTANCE_LABEL, importanceLevel, plural, safeUrl } from '../lib/format.ts'
 
-// Managing categories (which updates lists by category) loads on first use.
+// Managing categories (which updates lists by category) loads on first use, and so do the less
+// used view choices (order, importance, archived wishes).
 const CategoriesSheet = lazy(() => import('./CategoriesSheet.tsx').then((m) => ({ default: m.CategoriesSheet })))
+const WishlistViewSheet = lazy(() => import('./WishlistViewSheet.tsx').then((m) => ({ default: m.WishlistViewSheet })))
 import './WishlistScreen.css'
-
-const SORTS: ReadonlyArray<{ value: ItemSort; label: string }> = [
-  { value: 'importance', label: 'Most wanted first' },
-  { value: 'newest', label: 'Newest first' },
-  { value: 'oldest', label: 'Oldest first' },
-  { value: 'price-asc', label: 'Price: low to high' },
-  { value: 'price-desc', label: 'Price: high to low' },
-]
-
-const IMPORTANCE_ORDER: readonly Importance[] = [...IMPORTANCE_LEVELS].reverse()
-
-function isSort(v: string): v is ItemSort {
-  return SORTS.some((s) => s.value === v)
-}
 
 export function WishlistScreen() {
   const [showArchived, setShowArchived] = useState(false)
@@ -54,6 +42,7 @@ export function WishlistScreen() {
   }
   // null until first opened, so the sheet's code loads then and stays mounted (focus returns to the chip on close).
   const [manage, setManage] = useState<boolean | null>(null)
+  const [viewSheet, setViewSheet] = useState<boolean | null>(null)
 
   const pool = (allItems ?? []).filter((i) => (showArchived ? i.archivedAt !== undefined : i.archivedAt === undefined))
   const activeCount = (allItems ?? []).filter((i) => i.archivedAt === undefined).length
@@ -66,6 +55,8 @@ export function WishlistScreen() {
   })
   const catName = new Map((categories ?? []).map((c) => [c.id, c.emoji ? `${c.emoji} ${c.name}` : c.name]))
   const filtered = validCategory !== undefined || importance !== undefined
+  // How many of the view choices differ from the screen as it opens; shown on the one control that holds them.
+  const viewChanges = (importance ? 1 : 0) + (sort !== 'importance' ? 1 : 0) + (showArchived ? 1 : 0)
 
   return (
     <AppScreen
@@ -73,18 +64,30 @@ export function WishlistScreen() {
       width="wide"
       title="Wishlist"
       busy={allItems === undefined}
-      // While the wishlist is empty, the empty state offers Add a wish, so that icon is left out; with
-      // nothing to share, so is the share icon.
+      // With nothing to share, the share icon is left out.
       actions={
         <>
           {activeCount > 0 ? <IconLink href="#/list/main" variant="frost" aria-label="Share your wishlist" icon={<Share2 />} /> : null}
-          {activeCount > 0 ? <IconLink href="#/item/new" variant="frost" aria-label="Add a wish" icon={<Plus />} className="app-hide-wide" /> : null}
         </>
       }
+      // The action used most here sits by the thumb, above the navigation. Wider windows have it in
+      // the side navigation, and an empty wishlist offers it in the empty state.
+      fab={activeCount > 0 ? <IconLink href="#/item/new" variant="primary" size="xl" aria-label="Add a wish" icon={<Plus />} /> : undefined}
     >
       {(allItems?.length ?? 0) > 0 ? (
-      <section className="app-stack app-stack--tight wishlist-toolbar" aria-label="Filter and sort">
+      <section className="wishlist-bar" aria-label="Filter and sort">
         <div className="app-chips" role="group" aria-label="Category">
+          {/* A view choice made in the sheet shows here, and one tap takes it off again. */}
+          {showArchived ? (
+            <Chip selected onClick={() => view(() => setShowArchived(false))}>
+              Archived
+            </Chip>
+          ) : null}
+          {importance ? (
+            <Chip selected onClick={() => view(() => setImportance(undefined))}>
+              {IMPORTANCE_LABEL[importance]}
+            </Chip>
+          ) : null}
           <Chip selected={validCategory === undefined} onClick={() => view(() => setCategoryId(undefined))}>
             All categories
           </Chip>
@@ -97,35 +100,14 @@ export function WishlistScreen() {
             {categories && categories.length > 0 ? 'Edit categories' : 'Add categories'}
           </Chip>
         </div>
-        <div className="app-chips" role="group" aria-label="Importance">
-          <Chip selected={importance === undefined} onClick={() => view(() => setImportance(undefined))}>
-            Any importance
-          </Chip>
-          {IMPORTANCE_ORDER.map((level) => (
-            <Chip key={level} selected={importance === level} onClick={() => view(() => setImportance(importance === level ? undefined : level))}>
-              {IMPORTANCE_LABEL[level]}
-            </Chip>
-          ))}
-        </div>
-        <div className="app-row app-row--nowrap wishlist-tools">
-          <Select label="Sort" value={sort} onChange={(e) => {
-              const v = e.target.value
-              if (isSort(v)) view(() => setSort(v))
-            }} className="wishlist-sort">
-            {SORTS.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </Select>
-        </div>
-        {archivedCount > 0 || showArchived ? (
-          <div>
-            <Chip selected={showArchived} onClick={() => view(() => setShowArchived(!showArchived))}>
-              {`Show archived (${archivedCount})`}
-            </Chip>
-          </div>
-        ) : null}
+        <span className="wishlist-view" data-on={viewChanges > 0 || undefined}>
+          <IconButton
+            aria-label={viewChanges > 0 ? `Sort and filter (${viewChanges} on)` : 'Sort and filter'}
+            aria-haspopup="dialog"
+            icon={<SlidersHorizontal />}
+            onClick={() => setViewSheet(true)}
+          />
+        </span>
       </section>
       ) : null}
 
@@ -198,6 +180,21 @@ export function WishlistScreen() {
       {manage !== null ? (
         <Suspense fallback={null}>
           <CategoriesSheet open={manage} onClose={() => setManage(false)} />
+        </Suspense>
+      ) : null}
+      {viewSheet !== null ? (
+        <Suspense fallback={null}>
+          <WishlistViewSheet
+            open={viewSheet}
+            onClose={() => setViewSheet(false)}
+            sort={sort}
+            onSort={(v) => view(() => setSort(v))}
+            importance={importance}
+            onImportance={(v) => view(() => setImportance(v))}
+            showArchived={showArchived}
+            onShowArchived={(v) => view(() => setShowArchived(v))}
+            archivedCount={archivedCount}
+          />
         </Suspense>
       ) : null}
     </AppScreen>

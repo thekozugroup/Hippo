@@ -132,7 +132,12 @@ test('add categories and items; filter and sort the wishlist', async ({ baseUrl,
   await page.waitForFunction(() => document.querySelectorAll('.list-row__title').length === 1)
   assert.equal(await rows.first().textContent(), 'Espresso machine')
   await page.getByRole('button', { name: 'All categories' }).click()
-  await page.getByRole('combobox', { name: 'Sort' }).selectOption('price-asc')
+  // Order, importance and archived wishes share one control.
+  await page.getByRole('button', { name: 'Sort and filter' }).click()
+  const viewSheet = page.getByRole('dialog', { name: 'Sort and filter' })
+  await viewSheet.getByRole('combobox', { name: 'Sort' }).selectOption('price-asc')
+  await viewSheet.getByRole('button', { name: 'Done' }).click()
+  await viewSheet.waitFor({ state: 'hidden' })
   await page.waitForFunction(() => document.querySelector('.list-row__title')?.textContent === 'Wool socks')
   assert.deepEqual(await rows.allTextContents(), ['Wool socks', 'Board game night', 'Espresso machine'])
   assertNoProblems(problems)

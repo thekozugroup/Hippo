@@ -18,6 +18,11 @@
   height: var(--h-md);
 }
 
+.icon-btn--xl {
+  width: var(--h-lg);
+  height: var(--h-lg);
+}
+
 .icon-btn__icon,
 .icon-btn__icon svg {
   display: inline-flex;
@@ -51,6 +56,13 @@
 .icon-btn--ghost {
   background: transparent;
   color: var(--text);
+}
+
+/* A screen's main action, floating over content: the primary gradient with its own shadow. */
+.icon-btn--primary {
+  background: linear-gradient(135deg, var(--primary-from), var(--primary-mid) 45%, var(--primary-to));
+  color: var(--white);
+  box-shadow: var(--shadow-nav);
 }
 
 @media (forced-colors: active) {

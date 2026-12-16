@@ -7,10 +7,10 @@ interface IconButtonCommon {
   'aria-label': string
   /** The icon (24px lucide icon). */
   icon: ReactNode
-  /** `frost` sits on the hero, `neutral` on the sheet. */
-  variant?: 'frost' | 'neutral' | 'ghost'
-  /** `md` is 44px, `lg` is 48px. */
-  size?: 'md' | 'lg'
+  /** `frost` sits on the hero, `neutral` on the sheet; `primary` is a screen's main action. */
+  variant?: 'frost' | 'neutral' | 'ghost' | 'primary'
+  /** `md` is 44px, `lg` is 48px, `xl` is 56px. */
+  size?: 'md' | 'lg' | 'xl'
 }
 
 export interface IconButtonProps

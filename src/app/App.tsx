@@ -18,7 +18,6 @@ import { setRoutePreloader, takeRestoredScroll, useMotionLocation, useRouteEpoch
 import { titleFor } from './layout/titles.ts'
 import { HomeScreen } from './screens/HomeScreen.tsx'
 import { ListsScreen } from './screens/lists/ListsScreen.tsx'
-import { NotFoundScreen } from './screens/NotFoundScreen.tsx'
 import { DatabaseUpdatedScreen } from './screens/DatabaseUpdatedScreen.tsx'
 import { StorageUnavailableScreen } from './screens/StorageUnavailableScreen.tsx'
 import { WishlistScreen } from './screens/WishlistScreen.tsx'
@@ -41,6 +40,8 @@ setWelcomeOrder(welcomeStepsFor(isNativeApp() ? 'none' : installPlacement(instal
 // settings and first-run setup load on first use (and are precached for
 // offline use). Each can be loaded ahead so a route transition lands on the
 // real screen.
+// A wrong address is rare enough to load its screen only then.
+const NotFoundScreen = lazyScreen(() => import('./screens/NotFoundScreen.tsx').then((m) => m.NotFoundScreen))
 const ItemEditorScreen = lazyScreen(() => import('./screens/ItemEditorScreen.tsx').then((m) => m.default))
 const ListEditorScreen = lazyScreen(() => import('./screens/lists/ListEditorScreen.tsx').then((m) => m.default))
 const GiverScreen = lazyScreen(() => import('./screens/giver/GiverScreen.tsx').then((m) => m.GiverScreen))

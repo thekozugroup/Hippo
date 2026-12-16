@@ -9,6 +9,11 @@
   pointer-events: none;
 }
 
+/* A screen with a floating action: messages sit above it, never over it. */
+:root:has(.screen__fab) .toast-region:not(.toast-region--inline) {
+  inset-block-end: calc(2 * var(--h-lg) + var(--sp-9) + var(--sp-3) + var(--inset-bottom));
+}
+
 /* The app's toast keeps its place during route transitions (styles/motion.css). */
 .toast-region:not(.toast-region--inline) > .toast {
   view-transition-name: hippo-toast;

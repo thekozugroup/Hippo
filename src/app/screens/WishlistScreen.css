@@ -1,5 +1,43 @@
-.wishlist-tools > .field {
+/* One row: the category chips scroll under the "Sort and filter" control, which stays in reach. */
+.wishlist-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.wishlist-bar > .app-chips {
   flex: 1;
+  min-width: 0;
+  margin-inline-end: 0;
+  padding-inline-end: var(--sp-5);
+  /* Chips fade out before the control instead of being cut by it. */
+  -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--sp-5));
+  mask-image: linear-gradient(to left, transparent, #000 var(--sp-5));
+}
+.wishlist-bar > .app-chips:dir(rtl) {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--sp-5));
+  mask-image: linear-gradient(to right, transparent, #000 var(--sp-5));
+}
+.wishlist-view {
+  position: relative;
+  flex: none;
+}
+/* A dot on the control while a choice inside it is on. */
+.wishlist-view[data-on]::after {
+  content: '';
+  position: absolute;
+  inset-block-start: var(--sp-1);
+  inset-inline-end: var(--sp-1);
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--surface);
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .wishlist-view[data-on]::after {
+    background: Highlight;
+  }
 }
 
 .wishlist-meta {
@@ -20,38 +58,19 @@
 }
 
 /* ---- Medium and expanded windows (src/ui/layout.ts) ----
-   One toolbar over the wishes (which flow into columns, List layout="columns"): the chips wrap
-   instead of scrolling sideways. On expanded windows the filter chips sit at the start and the
-   sort at the end of the same band. */
+   The chips wrap instead of scrolling sideways; the control stays at the end of the first line. */
 @media (min-width: 45em) and ((hover: hover) or (min-height: 32em)) {
-  .wishlist-toolbar {
+  .wishlist-bar {
+    align-items: start;
     padding-block-end: var(--space-group);
     border-block-end: 1px solid var(--hairline);
   }
-  .wishlist-toolbar > .app-chips {
+  .wishlist-bar > .app-chips {
     flex-wrap: wrap;
     margin-inline: 0;
     padding: var(--sp-1) 0;
     overflow: visible;
-  }
-  .wishlist-toolbar > .wishlist-tools {
-    max-width: 18rem;
-  }
-}
-@media (min-width: 67.5em) and ((hover: hover) or (min-height: 32em)) {
-  .wishlist-toolbar {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(12rem, 16rem);
-    align-items: end;
-    column-gap: var(--sp-6);
-    row-gap: var(--space-inline);
-  }
-  .wishlist-toolbar > * {
-    grid-column: 1;
-  }
-  .wishlist-toolbar > .wishlist-tools {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-    max-width: none;
+    -webkit-mask-image: none;
+    mask-image: none;
   }
 }

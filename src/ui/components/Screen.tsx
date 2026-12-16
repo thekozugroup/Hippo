@@ -13,6 +13,8 @@ export interface ScreenProps extends Omit<ComponentPropsWithRef<'div'>, 'childre
   children?: ReactNode
   /** Floating navigation, pinned to the bottom of the column (compact windows only). */
   nav?: ReactNode
+  /** One main action floating above the navigation, at the inline end (compact windows only, with `nav`). */
+  fab?: ReactNode
   /** Side navigation at the inline start (`SideNav`), shown on medium and expanded windows only. */
   rail?: ReactNode
   /** Hero field variant. */
@@ -85,6 +87,7 @@ export function Screen({
   headline,
   children,
   nav,
+  fab,
   rail,
   variant = 'blue',
   sheetAs = 'main',
@@ -103,6 +106,7 @@ export function Screen({
         pinned && 'screen--pinned',
         variant === 'dark' && 'screen--dark',
         nav ? 'screen--has-nav' : false,
+        nav && fab ? 'screen--has-fab' : false,
         rail ? 'screen--has-rail' : false,
         className,
       )}
@@ -124,6 +128,7 @@ export function Screen({
           </Sheet>
           {nav ? (
             <div className="screen__nav">
+              {fab ? <div className="screen__fab">{fab}</div> : null}
               <div className="screen__nav-inner">{nav}</div>
             </div>
           ) : null}

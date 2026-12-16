@@ -29,6 +29,8 @@ export interface AppScreenProps {
   backLabel?: string
   /** Trailing top-bar actions. */
   actions?: ReactNode
+  /** The screen's main action as a floating button above the bottom navigation (phones only, with `nav`). */
+  fab?: ReactNode
   /** Main navigation (the bottom navigation on phones, the side navigation on wider windows); omitted on editors and the giver view. */
   nav?: NavId
   /**
@@ -54,7 +56,7 @@ export interface AppScreenProps {
 }
 
 /** Hero with top bar and h1, the sheet as `main`, and the navigation (bottom on phones, side on wider windows). */
-export function AppScreen({ title, compactTitle, intro, back, backLabel = 'Back', actions, nav, area, width = 'narrow', busy, occasion, children }: AppScreenProps) {
+export function AppScreen({ title, compactTitle, intro, back, backLabel = 'Back', actions, fab, nav, area, width = 'narrow', busy, occasion, children }: AppScreenProps) {
   const section = nav ?? area
   // One navigation at a time: the bottom one on phones, the side one on wider windows (the CSS
   // hides the other as well, for the first frame of a resize).
@@ -93,6 +95,7 @@ export function AppScreen({ title, compactTitle, intro, back, backLabel = 'Back'
         </div>
       }
       nav={nav && compact ? <BottomNav items={NAV} activeId={nav} label="Main" remember="main" /> : undefined}
+      fab={nav && compact ? fab : undefined}
     >
       <div className={cx('app-sheet', 'app-page', width === 'wide' ? 'app-page--wide' : 'app-page--narrow')} aria-busy={busy || undefined}>
         {children}

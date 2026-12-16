@@ -136,8 +136,24 @@
   position: relative;
 }
 
+/* The main action floats above the navigation at the inline end: in thumb reach while the page
+   scrolls (the hero's own actions are behind the sheet by then). */
+.screen__fab {
+  --nav-h: calc(var(--h-md) + 2 * var(--sp-2));
+  position: absolute;
+  inset-inline-end: var(--gutter, var(--sp-4));
+  inset-block-end: calc(var(--sp-3) + var(--inset-bottom) + var(--nav-h) + var(--sp-3));
+}
+.screen__fab > * {
+  pointer-events: auto;
+}
+
 .screen--has-nav .screen__sheet {
   padding-block-end: calc(var(--h-lg) + var(--sp-9) + var(--inset-bottom));
+}
+/* Room to scroll the last row clear of the floating action. */
+.screen--has-fab .screen__sheet {
+  padding-block-end: calc(2 * var(--h-lg) + var(--sp-9) + var(--sp-3) + var(--inset-bottom));
 }
 
 .screen--dark {
@@ -160,6 +176,9 @@
 }
 .screen:not(.screen--contained) .screen__nav-inner > .bottom-nav {
   view-transition-name: hippo-nav;
+}
+.screen:not(.screen--contained) .screen__fab > * {
+  view-transition-name: hippo-fab;
 }
 
 /* ---- Medium and expanded windows (src/ui/layout.ts; the queries are written out in full) ----
@@ -264,7 +283,8 @@
   .screen:not(.screen--contained) .screen__nav {
     display: none;
   }
-  .screen--has-nav:not(.screen--contained) .screen__sheet {
+  .screen--has-nav:not(.screen--contained) .screen__sheet,
+  .screen--has-fab:not(.screen--contained) .screen__sheet {
     padding-block-end: var(--sp-9);
   }
   .screen:not(.screen--contained) > .screen__rail > * {

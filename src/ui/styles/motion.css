@@ -15,6 +15,7 @@
    hippo-headline  the hero title: slides with the page
    hippo-page      the sheet's content: slides in the direction of travel
    hippo-nav       the bottom navigation: stays; its items grow and shrink live (BottomNav)
+   hippo-fab       a screen's floating action: stays, or grows in and shrinks away
    hippo-rail      the side navigation on wider windows: stays
    hippo-step*     the setup flow: content slides, dots and actions stay */
 
@@ -133,6 +134,23 @@
   animation: vt-rise var(--dur-page) var(--ease-sheet) both;
 }
 
+/* A screen's floating action: stays put between screens that both have one; otherwise it grows in
+   after the page and shrinks away before it. */
+::view-transition-group(hippo-fab),
+::view-transition-new(hippo-fab) {
+  animation: none;
+}
+::view-transition-old(hippo-fab) {
+  display: none;
+}
+::view-transition-new(hippo-fab):only-child {
+  animation: vt-pop-in var(--dur-page) var(--ease-sheet) both;
+}
+::view-transition-old(hippo-fab):only-child {
+  display: block;
+  animation: vt-pop-out var(--dur-exit) var(--ease-in) both;
+}
+
 /* The toast stays where it is, above everything, across screens. */
 ::view-transition-group(hippo-toast),
 ::view-transition-new(hippo-toast) {
@@ -230,6 +248,18 @@
   from {
     opacity: 0;
     transform: translateX(calc(-1 * var(--vt-shift)));
+  }
+}
+@keyframes vt-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+@keyframes vt-pop-out {
+  to {
+    opacity: 0;
+    transform: scale(0.6);
   }
 }
 @keyframes vt-rise {
