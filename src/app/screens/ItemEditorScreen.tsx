@@ -585,7 +585,8 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
       // The field goes; focus returns to the chip that opened it (the effect above).
       newCatAdded.current = true
       setNewCatOpen(false)
-      notify(`${cat.name} added and selected`)
+      // The new chip shows as chosen; the words are for screen readers.
+      notify(`${cat.name} added and selected.`, { quiet: true })
     } catch (e) {
       setNewCatError(isHippoError(e, 'invalid-input') ? `Use up to ${LIMITS.categoryName} characters.` : 'Could not add this category.')
     } finally {
@@ -633,11 +634,10 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
         clearFormDraft(draftKey)
         markFresh(item.id)
         if (Object.keys(patch).length > 0) resyncItem(core, item.id, notify)
-        notify(
-          r.changedElsewhere.length > 0
-            ? `Saved. Your ${joinWords(r.changedElsewhere.map((k) => FIELD_WORDS[k]))} replaced a change made elsewhere.`
-            : 'Changes saved',
-        )
+        // The wishlist points the saved wish out (its row is tinted), so the plain confirmation is
+        // only said to screen readers. An archived wish has no row there, and a replaced change is news.
+        if (r.changedElsewhere.length > 0) notify(`Saved. Your ${joinWords(r.changedElsewhere.map((k) => FIELD_WORDS[k]))} replaced a change made elsewhere.`)
+        else notify('Changes saved.', { quiet: item.archivedAt === undefined })
       } else {
         const created = await createItem(core.db, {
           ...fields,
@@ -654,7 +654,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
         resyncItem(core, created.id, notify)
         // Ask the browser to keep Hippo's data now that there is something worth keeping (never awaited).
         void requestPersistentStorage()
-        notify(`Added ${fields.title}`)
+        notify(`Added ${fields.title}.`, { quiet: true })
       }
       navigate('/wishlist')
     } catch (err) {
@@ -673,7 +673,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
         notify('Archived. It is left off shared lists.')
       } else {
         await unarchiveItem(core.db, item.id, core.now())
-        notify('Back in your wishlist')
+        notify('Back in your wishlist.')
       }
       resyncItem(core, item.id, notify)
     } catch {
@@ -692,7 +692,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
       clearFormDraft(draftKey)
       resyncLists(core, changed, notify)
       setConfirmDelete(false)
-      notify(`Deleted ${item.title}`)
+      notify(`Deleted ${item.title}.`)
       navigate('/wishlist')
     } catch {
       setBusy(null)

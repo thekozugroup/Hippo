@@ -20,16 +20,11 @@ export interface GiverItemCardProps {
 export function MyGiftLine({ text, pending, entering, children }: { text: string | null; pending?: boolean; entering?: boolean; children: ReactNode }) {
   return (
     <li className={entering ? 'giver-line giver-line--mine motion-enter' : 'giver-line giver-line--mine'}>
-      {text ? (
-        <span className="giver-line__text">
-          {text}
-          {pending ? <span className="app-muted"> · not sent yet</span> : null}
-        </span>
-      ) : pending ? (
-        <span className="giver-line__text app-muted">Not sent yet</span>
-      ) : (
-        <span className="sr-only">Your gift</span>
-      )}
+      <span className="giver-line__text">
+        {text ?? <span className="sr-only">Your gift</span>}
+        {/* The same words in the same place for every gift that waits, with or without a line of its own. */}
+        {pending ? <span className="giver-line__pending">Not sent yet</span> : null}
+      </span>
       <span className="giver-line__actions">{children}</span>
     </li>
   )
@@ -120,7 +115,7 @@ export function GiverItemCard({ view, pendingClaimIds, onRequest, onMarkPurchase
           {otherRows.map((row) => (
             <li key={row.claimId} className="giver-line">
               <span className="giver-line__text">
-                {describeRow(row)}
+                {describeRow(row, item.quantity)}
                 {row.currencyMismatch ? ' (different currency, not counted)' : null}
                 {row.conflict ? ' (too late, not counted)' : null}
               </span>
@@ -147,13 +142,14 @@ export function GiverItemCard({ view, pendingClaimIds, onRequest, onMarkPurchase
           {myRows.map((row) => (
             <MyGiftLine
               key={row.claimId}
-              text={rowNeedsText(row, item, state) ? `${describeRow(row)}${row.conflict ? ' (not counted)' : ''}` : null}
+              text={rowNeedsText(row, item, state) ? `${describeRow(row, item.quantity)}${row.conflict ? ' (not counted)' : ''}` : null}
               pending={pendingClaimIds.includes(row.claimId)}
               entering={!initial.mine.has(row.claimId)}
             >
               {!row.conflict ? (
                 <Button variant="ghost" size="md" aria-describedby={titleId} onClick={() => onMarkPurchased(row, row.status !== 'purchased')}>
-                  {row.status === 'purchased' ? 'Not bought yet' : 'Mark bought'}
+                  {/* An amount chipped in is paid, not bought: the gift is bought once, by whoever gets it. */}
+                  {row.kind === 'pledge' ? (row.status === 'purchased' ? 'Not paid yet' : 'Mark paid') : row.status === 'purchased' ? 'Not bought yet' : 'Mark bought'}
                 </Button>
               ) : null}
               {!row.conflict ? (
@@ -179,7 +175,8 @@ export function GiverItemCard({ view, pendingClaimIds, onRequest, onMarkPurchase
           >
             {main === 'claim' ? "I'll get this" : main === 'cover' ? 'Cover the rest' : 'Chip in'}
           </Button>
-          {main !== 'pledge' && canPledge ? (
+          {/* With an amount of mine on the wish, "Change" raises it: a second way to chip in would only be one more choice. */}
+          {main !== 'pledge' && canPledge && !myPledge ? (
             <Button variant="ghost" size="md" aria-describedby={titleId} onClick={() => onRequest({ mode: 'pledge', view })}>
               Chip in
             </Button>

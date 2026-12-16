@@ -52,11 +52,10 @@ function CategoryRow({ category, index, total, all }: { category: Category; inde
       return
     }
     try {
-      const elsewhere = category.name !== base
       await updateCategory(db, category.id, { name: trimmed })
       setBase(trimmed)
       setError(undefined)
-      notify(elsewhere ? `Renamed to ${trimmed}.` : `Renamed to ${trimmed}`)
+      notify(`Renamed to ${trimmed}.`)
     } catch (e) {
       setError(isHippoError(e, 'invalid-input') ? `Use up to ${LIMITS.categoryName} characters.` : 'Could not rename this category.')
     }
@@ -71,7 +70,8 @@ function CategoryRow({ category, index, total, all }: { category: Category; inde
     ids[index] = other
     await once(async () => {
       await reorderCategories(db, ids)
-      notify(`${category.name} moved ${delta < 0 ? 'up' : 'down'}`)
+      // The row moves; the words are for screen readers.
+      notify(`${category.name} moved ${delta < 0 ? 'up' : 'down'}.`, { quiet: true })
     }, `Could not move ${category.name}. Please try again.`)
   }
 
@@ -139,7 +139,8 @@ export function CategoriesSheet({ open, onClose }: { open: boolean; onClose: () 
       await createCategory(db, trimmed)
       setName('')
       setError(undefined)
-      notify(`Added category ${trimmed}`)
+      // The new row shows; the words are for screen readers.
+      notify(`${trimmed} added.`, { quiet: true })
     } catch (err) {
       setError(isHippoError(err, 'invalid-input') ? `Use up to ${LIMITS.categoryName} characters.` : 'Could not add this category.')
     } finally {

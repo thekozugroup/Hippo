@@ -1,12 +1,17 @@
 .status-pill {
   --pill-fg: var(--tone-slate-fg);
   --pill-bg: var(--tone-slate-bg);
-  display: inline-flex;
-  align-items: center;
+  /* A block of one line, not a flex box: a label too long for its place ends in an ellipsis
+     (text-overflow does nothing for the text of a flex container, which would be cut mid-letter).
+     The block padding centres the line in the 24px height, and is none once the text is larger. */
+  display: inline-block;
+  box-sizing: border-box;
   min-height: 24px;
   max-width: 100%;
   border-radius: var(--r-pill);
   padding-inline: var(--sp-3);
+  padding-block: max(0px, calc((24px - var(--lh-label)) / 2));
+  vertical-align: middle;
   background: var(--pill-bg);
   color: var(--pill-fg);
   font-size: var(--fs-label);

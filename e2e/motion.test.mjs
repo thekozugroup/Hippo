@@ -128,26 +128,79 @@ test('feel: a sheet follows a pull on its header, springs back from a short one 
   assertNoProblems(problems)
 })
 
-test('feel: the floating Add a wish button sits over the picture column and never over a title or a price', async ({ baseUrl, state }) => {
+test('feel: the floating Add a wish button is at the thumb side, steps aside while the list scrolls down, and never covers the last row', async ({ baseUrl, state }) => {
   const { page, problems } = need(state, 'mo.owner', 'feel: sharing and copying are each confirmed once')
-  for (const title of ['Notebook', 'Tea set', 'Board game', 'Garden gloves', 'Desk plant', 'Cook book']) await addItem(page, baseUrl, { title, price: '12' })
+  for (const title of ['Notebook', 'Tea set', 'Board game', 'Garden gloves', 'Desk plant', 'Cook book', 'Rain coat', 'Bike bell', 'Tent pegs', 'Head torch']) await addItem(page, baseUrl, { title, price: '12' })
   await page.goto(baseUrl + '#/wishlist')
   const fab = page.getByRole('link', { name: 'Add a wish' })
   await fab.waitFor()
   await page.waitForTimeout(400)
-  const overlap = () =>
+  const state2 = () =>
     page.evaluate(() => {
-      const f = document.querySelector('.screen__fab > *').getBoundingClientRect()
+      const holder = document.querySelector('.screen__fab')
+      const link = holder.firstElementChild
+      const f = link.getBoundingClientRect()
       const hit = (r) => r.width > 0 && r.left < f.right && r.right > f.left && r.top < f.bottom && r.bottom > f.top
       const texts = [...document.querySelectorAll('.list-row__title, .list-row__secondary, .list-row__trailing')]
-      return texts.filter((el) => hit(el.getBoundingClientRect())).map((el) => el.textContent)
+      return {
+        away: document.documentElement.hasAttribute('data-fab-away'),
+        opacity: Number(getComputedStyle(holder).opacity),
+        presses: getComputedStyle(link).pointerEvents,
+        under: texts.filter((el) => hit(el.getBoundingClientRect())).map((el) => el.textContent),
+        endGap: Math.round(window.innerWidth - f.right),
+        startGap: Math.round(f.left),
+      }
     })
-  assert.deepEqual(await overlap(), [])
-  await page.evaluate(() => window.scrollTo(0, 137))
-  assert.deepEqual(await overlap(), [])
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
-  assert.deepEqual(await overlap(), [])
+  // A real scroll in steps, as a finger or a wheel makes it.
+  const scrollBy = async (dy) => {
+    for (let i = 0; i < 6; i++) {
+      await page.mouse.wheel(0, dy / 6)
+      await page.waitForTimeout(30)
+    }
+    await page.waitForTimeout(350)
+  }
+  await page.mouse.move(195, 400)
+
+  // At rest: shown, at the inline end (the gutter from the edge), 56 px or more each way.
+  const rest = await state2()
+  assert.equal(rest.away, false)
+  assert.equal(rest.opacity, 1)
+  assert.ok(rest.endGap >= 16 && rest.endGap <= 24 && rest.startGap > 195, `at the inline end: ${JSON.stringify(rest)}`)
   const size = await fab.boundingBox()
   assert.ok(size.width >= 56 && size.height >= 56)
+
+  // Scrolling down (reading the rows): it is gone and takes no presses, so no row is under a button.
+  await scrollBy(240)
+  const down = await state2()
+  assert.equal(down.away, true)
+  assert.equal(down.opacity, 0)
+  assert.equal(down.presses, 'none')
+
+  // On the way up it is back.
+  await scrollBy(-60)
+  const up = await state2()
+  assert.equal(up.away, false)
+  assert.equal(up.opacity, 1)
+  assert.equal(up.presses, 'auto')
+
+  // At the end of the page it is shown, and the last row is clear of it.
+  await scrollBy(6000)
+  const atEnd = await state2()
+  assert.equal(atEnd.away, false)
+  assert.equal(atEnd.opacity, 1)
+  assert.deepEqual(atEnd.under, [])
+
+  // Reached with the keyboard while aside, it shows: a focused control is never invisible.
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await page.waitForTimeout(100)
+  await scrollBy(240)
+  assert.equal((await state2()).away, true)
+  await fab.focus()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  await page.waitForTimeout(300)
+  const focused = await state2()
+  assert.equal(await fab.evaluate((el) => el === document.activeElement), true)
+  assert.equal(focused.opacity, 1)
   assertNoProblems(problems)
 })

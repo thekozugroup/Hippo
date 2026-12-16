@@ -1,5 +1,5 @@
 import { resolveItemState, type ClaimPayload, type ItemPayload, type ResolveClaim } from '../../../core/index.ts'
-import { claimResultMessage, coveredPercent, fundingProgress, offlineSavedMessage, orderHighlights, outcomeProblem, unavailableMessage, todayIso } from './giverText.ts'
+import { claimResultMessage, coveredMessage, coveredPercent, describeRow, fundingProgress, offlineSavedMessage, orderHighlights, outcomeProblem, unavailableMessage, todayIso } from './giverText.ts'
 
 const T = Date.UTC(2026, 10, 1)
 const OTHER = 'b'.repeat(64)
@@ -139,6 +139,40 @@ describe('unavailableMessage', () => {
     expect(unavailableMessage('Desk lamp', 'claim', view(1))).toBe('Someone else got some of Desk lamp. 1 still wanted.')
     expect(unavailableMessage('Desk lamp', 'cover', view(0, 2))).toBe('Desk lamp is already covered. Pick another wish.')
     expect(unavailableMessage('Desk lamp', 'pledge', undefined)).toBe('Desk lamp is no longer on the list. Pick another wish.')
+  })
+
+  it('chipping in on a wish someone took in full says who has it, not that it is covered', () => {
+    expect(unavailableMessage('Desk lamp', 'pledge', view(0))).toBe('Someone else is getting Desk lamp. Pick another wish.')
+    expect(unavailableMessage('Desk lamp', 'cover', view(0))).toBe('Someone else is getting Desk lamp. Pick another wish.')
+    expect(unavailableMessage('Desk lamp', 'pledge', view(1, 3))).toBe('Desk lamp is already covered. Pick another wish.')
+  })
+})
+
+describe('coveredMessage', () => {
+  const usd = (amount: number) => ({ amount, currency: 'USD' })
+  it('says the wish is covered when the rest is what the sheet showed', () => {
+    expect(coveredMessage('Bike')).toBe('Bike is now covered.')
+  })
+
+  it('names the amount when the rest changed while the sheet was open', () => {
+    expect(coveredMessage('Bike', usd(8000))).toBe('You are covering the last $80.00 of Bike.')
+  })
+})
+
+describe('describeRow', () => {
+  const row = (over: object) => ({ claimId: 'c', eventId: 'e', kind: 'full', quantity: 1, status: 'reserved', mine: false, conflict: false, currencyMismatch: false, createdAt: T, ...over }) as Parameters<typeof describeRow>[0]
+  it('says "this" for a wish wanted once', () => {
+    expect(describeRow(row({ nickname: 'Maya' }))).toBe('Maya is getting this')
+    expect(describeRow(row({ mine: true, status: 'purchased' }))).toBe('You bought this')
+  })
+
+  it('says how many of them when several are wanted, also for one', () => {
+    expect(describeRow(row({}), 3)).toBe('Someone is getting 1 of these')
+    expect(describeRow(row({ mine: true, quantity: 2 }), 3)).toBe('You are getting 2 of these')
+  })
+
+  it('an amount chipped in is paid, not bought', () => {
+    expect(describeRow(row({ kind: 'pledge', quantity: 0, amount: { amount: 500, currency: 'USD' }, status: 'purchased', mine: true }))).toBe('You chipped in $5.00 (paid)')
   })
 })
 

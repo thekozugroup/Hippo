@@ -2,7 +2,7 @@
 // view. Vocabulary: "wish" (an entry on a list), "I'll get this" / "getting
 // this" (a full claim), "chip in" (a partial contribution), "bought".
 
-import { isHippoError, type ClaimActionResult, type ClaimOutcome, type ClaimRow, type GiverHighlight, type GiverItemView, type ItemPayload, type ItemState } from '../../../core/index.ts'
+import { isHippoError, type ClaimActionResult, type ClaimOutcome, type ClaimRow, type GiverHighlight, type GiverItemView, type ItemPayload, type ItemState, type Money } from '../../../core/index.ts'
 import type { Status } from '../../../ui/index.ts'
 import { moneyText } from '../../lib/format.ts'
 import type { SheetRequest } from './ClaimSheet.tsx'
@@ -81,15 +81,16 @@ export function whoName(row: Pick<ClaimRow, 'mine' | 'nickname'>): string {
   return row.mine ? 'You' : (row.nickname ?? 'Someone')
 }
 
-export function describeRow(row: ClaimRow): string {
+/** One claim in words. `wanted` is how many of the wish are wanted: with several, the line says how many of them this claim is for. */
+export function describeRow(row: ClaimRow, wanted = 1): string {
   const who = whoName(row)
   if (row.kind === 'full') {
-    const what = row.quantity > 1 ? `${row.quantity} of these` : 'this'
+    const what = wanted > 1 || row.quantity > 1 ? `${row.quantity} of these` : 'this'
     if (row.status === 'purchased') return `${who} bought ${what}`
     return `${who} ${row.mine ? 'are' : 'is'} getting ${what}`
   }
   const amount = row.amount ? moneyText(row.amount) : 'an amount'
-  return `${who} chipped in ${amount}${row.status === 'purchased' ? ' (bought)' : ''}`
+  return `${who} chipped in ${amount}${row.status === 'purchased' ? ' (paid)' : ''}`
 }
 
 export interface PillState {
@@ -197,11 +198,20 @@ export function actionErrorMessage(e: unknown): string {
  */
 export function unavailableMessage(title: string, mode: 'claim' | 'pledge' | 'cover', now: GiverItemView | undefined): string {
   if (!now) return `${title} is no longer on the list. Pick another wish.`
-  if (mode === 'claim' && now.state.pledgeCount === 0) {
+  if (now.state.pledgeCount === 0) {
     const left = now.state.remainingQuantity
-    return left > 0 ? `Someone else got some of ${title}. ${left} still wanted.` : `Someone else is getting ${title}. Pick another wish.`
+    if (left === 0) return `Someone else is getting ${title}. Pick another wish.`
+    if (mode === 'claim') return `Someone else got some of ${title}. ${left} still wanted.`
   }
   return `${title} is already covered. Pick another wish.`
+}
+
+/**
+ * What "Cover the rest" says when it is done. The sheet named an amount; if someone chipped in
+ * while it was open, the rest is another amount, and `last` is what was covered in the end.
+ */
+export function coveredMessage(title: string, last?: Money): string {
+  return last ? `You are covering the last ${moneyText(last)} of ${title}.` : `${title} is now covered.`
 }
 
 /** The wish a request is about, so focus can return to its card when the sheet closes. */

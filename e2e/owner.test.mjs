@@ -345,7 +345,6 @@ test('owner: the front page shows chosen lists; visitors claim and chip in but c
   await shots(v.page, 'owner-front-page')
   await axe(v.page, 'front page')
   await card(v.page, 'Tea set').getByRole('button', { name: "I'll get this" }).click()
-  await v.page.getByRole('dialog', { name: 'Get this gift' }).getByRole('button', { name: "I'll get this" }).click()
   await card(v.page, 'Tea set').getByText("You're getting this").waitFor()
   await card(v.page, 'Wool blanket').getByRole('button', { name: 'Chip in' }).click()
   const pledge = v.page.getByRole('dialog', { name: 'Chip in' })

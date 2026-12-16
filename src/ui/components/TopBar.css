@@ -17,6 +17,12 @@
   min-width: 0;
 }
 
+/* The logo keeps its size whatever sits at the other end: with large text a wide action wraps
+   (a chip) instead of covering the wordmark. */
+.top-bar__start {
+  flex: none;
+}
+
 .top-bar__end {
   margin-inline-start: auto;
 }

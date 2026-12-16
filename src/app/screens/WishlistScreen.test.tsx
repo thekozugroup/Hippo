@@ -74,6 +74,40 @@ describe('wishlist count for screen readers', () => {
     expect(screen.getByRole('button', { name: 'Sort and filter' })).toHaveFocus()
   })
 
+  it('keeps the choices that are on in their own group under the categories, never in the row that scrolls', async () => {
+    const user = userEvent.setup()
+    await openWishlist()
+    await user.click(screen.getByRole('button', { name: 'Sort and filter' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Sort and filter' })
+    await user.click(within(sheet).getByRole('button', { name: 'Would love' }))
+    await user.selectOptions(within(sheet).getByRole('combobox', { name: 'Sort' }), 'oldest')
+    await user.click(within(sheet).getByRole('button', { name: 'Show 1 wish' }))
+    const group = screen.getByRole('group', { name: 'Sort and filters on' })
+    expect(within(group).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Remove filter: Would love', 'Remove sort: Oldest first'])
+    expect(group).toHaveClass('wishlist-bar__choices')
+    expect(group.closest('.wishlist-bar__row')).toBeNull()
+    // The categories and the one control stay where they were, in the row above.
+    const row = group.parentElement!.querySelector('.wishlist-bar__row')!
+    expect(within(row as HTMLElement).getByRole('button', { name: 'Sort and filter, 2 choices on' })).toBeInTheDocument()
+    expect(within(row as HTMLElement).getByRole('button', { name: 'Kitchen' })).toBeInTheDocument()
+  })
+
+  it('says which filters left nothing to show, and "Clear filters" leaves focus on the Sort and filter control', async () => {
+    const user = userEvent.setup()
+    await openWishlist()
+    const wishes = () => screen.getByRole('region', { name: 'Wishes' })
+    await user.click(screen.getByRole('button', { name: 'Sort and filter' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Sort and filter' })
+    await user.click(within(sheet).getByRole('button', { name: 'Nice to have' }))
+    await user.click(within(sheet).getByRole('button', { name: 'Show 0 wishes' }))
+    expect(within(wishes()).getByText('No wishes marked “Nice to have”.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Kitchen' }))
+    expect(within(wishes()).getByText('No wishes fit both filters.')).toBeInTheDocument()
+    await user.click(within(wishes()).getByRole('button', { name: 'Clear filters' }))
+    expect(within(wishes()).getAllByRole('link')).toHaveLength(3)
+    expect(screen.getByRole('button', { name: 'Sort and filter' })).toHaveFocus()
+  })
+
   it('shows a changed order as a chip too, and one press puts the usual order back', async () => {
     const user = userEvent.setup()
     await openWishlist()

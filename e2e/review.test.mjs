@@ -68,15 +68,14 @@ test('keyboard-only: claim a wish and land on its card', async ({ state }) => {
   const target = card(page, 'Kite').getByRole('button', { name: "I'll get this" })
   for (let i = 0; i < 60 && !(await target.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab')
   assert.ok(await target.evaluate((el) => el === document.activeElement), 'Tab never reached the button')
-  await page.keyboard.press('Enter')
-  const dialog = page.getByRole('dialog', { name: 'Get this gift' })
-  await dialog.waitFor()
-  const submit = dialog.getByRole('button', { name: "I'll get this" })
-  assert.ok(await submit.evaluate((el) => el === document.activeElement), 'focus did not move into the sheet')
+  // Wanted once: Enter is the claim. The card says whose it is, focus is on its name, and the
+  // result is said once (the card shows it, so no message covers the page).
   await page.keyboard.press('Enter')
   await card(page, 'Kite').getByText("You're getting this").waitFor()
   await page.waitForFunction(() => document.activeElement?.textContent === 'Kite' && document.activeElement.tagName === 'H3')
-  await page.getByRole('status').filter({ hasText: 'You are getting Kite.' }).waitFor()
+  await page.waitForFunction(() => document.querySelector('[data-notify-quiet]')?.textContent?.startsWith('You are getting Kite.'))
+  assert.equal(await page.locator('dialog[open]').count(), 0)
+  assert.equal(await page.locator('.toast').filter({ hasText: 'You are getting Kite.' }).count(), 0)
   assertNoProblems(problems)
 })
 
@@ -92,8 +91,7 @@ test('two givers claim the same wish at once; the later one sees the conflict', 
   try {
     for (const u of [b, c]) {
       await card(u.page, 'Mug').getByRole('button', { name: "I'll get this" }).click()
-      await u.page.getByRole('dialog', { name: 'Get this gift' }).getByRole('button', { name: "I'll get this" }).click()
-      await card(u.page, 'Mug').getByText('not sent yet', { exact: false }).waitFor()
+      await card(u.page, 'Mug').getByText('Not sent yet').waitFor()
     }
   } finally {
     relay.resume()

@@ -1,10 +1,17 @@
 /* One row: the category chips scroll under the "Sort and filter" control, which stays in reach. */
+/* The bar: the categories with the one control that holds sorting and filters; under it, only
+   while a choice from that control is on, the choices themselves. */
 .wishlist-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.wishlist-bar__row {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
 }
-.wishlist-bar > .app-chips {
+.wishlist-bar__row > .app-chips {
   flex: 1;
   min-width: 0;
   margin-inline-end: 0;
@@ -14,17 +21,22 @@
   -webkit-mask-image: linear-gradient(to left, transparent var(--sp-1), #000 var(--sp-8));
   mask-image: linear-gradient(to left, transparent var(--sp-1), #000 var(--sp-8));
 }
-.wishlist-bar > .app-chips:dir(rtl) {
+.wishlist-bar__row > .app-chips:dir(rtl) {
   -webkit-mask-image: linear-gradient(to right, transparent var(--sp-1), #000 var(--sp-8));
   mask-image: linear-gradient(to right, transparent var(--sp-1), #000 var(--sp-8));
 }
-/* Two sets of chips in the one row: the choices that are on, then the categories. */
 .wishlist-bar__group {
   display: flex;
   gap: var(--sp-2);
 }
 .wishlist-bar__group > * {
   flex: none;
+}
+/* The choices that are on: every one whole, with its cross in reach, so they wrap and never scroll. */
+.wishlist-bar__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
 }
 /* A choice that is on and comes off with a press: an outline with a cross, unlike a category
    (filled) and unlike the selected category (blue), so the row never reads as two selections. */
@@ -85,12 +97,19 @@
 
 .wishlist-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-3);
+  gap: 0 var(--sp-3);
   min-width: 0;
 }
 .wishlist-meta > * {
   flex: none;
+}
+/* With large text on a narrow screen the importance word goes under its dots instead of being cut. */
+.wishlist-meta > .importance {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 .wishlist-meta > .wishlist-cats {
   flex: 1;
@@ -104,11 +123,13 @@
    The chips wrap instead of scrolling sideways; the control stays at the end of the first line. */
 @media (min-width: 45em) and ((hover: hover) or (min-height: 32em)) {
   .wishlist-bar {
-    align-items: start;
     padding-block-end: var(--space-group);
     border-block-end: 1px solid var(--hairline);
   }
-  .wishlist-bar > .app-chips {
+  .wishlist-bar__row {
+    align-items: start;
+  }
+  .wishlist-bar__row > .app-chips {
     flex-wrap: wrap;
     margin-inline: 0;
     padding: var(--sp-1) 0;
@@ -116,7 +137,7 @@
     -webkit-mask-image: none;
     mask-image: none;
   }
-  .wishlist-bar > .app-chips > .wishlist-bar__group {
+  .wishlist-bar__row > .app-chips > .wishlist-bar__group {
     flex: 0 1 auto;
     flex-wrap: wrap;
     min-width: 0;

@@ -124,10 +124,24 @@ interface SignedClaim {
 export interface GiverSessionOptions {
   /** Time to wait for relays before showing 'offline'. */
   eoseTimeoutMs?: number
-  /** Delay between reconnection attempts while offline, and the longest wait between retries of unsent claims. */
+  /** Delay between reconnection attempts while offline. Retries of unsent claims never wait longer than this. */
   retryMs?: number
-  /** The first retry of an unsent claim; each later one waits twice as long, up to `retryMs`. */
+  /** The first retry of an unsent claim; each later one waits twice as long, up to `CLAIM_RETRY_MAX_MS` (or `retryMs`, if that is shorter). */
   firstRetryMs?: number
+}
+
+/**
+ * The longest wait between retries of a claim no relay has accepted. The person is looking at a
+ * gift that says "Not sent yet", so the wait after the relays come back is kept short.
+ */
+const CLAIM_RETRY_MAX_MS = 5000
+
+/**
+ * How long to wait before retry number `attempt` (from 0) of an unsent claim: `firstMs`, doubling
+ * each time, and never longer than `CLAIM_RETRY_MAX_MS` or `maxMs`.
+ */
+export function claimRetryDelay(attempt: number, firstMs: number, maxMs: number): number {
+  return Math.min(maxMs, CLAIM_RETRY_MAX_MS, firstMs * 2 ** attempt)
 }
 
 /** Giver filter: owner events and all claims for the topic (PROTOCOL.md section 7). */
@@ -300,12 +314,12 @@ export class GiverListSession {
   /**
    * While some of my claims have not reached a relay, retries them for as long as the list is
    * open (in addition to the retry on reconnecting): soon at first, since a sync server that
-   * blinked is usually back within seconds, then every `retryMs`.
+   * blinked is usually back within seconds, then every `CLAIM_RETRY_MAX_MS`.
    */
   private scheduleRetry(): void {
     if (this.retryScheduled || this.stopped) return
     this.retryScheduled = true
-    const delay = Math.min(this.retryMs, this.firstRetryMs * 2 ** this.retryAttempt)
+    const delay = claimRetryDelay(this.retryAttempt, this.firstRetryMs, this.retryMs)
     this.retryAttempt++
     this.later(delay, () => {
       this.retryScheduled = false
@@ -646,10 +660,13 @@ export class GiverListSession {
 
   /** Pledge `amount` minor units in the item currency (FR-20). */
   async pledge(itemId: string, amount: number, onLocal?: OnLocalClaim): Promise<ClaimActionResult> {
-    const { item } = this.liveItem(itemId)
+    const { item, state } = this.liveItem(itemId)
     if (!item.allowContributions) throw new HippoError('contributions-disabled', 'this item does not accept contributions')
     if (!item.price) throw new HippoError('contributions-disabled', 'this item has no price to contribute towards')
     this.checkAmount(amount)
+    // Nothing is needed any more (someone is getting it, or it is paid for): a new pledge would
+    // only be surplus. Two pledges that cross on the way can still add up to more than the price.
+    if (state.remainingAmount === 0) throw new HippoError('item-unavailable', 'this item is already fully covered')
     return this.publishClaim(this.newClaim(itemId, { kind: 'pledge', amount: { amount, currency: item.price.currency } }), onLocal)
   }
 

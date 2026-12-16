@@ -160,6 +160,28 @@ describe('the list name that travels from its row to the page title', () => {
     expect(document.documentElement.dataset.navDir).toBeUndefined()
   })
 
+  it('tells the stylesheet how much taller the row line is for its letters than the title line, and forgets it after', async () => {
+    await fromLists()
+    const s = stage([{ id: 'abc', name: 'Birthday' }], 'Birthday')
+    const sized = (el: HTMLElement, fontSize: number, height: number) => {
+      el.style.fontSize = `${fontSize}px`
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({ height, width: 100, top: 0, left: 0, right: 100, bottom: height, x: 0, y: 0, toJSON: () => ({}) })
+    }
+    // Row: 17px letters on a 25.5px line (1.5). Title: 32px letters on a 36px line (1.125).
+    sized(s.rowTitle(0), 17, 25.5)
+    sized(s.title!, 32, 36)
+    const scale = () => document.documentElement.style.getPropertyValue('--object-old-scale')
+    s.tap(0)
+    navigate('/list/abc')
+    expect(scale()).toBe('')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(scale()).toBe('1.333')
+    await settle()
+    await settle()
+    expect(scale()).toBe('')
+  })
+
   it('gives the name to no title when the page shows another text', async () => {
     await fromLists()
     const s = stage([{ id: 'abc', name: 'Birthday' }], 'List')

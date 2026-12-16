@@ -87,7 +87,9 @@ function renderSheet(session: GiverListSession, request: SheetRequest = { mode: 
   )
   const submit = () => userEvent.click(screen.getByRole('button', { name: "I'll get this" }))
   const messages = () => notify.mock.calls.map((c) => c[0] as string)
-  return { notify, onClose, submit, messages }
+  /** The messages shown in a toast: without those that are only said to screen readers. */
+  const shown = () => notify.mock.calls.filter((c) => !(c[1] as { quiet?: boolean } | undefined)?.quiet).map((c) => c[0] as string)
+  return { notify, onClose, submit, messages, shown }
 }
 
 const deferred = <T,>() => {
@@ -107,6 +109,8 @@ describe('ClaimSheet: what the giver is told', () => {
     await h.submit()
     await waitFor(() => expect(h.onClose).toHaveBeenCalledWith(true))
     expect(h.messages()).toEqual([OK])
+    // The card shows the gift as the sheet leaves, so the plain success is only said, not shown.
+    expect(h.shown()).toEqual([])
     expect(haptic).toHaveBeenCalledOnce()
     answer.resolve(result(true))
     await answer.promise
@@ -124,6 +128,8 @@ describe('ClaimSheet: what the giver is told', () => {
     await h.submit()
     await waitFor(() => expect(h.messages()).toHaveLength(2))
     expect(h.messages()).toEqual([OK, 'Someone else got there first, so yours does not count. You can take it back.'])
+    // What the card cannot say is shown.
+    expect(h.shown()).toEqual(['Someone else got there first, so yours does not count. You can take it back.'])
   })
 
   it('someone else got it first: the sheet closes and says so, with no error left in a form', async () => {
@@ -178,6 +184,8 @@ describe('ClaimSheet: what the giver is told', () => {
     await waitFor(() => expect(h.onClose).toHaveBeenCalledWith(true))
     await new Promise((r) => setTimeout(r, 0))
     expect(h.messages()).toEqual([`${OK} Saved on this device and sent when you are back online.`])
+    // It says more than the card does, so it is shown.
+    expect(h.shown()).toEqual(h.messages())
     // No tap for a gift other devices cannot count yet.
     expect(haptic).not.toHaveBeenCalled()
     fake.setPending([])
@@ -203,6 +211,37 @@ describe('ClaimSheet: what the giver is told', () => {
   })
 })
 
+describe('ClaimSheet: covering the rest', () => {
+  const bike: ItemPayload = { ...item, title: 'Bike', allowContributions: true, price: { amount: 20000, currency: 'USD' } }
+  const pledged = (amount: number) =>
+    resolveItemState(bike, [{ eventId: 'e'.repeat(64), pubkey: 'b'.repeat(64), eventCreatedAt: Math.floor(T / 1000), payload: { v: 1, id: 'd'.repeat(32), itemId: bike.id, kind: 'pledge', status: 'reserved', amount: { amount, currency: 'USD' }, createdAt: T, updatedAt: T } }])
+  const cover = (now: GiverItemView) => {
+    const fake = fakeSession(() => Promise.resolve(result(true)), { items: [now] })
+    const coverTheRest = vi.fn(async (_id: string, onLocal: OnLocalClaim) => {
+      onLocal({ claim, outcome: { kind: 'counted' } })
+      return result(true)
+    })
+    Object.assign(fake.session, { coverTheRest })
+    return renderSheet(fake.session, { mode: 'cover', view: { item: bike, state: pledged(5000) } })
+  }
+
+  it('the rest is what the sheet showed: the card shows it covered, so the words are only said', async () => {
+    const h = cover({ item: bike, state: pledged(5000) })
+    expect(screen.getByText('You will cover the remaining $150.00.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Cover the rest' }))
+    await waitFor(() => expect(h.onClose).toHaveBeenCalledWith(true))
+    expect(h.messages()).toEqual(['Bike is now covered.'])
+    expect(h.shown()).toEqual([])
+  })
+
+  it('someone chipped in while the sheet was open: the message names the amount covered in the end, and it is shown', async () => {
+    const h = cover({ item: bike, state: pledged(12000) })
+    await userEvent.click(screen.getByRole('button', { name: 'Cover the rest' }))
+    await waitFor(() => expect(h.onClose).toHaveBeenCalledWith(true))
+    expect(h.shown()).toEqual(['You are covering the last $80.00 of Bike.'])
+  })
+})
+
 describe('ClaimSheet: taking a gift back', () => {
   it('says what happens in one tense in the sheet and in the message', async () => {
     const withdraw = vi.fn(async (_id: string, onLocal: OnLocalClaim) => {
@@ -220,6 +259,7 @@ describe('ClaimSheet: taking a gift back', () => {
     )
     expect(screen.getByText('Desk lamp. Others will see it as open again.')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Take it back' }))
-    await waitFor(() => expect(notify).toHaveBeenCalledWith('Taken back. Others will see it as open again.'))
+    // Nothing on a card shows a gift taken back, so this one is a toast.
+    await waitFor(() => expect(notify).toHaveBeenCalledWith('Taken back. Others will see it as open again.', { quiet: false }))
   })
 })

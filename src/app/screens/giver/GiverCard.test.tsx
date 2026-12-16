@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { resolveItemState, type ClaimPayload, type GiverListView, type ItemPayload, type ResolveClaim } from '../../../core/index.ts'
 import { GiverItemCard } from './GiverItemCard.tsx'
 import { GiverRemovedSection } from './GiverScreen.tsx'
@@ -23,9 +23,9 @@ function claim(pubkey: string, c: Partial<ClaimPayload>, at = T): ResolveClaim {
   }
 }
 
-function renderCard(it: ItemPayload, claims: ResolveClaim[] = []) {
+function renderCard(it: ItemPayload, claims: ResolveClaim[] = [], pendingClaimIds: string[] = []) {
   const view = { item: it, state: resolveItemState(it, claims, { myPubkey: ME }) }
-  render(<GiverItemCard view={view} pendingClaimIds={[]} onRequest={() => undefined} onMarkPurchased={() => undefined} />)
+  render(<GiverItemCard view={view} pendingClaimIds={pendingClaimIds} onRequest={() => undefined} onMarkPurchased={() => undefined} />)
   return screen.getByRole('article', { name: it.title })
 }
 
@@ -95,6 +95,43 @@ describe('giver wish card states', () => {
     expect(within(card).queryByRole('button', { name: "I'll get this" })).toBeNull()
     expect(within(card).getByRole('button', { name: 'Change' })).toBeInTheDocument()
     expect(within(card).getByRole('button', { name: 'Take back' })).toBeInTheDocument()
+  })
+})
+
+describe('giver wish card: my own gift', () => {
+  it('my pledge on a wish still open: money words, and one way to change the amount', () => {
+    const card = renderCard(item({ ...priced, allowContributions: true }), [claim(ME, { kind: 'pledge', amount: { amount: 5000, currency: 'USD' } })])
+    // "Change" changes my amount; a second "Chip in" beside it would start a pledge I already have.
+    expect(within(card).queryByRole('button', { name: 'Chip in' })).toBeNull()
+    expect(within(card).getByRole('button', { name: 'Cover the rest' })).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: 'Mark paid' })).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: 'Mark bought' })).toBeNull()
+    expect(within(card).getByRole('button', { name: 'Change' })).toBeInTheDocument()
+  })
+
+  it('a pledge marked paid offers "Not paid yet"', () => {
+    const card = renderCard(item({ ...priced, allowContributions: true }), [claim(ME, { kind: 'pledge', status: 'purchased', amount: { amount: 5000, currency: 'USD' } })])
+    expect(within(card).getByRole('button', { name: 'Not paid yet' })).toBeInTheDocument()
+    expect(within(card).getByText('You chipped in $50.00 (paid)')).toBeInTheDocument()
+  })
+
+  it('one of several wanted: the line says "1 of these", the same form as any other number', () => {
+    const card = renderCard(item({ quantity: 3 }), [claim(ME, { quantity: 1 })])
+    expect(within(card).getByText('You are getting 1 of these')).toBeInTheDocument()
+  })
+
+  it('a gift not sent yet says so in one place and one form, with or without a line of words', () => {
+    // The pill says whose it is, so the line has no words of its own: the label still shows.
+    const c = claim(ME, { quantity: 1 })
+    const single = renderCard(item(), [c], [c.payload.id])
+    expect(within(single).getAllByText('Not sent yet')).toHaveLength(1)
+    expect(within(single).getByText('Not sent yet')).toHaveClass('giver-line__pending')
+    cleanup()
+    const d = claim(ME, { quantity: 2 })
+    const several = renderCard(item({ quantity: 3 }), [d], [d.payload.id])
+    expect(within(several).getByText('You are getting 2 of these')).toBeInTheDocument()
+    expect(within(several).getAllByText('Not sent yet')).toHaveLength(1)
+    expect(within(several).getByText('Not sent yet')).toHaveClass('giver-line__pending')
   })
 })
 

@@ -92,9 +92,24 @@
   max-width: 100%;
   margin-block-start: var(--sp-1);
 }
-/* The check that confirms a gift is mine, in the colour of things done. */
+/* The check that confirms a gift is mine, in the colour of things done. It keeps its size; a
+   label too long for the line gives way instead (StatusPill ends it in an ellipsis). */
 .giver-item__check {
+  flex: none;
   color: var(--success);
+}
+.giver-item__status > .status-pill {
+  min-width: 0;
+}
+/* Narrow phones: a little less padding and gap, so the check and "You're getting this" fit on
+   the line beside the picture. */
+@media (max-width: 359px) {
+  .giver-item {
+    padding: var(--sp-5);
+  }
+  .giver-item__head {
+    column-gap: var(--sp-3);
+  }
 }
 
 .giver-item__line,
@@ -141,6 +156,11 @@
   flex: 1 1 10rem;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+/* A gift of mine that has not reached the sync servers: said under its line, quietly. */
+.giver-line__pending {
+  display: block;
+  color: var(--text-2);
 }
 .giver-line--mine {
   color: var(--text);
@@ -215,19 +235,42 @@
   flex: none;
 }
 
-/* Gifts waiting for the sync servers: one quiet line. Empty, it stays in place as a live region
-   but takes no room (out of the flow, so the stack's gap is not doubled). */
-.giver-sending:empty {
-  position: absolute;
+/* Gifts waiting for the sync servers: one quiet line that floats above the bottom edge of the
+   window, in the room the toast leaves under itself. It is outside the page, so the wishes never
+   move when it comes or goes, and it takes no presses. Empty, the live region is still there. */
+.giver-sending {
+  position: fixed;
+  inset-inline: 0;
+  inset-block-end: calc(var(--sp-4) + var(--inset-bottom));
+  z-index: 40;
+  display: flex;
+  justify-content: center;
+  margin: 0;
+  padding-inline: var(--sp-4);
+  pointer-events: none;
 }
 .giver-sending__line {
-  display: flex;
+  display: inline-flex;
   gap: var(--sp-2);
-  align-items: flex-start;
+  align-items: center;
+  max-width: min(100%, 420px);
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  box-shadow:
+    var(--shadow-nav),
+    inset 0 0 0 1px var(--hairline);
+  color: var(--text-2);
+  font-size: var(--fs-secondary);
+  line-height: var(--lh-secondary);
 }
 .giver-sending__line svg {
   flex: none;
-  margin-block-start: var(--sp-1);
+}
+@media (forced-colors: active) {
+  .giver-sending__line {
+    border: 1px solid CanvasText;
+  }
 }
 
 /* Footer: one fact and one quiet action. */

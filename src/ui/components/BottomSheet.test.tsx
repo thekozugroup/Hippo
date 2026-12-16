@@ -55,6 +55,48 @@ describe('BottomSheet', () => {
     expect(screen.getByRole('textbox', { name: 'Your name' })).toHaveFocus()
   })
 
+  describe('where focus lands on opening', () => {
+    /** The sheet with a plain button first, or a text field first, opened by a control held as pressed or as reached by keyboard. */
+    function open(first: 'button' | 'field', how: 'press' | 'keyboard') {
+      function Sheet() {
+        const [on, setOn] = useState(false)
+        return (
+          <>
+            <button type="button" onClick={() => setOn(true)}>
+              Open
+            </button>
+            <BottomSheet open={on} title="Take it back" onClose={() => setOn(false)}>
+              {first === 'field' ? <input aria-label="Amount" /> : null}
+              <button type="button">Confirm</button>
+            </BottomSheet>
+          </>
+        )
+      }
+      render(<Sheet />)
+      const opener = screen.getByRole('button', { name: 'Open' })
+      const matches = opener.matches.bind(opener)
+      // A pressed control holds focus without a focus ring; one reached by keyboard has the ring.
+      vi.spyOn(opener, 'matches').mockImplementation((selector: string) => (selector === ':focus-visible' ? how === 'keyboard' : matches(selector)))
+      opener.focus()
+      fireEvent.click(opener)
+    }
+
+    it('opened by a press: the title takes focus, so no ring points at a button nobody chose', () => {
+      open('button', 'press')
+      expect(screen.getByRole('heading', { name: 'Take it back' })).toHaveFocus()
+    })
+
+    it('opened from the keyboard: the first control takes focus', () => {
+      open('button', 'keyboard')
+      expect(screen.getByRole('button', { name: 'Confirm' })).toHaveFocus()
+    })
+
+    it('a text field takes focus either way, so typing can start', () => {
+      open('field', 'press')
+      expect(screen.getByRole('textbox', { name: 'Amount' })).toHaveFocus()
+    })
+  })
+
   it('closes with the close button and returns focus to the trigger', async () => {
     const onClose = vi.fn()
     render(<Harness onClose={onClose} />)

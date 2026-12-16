@@ -97,6 +97,13 @@ const titles = new Map<string, string>()
 /** The elements that carry the shared name now. A name may be on one element at a time, or the browser drops the transition. */
 const named = new Set<HTMLElement>()
 
+/** How much line there is per letter height: an element's height over its font size (single line). */
+function lineShare(el: HTMLElement): number {
+  const size = parseFloat(getComputedStyle(el).fontSize)
+  const height = el.getBoundingClientRect().height
+  return size > 0 && height > 0 ? height / size : 0
+}
+
 function giveName(el: HTMLElement): void {
   el.style.setProperty('view-transition-name', OBJECT)
   named.add(el)
@@ -181,6 +188,7 @@ function commit(): void {
 
 /** No transition is on its way any more: the direction it was styled by goes too. */
 function clearDirection(): void {
+  document.documentElement.style.removeProperty('--object-old-scale')
   delete document.documentElement.dataset.navObject
   delete document.documentElement.dataset.navDir
   delete document.documentElement.dataset.navScrolled
@@ -221,6 +229,9 @@ function render(shownBefore: string, to: string, dir: NavDirection): void {
   delete root.dataset.navObject
   const objectFrom = objectSource(to, dir)
   let objectTo: HTMLElement | null = null
+  // Measured while the row is still on screen, for the size of its image (below).
+  const fromShare = objectFrom ? lineShare(objectFrom) : 0
+  root.style.removeProperty('--object-old-scale')
   if (objectFrom) giveName(objectFrom)
 
   let updated = false
@@ -239,6 +250,10 @@ function render(shownBefore: string, to: string, dir: NavDirection): void {
       if (title && title.textContent === objectFrom.textContent) {
         giveName(title)
         objectTo = title
+        // The two images are scaled to one height. The row's line is taller for its letters than
+        // the title's, so its image is enlarged by that ratio and the letters match (motion.css).
+        const toShare = lineShare(title)
+        if (fromShare > 0 && toShare > 0) root.style.setProperty('--object-old-scale', String(Math.round((fromShare / toShare) * 1000) / 1000))
         // The page's content waits a moment, so the name is clear of it before it appears (motion.css).
         root.dataset.navObject = ''
       }

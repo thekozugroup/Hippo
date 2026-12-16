@@ -192,7 +192,7 @@ test('a giver sets a nickname, claims one item and pledges on another', async ({
   await card(page, 'Espresso machine').getByText('You chipped in $50.00').waitFor()
   // Once a pledge exists, a full claim becomes "Cover the rest" (PRD 4.6).
   await card(page, 'Espresso machine').getByRole('button', { name: 'Cover the rest' }).waitFor()
-  await page.waitForFunction(() => !document.body.textContent?.includes('not sent yet'))
+  await page.waitForFunction(() => !/not sent yet/i.test(document.body.textContent ?? ''))
   assertNoProblems(giver.problems)
 })
 

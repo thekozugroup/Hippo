@@ -66,8 +66,12 @@ export interface ClaimFeedbackOptions {
   offline?: string
   /** Said when an error comes after the first message, if there is something true to say (else nothing). */
   afterError?: string
-  /** Shows the first message; the caller closes its sheet or ends its busy state here. `counted`: other devices count it. */
-  first: (message: string, counted: boolean) => void
+  /**
+   * Shows the first message; the caller closes its sheet or ends its busy state here. `counted`:
+   * other devices count it. `plain`: the message is the success and nothing else, so a caller
+   * whose card already shows the result only says it to screen readers.
+   */
+  first: (message: string, counted: boolean, plain: boolean) => void
   /** Every later message. */
   notify: (message: string) => void
   sent: SentWatch
@@ -97,7 +101,7 @@ export function claimFeedback({ ok, offline, afterError, first, notify, sent, on
   const ids: string[] = []
   const say = (message: string, meaning: string, counted: boolean) => {
     told = meaning
-    first(message, counted)
+    first(message, counted, message === ok)
   }
   return {
     local: ({ claim, outcome }) => {

@@ -99,6 +99,9 @@ describe('shared lists end to end (MemoryTransport)', () => {
     await expect(ann.session.claim(bike.id)).rejects.toSatisfy((e: unknown) => isHippoError(e, 'invalid-input'))
     await ann.session.coverTheRest(bike.id)
     await waitFor(() => itemView(ben.session, bike.id).state.status === 'funded')
+    // Nothing is needed any more: a new pledge on the bike, or on the scarf Ann is getting, is refused.
+    await expect(ben.session.pledge(bike.id, 500)).rejects.toSatisfy((e: unknown) => isHippoError(e, 'item-unavailable'))
+    await expect(ann.session.coverTheRest(bike.id)).rejects.toSatisfy((e: unknown) => isHippoError(e, 'item-unavailable'))
 
     // Owner side: every read was restricted to the owner's key and no claim reached its cache.
     await syncList(owner, list.id)

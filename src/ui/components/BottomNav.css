@@ -48,6 +48,8 @@
 .bottom-nav__item.is-active {
   flex-grow: 1;
   color: var(--ink-on-white);
+  /* Lets the label know how much room it has (below). */
+  container-type: inline-size;
 }
 
 /* The circle: a quiet disc, with a white one fading in behind the icon when active. It never
@@ -125,6 +127,15 @@
 /* While the items resize the label just clips; the ellipsis is for a label that does not fit at rest. */
 .bottom-nav[data-switching] .bottom-nav__text {
   text-overflow: clip;
+}
+
+/* Large text on a narrow screen: the room after the icon no longer holds a word. A cut label
+   ("Wis…") says less than none, so the active destination shows by its white circle alone; the
+   label stays its accessible name, and the page title says where you are. */
+@container (max-width: calc(48px + 4.5em)) {
+  .bottom-nav:not([data-switching]) .bottom-nav__item.is-active .bottom-nav__label {
+    opacity: 0;
+  }
 }
 
 /* Narrow phones: tighter spacing, so all four destinations and the label fit in 320px. */

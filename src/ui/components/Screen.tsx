@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type FocusEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type FocusEvent, type ReactNode } from 'react'
 import { cx } from '../cx.ts'
 import { HeroBackground } from './HeroBackground.tsx'
 import { Sheet } from './Sheet.tsx'
@@ -29,6 +29,9 @@ export interface ScreenProps extends Omit<ComponentPropsWithRef<'div'>, 'childre
 
 /** The hero stays put only while it leaves this share of the window's height to the sheet. */
 const PIN_MAX_SHARE = 0.7
+
+/** How far the page must scroll (px) before the floating action reacts: a finger resting on the screen is not a scroll. */
+const FAB_SCROLL_MIN = 8
 
 /**
  * Whether the hero may stay put while the page scrolls: only while it fits in the window with room
@@ -106,6 +109,28 @@ export function Screen({
     root.dataset.fab = ''
     return () => {
       delete root.dataset.fab
+    }
+  }, [floating])
+  // While the page scrolls down, the floating action steps aside, so it is never on a row that is
+  // being read. It is back on the way up, at the top, and at the end of the page, where the last
+  // row is clear of it (Screen.css).
+  useEffect(() => {
+    if (!floating) return
+    const root = document.documentElement
+    let last = window.scrollY
+    const onScroll = () => {
+      const y = window.scrollY
+      const moved = y - last
+      if (Math.abs(moved) < FAB_SCROLL_MIN) return
+      last = y
+      const atEnd = y + window.innerHeight >= root.scrollHeight - FAB_SCROLL_MIN
+      if (moved > 0 && y > 0 && !atEnd) root.dataset.fabAway = ''
+      else delete root.dataset.fabAway
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      delete root.dataset.fabAway
     }
   }, [floating])
   return (

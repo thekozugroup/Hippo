@@ -45,7 +45,6 @@ export function WishlistScreen() {
   const [manage, setManage] = useState<boolean | null>(null)
   const [viewSheet, setViewSheet] = useState<boolean | null>(null)
   const viewButton = useRef<HTMLButtonElement>(null)
-  const chipRow = useRef<HTMLDivElement>(null)
   // Categories opened from inside "Sort and filter": that sheet is gone when they close, so focus goes to its control.
   const manageFromView = useRef(false)
   useEffect(() => {
@@ -73,6 +72,15 @@ export function WishlistScreen() {
   })
   const catName = new Map((categories ?? []).map((c) => [c.id, c.emoji ? `${c.emoji} ${c.name}` : c.name]))
   const filtered = validCategory !== undefined || importance !== undefined
+  // Why nothing shows, in terms of the filters that are on.
+  const noMatch =
+    validCategory !== undefined && importance !== undefined
+      ? 'No wishes fit both filters.'
+      : validCategory !== undefined
+        ? `No wishes in ${catName.get(validCategory) ?? 'this category'}.`
+        : importance !== undefined
+          ? `No wishes marked “${IMPORTANCE_LABEL[importance]}”.`
+          : undefined
   // The view choices that differ from the screen as it opens. Each shows as a chip that takes it off
   // again, and their number shows on the one control that holds them.
   const choices: Array<{ key: string; label: string; off: string; clear: () => void }> = []
@@ -80,11 +88,6 @@ export function WishlistScreen() {
   if (importance) choices.push({ key: 'importance', label: IMPORTANCE_LABEL[importance], off: `Remove filter: ${IMPORTANCE_LABEL[importance]}`, clear: () => setImportance(undefined) })
   if (sort !== 'importance') choices.push({ key: 'sort', label: SORT_LABEL[sort], off: `Remove sort: ${SORT_LABEL[sort]}`, clear: () => setSort('importance') })
   const viewChanges = choices.length
-  // A chip that comes or goes moves the others: the row starts from its beginning again, with its gutter.
-  const choiceKeys = choices.map((c) => c.key).join(' ')
-  useEffect(() => {
-    if (chipRow.current) chipRow.current.scrollLeft = 0
-  }, [choiceKeys])
 
   return (
     <AppScreen
@@ -104,27 +107,8 @@ export function WishlistScreen() {
     >
       {(allItems?.length ?? 0) > 0 ? (
       <section className="wishlist-bar" aria-label="Filter and sort">
-        <div className="app-chips" ref={chipRow}>
-          {/* A view choice made in the sheet shows here, and one tap takes it off again. */}
-          {choices.length > 0 ? (
-            <div className="wishlist-bar__group" role="group" aria-label="Sort and filters on">
-              {choices.map((c) => (
-                <Chip
-                  key={c.key}
-                  className="wishlist-choice"
-                  trailing={<X size={16} />}
-                  aria-label={c.off}
-                  onClick={() => {
-                    view(c.clear)
-                    // The chip is gone after this; focus stays on the control that holds the choice.
-                    viewButton.current?.focus()
-                  }}
-                >
-                  {c.label}
-                </Chip>
-              ))}
-            </div>
-          ) : null}
+        <div className="wishlist-bar__row">
+        <div className="app-chips">
           <div className="wishlist-bar__group" role="group" aria-label="Category">
             <Chip selected={validCategory === undefined} onClick={() => view(() => setCategoryId(undefined))}>
               All categories
@@ -152,6 +136,28 @@ export function WishlistScreen() {
             onClick={() => setViewSheet(true)}
           />
         </span>
+        </div>
+        {/* A view choice made in the sheet shows here, whole (the chips wrap), and one tap takes it
+            off again. The line is there only while a choice is on. */}
+        {choices.length > 0 ? (
+          <div className="wishlist-bar__choices" role="group" aria-label="Sort and filters on">
+            {choices.map((c) => (
+              <Chip
+                key={c.key}
+                className="wishlist-choice motion-enter"
+                trailing={<X size={16} />}
+                aria-label={c.off}
+                onClick={() => {
+                  view(c.clear)
+                  // The chip is gone after this; focus stays on the control that holds the choice.
+                  viewButton.current?.focus()
+                }}
+              >
+                {c.label}
+              </Chip>
+            ))}
+          </div>
+        ) : null}
       </section>
       ) : null}
 
@@ -168,17 +174,19 @@ export function WishlistScreen() {
           filtered ? (
             <EmptyState
               title={<TwoTone muted="No matches." bright="Try another filter." />}
-              description="Nothing fits both filters."
+              description={noMatch}
               action={
                 <Button
                   variant="secondary"
                   size="md"
-                  onClick={() =>
+                  onClick={() => {
                     view(() => {
                       setCategoryId(undefined)
                       setImportance(undefined)
                     })
-                  }
+                    // The button is gone after this; focus stays on the control that holds the filters.
+                    viewButton.current?.focus()
+                  }}
                 >
                   Clear filters
                 </Button>

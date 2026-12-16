@@ -163,8 +163,12 @@
 ::view-transition-new(hippo-object) {
   inline-size: auto;
   block-size: 100%;
+  /* Centred on the line, so the two images share a middle whatever their heights. */
+  inset-block-start: 50%;
+  translate: 0 -50%;
   mix-blend-mode: normal;
 }
+
 /* The row's dark letters stay whole while the name is over the sheet (the first third of the
    move). Then they give way to the title's light letters in one even cross-fade as the name comes
    onto the hero, so one of the two is always at least half there and the name is never lost. */
@@ -173,6 +177,24 @@
   animation-duration: calc(var(--dur-sheet) * 0.25);
   animation-delay: calc(var(--dur-sheet) * 0.3);
   animation-timing-function: linear;
+}
+/* A row's line is taller for its letters than a title's line. Both images are scaled to one
+   height, so the row's letters would be smaller than the title's and the cross-fade would show
+   two names. While the row's letters are still alone, its image grows by that ratio
+   (motionLocation.ts measures it): when the title's letters come in, both are one size. */
+::view-transition-old(hippo-object) {
+  transform-origin: left center;
+  animation:
+    vt-fade-out calc(var(--dur-sheet) * 0.25) linear calc(var(--dur-sheet) * 0.3) both,
+    vt-object-match calc(var(--dur-sheet) * 0.3) var(--ease-move) both;
+}
+:root:dir(rtl)::view-transition-old(hippo-object) {
+  transform-origin: right center;
+}
+@keyframes vt-object-match {
+  to {
+    scale: var(--object-old-scale, 1);
+  }
 }
 /* The page under the name waits a moment, so the name has left the sheet before text appears there. */
 :root[data-nav-object][data-nav-dir='forward']::view-transition-new(hippo-page) {

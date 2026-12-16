@@ -3,10 +3,14 @@
   flex-direction: column;
 }
 
+/* One line: picture, text, trailing value. When the text would get less than a few words' width
+   (large text on a narrow screen), the trailing value moves to a line of its own under the text,
+   so neither a title nor an amount is broken mid-word. */
 .list-row__inner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-4);
+  gap: var(--sp-1) var(--sp-4);
   width: 100%;
   min-height: 72px;
   padding-block: var(--sp-3);
@@ -45,7 +49,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
-  flex: 1;
+  flex: 1 1 4.5rem;
   min-width: 0;
 }
 
@@ -88,7 +92,10 @@
   flex: none;
   align-items: center;
   gap: var(--sp-2);
-  max-width: 45%;
+  /* At most 45% of the row beside the text; with large text, room for an amount in one piece. */
+  max-width: min(100%, max(45%, 8rem));
+  /* On a line of its own (see above) it keeps to the end side, where it sits otherwise. */
+  margin-inline-start: auto;
   font-size: var(--fs-body);
   font-weight: 500;
   letter-spacing: -0.02em;

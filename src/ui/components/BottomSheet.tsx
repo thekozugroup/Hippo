@@ -60,6 +60,21 @@ function canDrag(): boolean {
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+/** Fields a person types into. */
+const TEXT_ENTRY = 'textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"])'
+
+/**
+ * Whether the control that opened the sheet was pressed and not used from the keyboard: it holds
+ * focus without a focus ring. With no such control (or no way to tell) the keyboard is assumed.
+ */
+function openedByPress(opener: HTMLElement | null): boolean {
+  if (!opener || opener === document.body) return false
+  try {
+    return !opener.matches(':focus-visible')
+  } catch {
+    return false
+  }
+}
 
 /** Drops what a drag left on the dialog, at once (the dialog's own transition takes it from there). */
 function clearDrag(dialog: HTMLDialogElement) {
@@ -114,9 +129,14 @@ export function BottomSheet({ open, onClose, title, description, media, children
       returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       if (typeof dialog.showModal === 'function') dialog.showModal()
       else dialog.setAttribute('open', '')
-      // Land on the first control in the body, falling back to the close button.
+      // Land on the first control in the body, falling back to the close button. Opened by a
+      // press and not from the keyboard, a ring around that control would point at something the
+      // person did not do, so focus lands on the title; a text field still takes it (the caret
+      // belongs there, and typing can start).
       const body = dialog.querySelector<HTMLElement>('.bottom-sheet__body')
-      const target = body?.querySelector<HTMLElement>(FOCUSABLE) ?? dialog.querySelector<HTMLElement>(FOCUSABLE)
+      const first = body?.querySelector<HTMLElement>(FOCUSABLE) ?? dialog.querySelector<HTMLElement>(FOCUSABLE)
+      const title = dialog.querySelector<HTMLElement>('.bottom-sheet__title')
+      const target = openedByPress(returnTo.current) && title && !first?.matches(TEXT_ENTRY) ? title : first
       target?.focus()
     } else if (!open && dialog.open) {
       closedByProp.current = true
@@ -253,7 +273,7 @@ export function BottomSheet({ open, onClose, title, description, media, children
             </span>
           ) : null}
           <div className="bottom-sheet__heading">
-            <h2 className="bottom-sheet__title" id={titleId}>
+            <h2 className="bottom-sheet__title" id={titleId} tabIndex={-1}>
               {title}
             </h2>
             {description ? (

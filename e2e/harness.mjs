@@ -60,12 +60,11 @@ export function animationsDone(page) {
     // Still playing: one that has finished but keeps its last frame (fill forwards) stays listed.
     const live = () =>
       document.getAnimations().filter((a) => a.timeline === document.timeline && a.playState === 'running' && a.effect?.getComputedTiming().iterations !== Infinity)
-    for (let quiet = 0, rounds = 0; quiet < 2 && rounds < 300; rounds++) {
-      const now = live()
-      if (now.length > 0) {
-        quiet = 0
-        await Promise.all(now.map((a) => a.finished.catch(() => undefined)))
-      } else quiet++
+    // Looked at once a frame, and not awaited through `finished`: an animation whose element is
+    // taken out of the page while it plays (a skeleton fading in as its content arrives) leaves
+    // the list, but its `finished` promise never settles, and a wait on it would never end.
+    for (let quiet = 0, rounds = 0; quiet < 2 && rounds < 1200; rounds++) {
+      quiet = live().length > 0 ? 0 : quiet + 1
       await frame()
     }
   })

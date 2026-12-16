@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testClock, testDevice, waitFor, type TestDevice } from '../testing/fixtures.ts'
 import { MemoryNetwork } from '../transport/memory.ts'
 import type { NostrEvent } from '../transport/types.ts'
-import { addGuestListFromLink, openGuestList, type GiverListSession, type GiverSessionOptions } from './giver-lists.ts'
+import { addGuestListFromLink, claimRetryDelay, openGuestList, type GiverListSession, type GiverSessionOptions } from './giver-lists.ts'
 import { buildShareLink, createSharedList, publishList } from './owner-lists.ts'
 import { createItem } from './wishlist.ts'
 
@@ -68,6 +68,22 @@ describe('GiverListSession: retrying unsent claims', () => {
     const sends = publish.mock.calls.length
     expect(sends).toBeGreaterThanOrEqual(3)
     expect(sends).toBeLessThanOrEqual(6)
+  })
+
+  it('waits 2 and 4 seconds, then 5 seconds every time: a gift that says "Not sent yet" is never left for long', () => {
+    // The app's settings: the first retry after 2 s, reconnecting every 15 s.
+    expect([0, 1, 2, 3, 10, 40].map((n) => claimRetryDelay(n, 2000, 15_000))).toEqual([2000, 4000, 5000, 5000, 5000, 5000])
+    // A shorter limit from the caller is kept.
+    expect([0, 1, 2].map((n) => claimRetryDelay(n, 2000, 3000))).toEqual([2000, 3000, 3000])
+  })
+
+  it('keeps retrying at a steady pace once the wait has reached its limit', async () => {
+    const { device, session, itemId } = await setup({ retryMs: 60, firstRetryMs: 30 })
+    const { publish } = relaysDown(device)
+    await session.claim(itemId, 1)
+    // Retries after 30 ms, then every 60 ms: about ten in 600 ms. Doubling without a limit would give four.
+    await new Promise((r) => setTimeout(r, 600))
+    expect(publish.mock.calls.length).toBeGreaterThanOrEqual(7)
   })
 
   it('sends what waits at once when the browser is back online', async () => {

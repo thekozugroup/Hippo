@@ -137,16 +137,31 @@
 }
 
 /* The main action floats above the navigation: in thumb reach while the page scrolls (the hero's
-   own actions are behind the sheet by then). It sits at the inline start, over the column that
-   holds the rows' pictures, so it never covers a title or a price. */
+   own actions are behind the sheet by then). It sits at the inline end, where a thumb rests and
+   where people look for it. That is over the rows' trailing values, so while the page scrolls
+   down (someone is reading the rows) it steps aside (Screen.tsx sets data-fab-away); it is back on
+   the way up, at the top, and at the end of the page, where the last row scrolls clear of it. */
 .screen__fab {
   --nav-h: calc(var(--h-md) + 2 * var(--sp-2));
   position: absolute;
-  inset-inline-start: var(--gutter, var(--sp-4));
+  inset-inline-end: var(--gutter, var(--sp-4));
   inset-block-end: calc(var(--sp-3) + var(--inset-bottom) + var(--nav-h) + var(--sp-3));
+  transition:
+    opacity var(--dur) var(--ease),
+    transform var(--dur) var(--ease-sheet);
 }
 .screen__fab > * {
   pointer-events: auto;
+}
+/* Aside: faded and a little lower, and it takes no presses. Keyboard focus brings it back. */
+html[data-fab-away] .screen__fab:not(:has(:focus-visible)) {
+  opacity: 0;
+  transform: translateY(var(--sp-3));
+  transition-duration: var(--dur-exit);
+  transition-timing-function: var(--ease-in);
+}
+html[data-fab-away] .screen__fab:not(:has(:focus-visible)) > * {
+  pointer-events: none;
 }
 
 .screen--has-nav .screen__sheet {

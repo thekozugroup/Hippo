@@ -81,8 +81,11 @@
   .chip {
     border: 1px solid ButtonText;
   }
+  /* Forced colours drop box-shadow, so the chosen chip is marked by a thicker border in the
+     highlight colour (the padding gives the two extra pixels back, so no chip changes size). */
   .chip.is-selected {
-    box-shadow: inset 0 0 0 3px Highlight;
+    border: 3px solid Highlight;
+    padding-inline: calc(var(--sp-4) - 2px);
     font-weight: 700;
   }
 }

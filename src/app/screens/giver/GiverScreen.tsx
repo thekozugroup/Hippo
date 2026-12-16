@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { CalendarPlus, CloudOff, Copy, LockKeyhole, RefreshCw, Share2, UserRound, X } from 'lucide-react'
+import { createPortal } from 'react-dom'
 import { useLocation } from 'wouter'
-import { BottomSheet, Button, Chip, EmptyState, IconButton, LinkButton, SectionHeader, Skeleton, StatusPill, TwoTone } from '../../../ui/index.ts'
+import { BottomSheet, Button, Chip, EmptyState, IconButton, IconSwap, LabelSwap, LinkButton, SectionHeader, Skeleton, StatusPill, SuccessCheck, TwoTone } from '../../../ui/index.ts'
 import {
   buildGuestShareLink,
   extractSharePayload,
@@ -26,11 +27,13 @@ import { SiteReachNote } from '../../lib/SiteReach.tsx'
 import { canShareSheet, isNativeApp, shareSheet } from '../../native/index.ts'
 import { canAddToCalendar, downloadCalendarEvent } from '../../lib/calendar.ts'
 import { formatEventWhen, plural, possessive } from '../../lib/format.ts'
+import { useCopied } from '../../lib/copied.ts'
 import { ClaimSheet, type SheetRequest } from './ClaimSheet.tsx'
 import { GiverItemCard, MyGiftLine } from './GiverItemCard.tsx'
 import { describeRow, itemHeadingId, orderHighlights, OWNER_HIDDEN_NOTE, requestItemId, todayIso } from './giverText.ts'
 import { useSentWatch } from './claimFeedback.ts'
 import { useMarkPurchased } from './useMarkPurchased.ts'
+import { useClaimNow } from './useClaimNow.ts'
 import { offersOpenInApp } from '../../pwa/open-in-app.ts'
 import { OpenInAppLink } from '../../pwa/OpenInAppLink.tsx'
 import { installGuideFor, readInstallEnv } from '../../pwa/guide.ts'
@@ -95,10 +98,11 @@ const LATE_SEND_MS = 2000
 /**
  * A quiet line while some of my gifts have waited a while for the sync servers (the cards say
  * which, "Not sent yet"). It is one polite live region that stays in place, so it is announced
- * when it appears, once, and not for every gift.
+ * when it appears, once, and not for every gift. It floats above the bottom edge of the window
+ * (outside the page, so nothing on the page moves when it comes or goes), under the toast.
  */
 export function SendingNote({ waiting }: { waiting: boolean }) {
-  const online = useBrowserOnline()
+  const browserOnline = useBrowserOnline()
   const [late, setLate] = useState(false)
   if (!waiting && late) setLate(false)
   useEffect(() => {
@@ -106,15 +110,25 @@ export function SendingNote({ waiting }: { waiting: boolean }) {
     const t = setTimeout(() => setLate(true), LATE_SEND_MS)
     return () => clearTimeout(t)
   }, [waiting])
-  return (
-    <p className="app-note giver-sending" role="status">
+  // Going offline is said at once. Coming back is not: the gifts are sent in that moment, and
+  // "not sent yet" is only said if they have still not gone out after the same wait as above.
+  const [online, setOnline] = useState(browserOnline)
+  if (!browserOnline && online) setOnline(false)
+  useEffect(() => {
+    if (!browserOnline || online) return
+    const t = setTimeout(() => setOnline(true), LATE_SEND_MS)
+    return () => clearTimeout(t)
+  }, [browserOnline, online])
+  return createPortal(
+    <p className="giver-sending" role="status">
       {waiting && late ? (
         <span className="giver-sending__line motion-enter">
           <CloudOff aria-hidden="true" size={16} />
-          {online ? 'Your gifts are not sent yet. Hippo keeps trying.' : 'You are offline. Your gifts are sent when you are back online.'}
+          <span>{online ? 'Your gifts are not sent yet. Hippo keeps trying.' : 'You are offline. Your gifts are sent when you are back online.'}</span>
         </span>
       ) : null}
-    </p>
+    </p>,
+    document.body,
   )
 }
 
@@ -243,6 +257,7 @@ function InviteOthers({ topic, listName, highlight, wishlist }: { topic: string;
   const core = useCore()
   const notify = useNotify()
   const canShare = canShareSheet()
+  const [copied, markCopied] = useCopied()
 
   const linkFor = async (): Promise<string | null> => {
     const guest = await getGuestList(core.db, topic)
@@ -257,7 +272,9 @@ function InviteOthers({ topic, listName, highlight, wishlist }: { topic: string;
       const link = await linkFor()
       if (!link) throw new Error('missing')
       await navigator.clipboard.writeText(link)
-      notify('Link copied. Send it to others who want to help.')
+      // The button turns into a check; the words are for screen readers.
+      markCopied()
+      notify('Link copied. Send it to others who want to help.', { quiet: true })
     } catch {
       notify('Copy did not work. Ask the sender to share it.')
     }
@@ -275,8 +292,8 @@ function InviteOthers({ topic, listName, highlight, wishlist }: { topic: string;
       <p className="app-note">{`Anyone with the link can see the ${wishlist && !highlight ? 'wishlist' : 'list'} and who is getting what.`}</p>
       <SiteReachNote what="the link" />
       <div className="app-row app-row--fill">
-        <Button variant="secondary" size="md" fullWidth icon={<Copy />} onClick={() => void copy()}>
-          Copy link
+        <Button variant="secondary" size="md" fullWidth icon={<IconSwap from={<Copy />} to={<SuccessCheck key={copied} />} swapped={copied > 0} />} onClick={() => void copy()}>
+          <LabelSwap from="Copy link" to="Copied" swapped={copied > 0} />
         </Button>
         {canShare ? (
           <Button variant="secondary" size="md" fullWidth icon={<Share2 />} onClick={() => void share()}>
@@ -363,6 +380,14 @@ function GiverList({
   const [forgetting, setForgetting] = useState(false)
   const sent = useSentWatch(session)
   const markPurchased = useMarkPurchased(session, sent)
+  // The button pressed is gone once the gift is mine (or someone else's), so focus goes to the wish.
+  const claimNow = useClaimNow(session, sent, focusItem)
+  // A sheet is for a choice: how many, how much, whether to take a gift back. Getting the only
+  // one left of a wish is no choice, so that press is the claim.
+  const open = (r: SheetRequest) => {
+    if (r.mode === 'claim' && r.view.state.remainingQuantity === 1) void claimNow(r.view)
+    else setRequest(r)
+  }
   const [showIntro, dismissIntro] = useGiverIntro()
   const place = useGiverPlace()
   // While a sheet covers the cards, they keep showing what was there; the change (dots filling,
@@ -526,7 +551,7 @@ function GiverList({
                   key={v.item.id}
                   view={v}
                   pendingClaimIds={cards.pendingClaimIds}
-                  onRequest={setRequest}
+                  onRequest={open}
                   onMarkPurchased={(row, p) => void markPurchased(row, p)}
                 />
               ))}

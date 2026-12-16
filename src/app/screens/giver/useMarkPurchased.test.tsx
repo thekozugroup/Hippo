@@ -45,12 +45,13 @@ describe('useMarkPurchased', () => {
     await act(async () => {
       await Promise.resolve()
     })
-    expect(notify.mock.calls).toEqual([['Marked as bought.']])
+    // The card's pill changes with the press, so the words are only said to screen readers.
+    expect(notify.mock.calls).toEqual([['Marked as bought.', { quiet: true }]])
     await act(async () => {
       answers.get('a')!.resolve(result('a'))
       await done
     })
-    expect(notify.mock.calls).toEqual([['Marked as bought.']])
+    expect(notify.mock.calls).toEqual([['Marked as bought.', { quiet: true }]])
   })
 
   it('a press made before the one before it is saved does nothing; after that the next press is taken', async () => {

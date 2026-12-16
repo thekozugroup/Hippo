@@ -3,7 +3,7 @@ import { BottomSheet, Button, Checkbox, MoneyField, TextField, Thumb } from '../
 import { isHippoError, LIMITS, type ClaimRow, type GiverItemView, type GiverListSession } from '../../../core/index.ts'
 import { useNotify } from '../../core/notify.ts'
 import { moneyInputValue, moneyText, parseMoneyInput, priceExample, safeUrl } from '../../lib/format.ts'
-import { actionErrorMessage, unavailableMessage } from './giverText.ts'
+import { actionErrorMessage, coveredMessage, unavailableMessage } from './giverText.ts'
 import { claimFeedback, type ClaimFeedback, type ClaimFeedbackOptions, type SentWatch } from './claimFeedback.ts'
 import { haptic } from '../../native/index.ts'
 
@@ -71,15 +71,19 @@ function Body({ request, session, sent, onDone }: { request: SheetRequest; sessi
   // What the giver is told, and when (claimFeedback.ts). The first message closes the sheet: the
   // action is saved and judged on this device, and sending goes on behind it, so nobody waits on
   // a slow sync server.
-  const feedback = (ok: string, more: Partial<Pick<ClaimFeedbackOptions, 'offline' | 'afterError'>> = {}): ClaimFeedback =>
+  // A gift marked or changed shows on its card as the sheet leaves (the pill, the line, the dots),
+  // so its plain success is only said to screen readers. Taking a gift back and a new name leave
+  // nothing on a card to see, and say what follows for others: those are shown.
+  const onCard = request.mode === 'claim' || request.mode === 'pledge' || request.mode === 'cover' || request.mode === 'edit'
+  const feedback = (ok: string, more: Partial<Pick<ClaimFeedbackOptions, 'offline' | 'afterError'>> = {}, news = false): ClaimFeedback =>
     claimFeedback({
       ok,
       ...more,
       notify,
       sent,
-      first: (message, counted) => {
+      first: (message, counted, plain) => {
         onDone(true)
-        notify(message)
+        notify(message, { quiet: onCard && plain && !news })
         if (counts && counted) haptic('confirm')
       },
     })
@@ -115,7 +119,11 @@ function Body({ request, session, sent, onDone }: { request: SheetRequest; sessi
           break
         }
         case 'cover': {
-          fb = feedback(`${title} is now covered.`)
+          // The sheet shows the rest as it was when it opened; what is covered is the rest as it is
+          // now. A different amount than the sheet showed is news, so it is named and shown.
+          const rest = session.getSnapshot().items.find((v) => v.item.id === request.view.item.id)?.state.remainingAmount
+          const changed = price !== undefined && rest !== undefined && rest > 0 && rest !== state?.remainingAmount
+          fb = feedback(coveredMessage(title, changed ? { amount: rest, currency: price.currency } : undefined), {}, changed)
           fb.finish([await session.coverTheRest(request.view.item.id, fb.local)])
           break
         }

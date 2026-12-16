@@ -21,15 +21,14 @@ async function axe(page, label) {
   return r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${label}: ${v.id} ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)
 }
 
-async function addWish(page, { title, price, contrib }) {
+async function addWish(page, { title, price, contrib, qty }) {
   await sidebar(page).getByRole('link', { name: 'Add a wish' }).click()
   await h1(page, 'Add a wish').waitFor()
   await page.getByRole('textbox', { name: 'Name' }).fill(title)
   if (price) await page.getByRole('textbox', { name: 'Price' }).fill(price)
-  if (contrib) {
-    await openMoreDetails(page)
-    await page.getByRole('switch', { name: 'Let friends chip in' }).check()
-  }
+  if (contrib || qty) await openMoreDetails(page)
+  if (contrib) await page.getByRole('switch', { name: 'Let friends chip in' }).check()
+  if (qty) await page.getByRole('spinbutton', { name: 'How many?' }).fill(String(qty))
   await page.getByRole('button', { name: 'Add to wishlist' }).click()
   await page.waitForURL(/#\/wishlist$/)
 }
@@ -70,7 +69,8 @@ test('desktop owner: setup (slide only on step 1), wishes from the sidebar, a li
   assert.equal(await sidebar(page).getByRole('link', { name: 'Home', exact: true }).getAttribute('aria-current'), 'page')
   await addWish(page, { title: 'Espresso machine', price: '249', contrib: true })
   await addWish(page, { title: 'Wool socks', price: '18' })
-  await addWish(page, { title: 'Board game night', price: '45.50' })
+  // Wanted twice, so "I'll get this" asks how many in a dialog; the socks are wanted once and take one press.
+  await addWish(page, { title: 'Board game night', price: '45.50', qty: 2 })
   assert.equal(await sidebar(page).getByRole('link', { name: 'Wishlist' }).getAttribute('aria-current'), 'page')
   // Wishes flow into columns: two rows side by side.
   const rows = page.locator('.list-row')
@@ -117,16 +117,19 @@ test('desktop giver: cards in a grid, "I\'ll get this" and chip in through centr
   // Nothing about installing or the app on a computer.
   assert.equal(await page.getByRole('link', { name: 'Open in the Hippo app' }).count(), 0)
 
-  await card(page, 'Wool socks').getByRole('button', { name: "I'll get this" }).click()
+  // Wanted twice: a dialog asks how many.
+  await card(page, 'Board game night').getByRole('button', { name: "I'll get this" }).click()
   const dialog = page.getByRole('dialog', { name: 'Get this gift' })
   await dialog.waitFor()
   const d = await dialog.boundingBox()
   assert.ok(Math.abs(d.x + d.width / 2 - 720) < 4 && d.width <= 520 && d.y > 40, `centred dialog ${JSON.stringify(d)}`)
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
+  // Wanted once: the press is the claim. No dialog opens, the card says whose it is, and focus is on its name.
   await card(page, 'Wool socks').getByRole('button', { name: "I'll get this" }).click()
-  await dialog.getByRole('button', { name: "I'll get this" }).click()
   await card(page, 'Wool socks').getByText("You're getting this").waitFor()
+  assert.equal(await page.locator('dialog[open]').count(), 0)
+  await page.waitForFunction(() => document.activeElement?.textContent === 'Wool socks' && document.activeElement.tagName === 'H3')
 
   await card(page, 'Espresso machine').getByRole('button', { name: 'Chip in' }).click()
   const pledge = page.getByRole('dialog', { name: 'Chip in' })
