@@ -59,6 +59,36 @@
   flex-direction: column;
   gap: var(--space-group);
 }
+.item-form__actions:empty {
+  display: none;
+}
+
+/* The save button stays at the bottom of the window while the form is longer than the window, and
+   rests in its own place once the form's end is reached. Behind it the sheet's colour fades in, so
+   fields passing under it do not show through the button's edges. Not while an on-screen keyboard
+   leaves little height: the fields being typed in need the room. */
+.item-form__save {
+  position: relative;
+}
+@media (min-height: 30em) {
+  .item-form__save {
+    position: sticky;
+    inset-block-end: calc(var(--sp-3) + var(--inset-bottom));
+    z-index: 1;
+  }
+  .item-form__save::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: calc(-1 * var(--sp-5)) calc(-1 * var(--gutter)) calc(-1 * (var(--sp-3) + var(--inset-bottom)));
+    background: linear-gradient(to bottom, transparent, var(--surface) var(--sp-5));
+    pointer-events: none;
+  }
+  /* A control reached with the keyboard is scrolled clear of the button. */
+  .item-form :is(input, select, textarea, button, summary, a) {
+    scroll-margin-block-end: calc(var(--h-lg) + var(--sp-7));
+  }
+}
 
 /* "Your unsaved changes are back" with its Start over action, on one quiet line. */
 .item-form__restored {

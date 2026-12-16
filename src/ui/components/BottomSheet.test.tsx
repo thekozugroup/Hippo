@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { BottomSheet } from './BottomSheet.tsx'
 
@@ -83,5 +83,113 @@ describe('BottomSheet', () => {
     expect(onClose).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('dialog'))
     expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  describe('pulling the sheet by its header (phones)', () => {
+    const media = (wide: boolean, reduced: boolean) => {
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('min-width') ? wide : q.includes('reduce') ? reduced : false, media: q, addEventListener() {}, removeEventListener() {} }))
+    }
+    afterEach(() => vi.unstubAllGlobals())
+
+    async function openSheet(onClose = vi.fn()) {
+      render(<Harness onClose={onClose} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Claim' }))
+      const dialog = screen.getByRole<HTMLDialogElement>('dialog', { name: 'Claim this gift' })
+      Object.defineProperty(dialog, 'offsetHeight', { configurable: true, value: 400 })
+      const head = dialog.querySelector<HTMLElement>('.bottom-sheet__head')!
+      return { dialog, head, onClose }
+    }
+    // Events carry their own times, so a test decides how fast the finger moved (100 ms a step unless said).
+    let clock = 1000
+    const at = (el: HTMLElement, type: 'pointerDown' | 'pointerMove' | 'pointerUp' | 'pointerCancel', clientY: number, ms: number) => {
+      clock += ms
+      const ev = createEvent[type](el, { pointerId: 1, isPrimary: true, button: 0, clientY })
+      Object.defineProperty(ev, 'timeStamp', { value: clock })
+      fireEvent(el, ev)
+    }
+    const pull = (head: HTMLElement, to: number, release = true, stepMs = 100) => {
+      at(head, 'pointerDown', 100, stepMs)
+      at(head, 'pointerMove', 100 + to / 2, stepMs)
+      at(head, 'pointerMove', 100 + to, stepMs)
+      if (release) at(head, 'pointerUp', 100 + to, stepMs)
+    }
+
+    it('follows the finger down and closes when let go past a quarter of its height', async () => {
+      media(false, false)
+      const { dialog, head, onClose } = await openSheet()
+      pull(head, 140, false)
+      expect(dialog.style.transform).toBe('translateY(140px)')
+      expect(dialog).toHaveAttribute('data-dragging')
+      at(head, 'pointerUp', 240, 100)
+      expect(onClose).toHaveBeenCalledTimes(1)
+      expect(dialog).not.toHaveAttribute('open')
+      // Nothing from the drag is left on the closed dialog.
+      expect(dialog.style.transform).toBe('')
+      expect(dialog).not.toHaveAttribute('data-dragging')
+    })
+
+    it('springs back when let go short of that, and stays open', async () => {
+      media(false, false)
+      const { dialog, head, onClose } = await openSheet()
+      pull(head, 40)
+      expect(onClose).not.toHaveBeenCalled()
+      expect(dialog).toHaveAttribute('open')
+      expect(dialog.style.transform).toBe('')
+      expect(dialog).toHaveAttribute('data-settling')
+    })
+
+    it('closes on a quick flick down, even a short one', async () => {
+      media(false, false)
+      const { head, onClose } = await openSheet()
+      pull(head, 60, true, 10)
+      expect(onClose).toHaveBeenCalledTimes(1)
+    })
+
+    it('gives only a little when pulled up, however far the finger goes', async () => {
+      media(false, false)
+      const { dialog, head, onClose } = await openSheet()
+      pull(head, -600, false)
+      const moved = Number(/translateY\((-?[\d.]+)px\)/.exec(dialog.style.transform)?.[1])
+      expect(moved).toBeLessThan(0)
+      expect(moved).toBeGreaterThan(-48)
+      at(head, 'pointerUp', -500, 100)
+      expect(onClose).not.toHaveBeenCalled()
+    })
+
+    it('treats a press without movement as a tap, and leaves the close button alone', async () => {
+      media(false, false)
+      const { dialog, head, onClose } = await openSheet()
+      pull(head, 2)
+      expect(dialog.style.transform).toBe('')
+      expect(dialog).not.toHaveAttribute('data-settling')
+      // A drag that starts on the close button is not a drag.
+      const close = screen.getByRole('button', { name: 'Close' })
+      at(close, 'pointerDown', 100, 100)
+      at(close, 'pointerMove', 300, 100)
+      expect(dialog.style.transform).toBe('')
+      expect(onClose).not.toHaveBeenCalled()
+    })
+
+    it('does not move on wide windows or under reduced motion', async () => {
+      media(true, false)
+      const wide = await openSheet()
+      pull(wide.head, 200)
+      expect(wide.onClose).not.toHaveBeenCalled()
+      expect(wide.dialog.style.transform).toBe('')
+      cleanup()
+      media(false, true)
+      const reduced = await openSheet()
+      pull(reduced.head, 200)
+      expect(reduced.onClose).not.toHaveBeenCalled()
+    })
+
+    it('a cancelled gesture never closes the sheet', async () => {
+      media(false, false)
+      const { dialog, head, onClose } = await openSheet()
+      pull(head, 300, false)
+      at(head, 'pointerCancel', 400, 100)
+      expect(onClose).not.toHaveBeenCalled()
+      expect(dialog.style.transform).toBe('')
+    })
   })
 })

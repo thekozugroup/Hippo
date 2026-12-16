@@ -238,8 +238,11 @@ describe('BottomSheet close sync', () => {
     expect(onClosed).toHaveBeenCalledOnce()
   })
 
-  it('has no decorative grab handle', () => {
+  it('has a grab handle that is decoration only (the sheet can be pulled by its header on phones)', () => {
     render(<Harness />)
-    expect(document.querySelector('.bottom-sheet__grab')).toBeNull()
+    const grab = document.querySelector('.bottom-sheet__grab')
+    expect(grab).not.toBeNull()
+    expect(grab).toHaveAttribute('aria-hidden', 'true')
+    expect(grab).toBeEmptyDOMElement()
   })
 })

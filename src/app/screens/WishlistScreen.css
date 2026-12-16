@@ -40,6 +40,34 @@
   }
 }
 
+/* The wish saved a moment ago: its row is tinted once the screen has arrived, then the tint fades
+   (opacity only). The row is also scrolled clear of the navigation and the floating action. */
+.list-row.is-fresh {
+  position: relative;
+  scroll-margin-block: var(--sp-9) calc(2 * var(--h-lg) + var(--sp-9));
+}
+.list-row.is-fresh::before {
+  content: '';
+  position: absolute;
+  inset: 0 calc(-1 * var(--sp-2));
+  border-radius: var(--r-tile);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  animation: wishlist-fresh calc(2 * var(--dur-confirm)) var(--ease) var(--dur-page) 1;
+}
+@keyframes wishlist-fresh {
+  15%,
+  45% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .list-row.is-fresh::before {
+    animation: none;
+  }
+}
+
 .wishlist-meta {
   display: flex;
   align-items: center;

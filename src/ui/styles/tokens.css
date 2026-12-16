@@ -142,6 +142,8 @@
   --ease-in: cubic-bezier(0.4, 0, 1, 1); /* exits: leave quickly, no lingering */
   --ease-move: cubic-bezier(0.3, 0, 0, 1); /* moves on screen: fast start, soft landing, no overshoot */
   --ease-sheet: cubic-bezier(0.2, 0.8, 0.2, 1); /* arrivals from off screen */
+  /* Something let go of returns to its place: slightly past it, then home. */
+  --ease-spring: cubic-bezier(0.3, 1.35, 0.5, 1);
   --shift-page: 32px; /* how far page content slides on a route change */
   --shift-enter: 8px; /* how far a new element rises as it fades in */
   --blur-swap: 4px; /* how soft an icon gets while it turns into another */

@@ -15,26 +15,78 @@ export interface BottomSheetProps extends Omit<ComponentPropsWithRef<'dialog'>, 
   title: string
   /** Optional description under the title. */
   description?: string
+  /** A picture of what the sheet is about (a wish's thumbnail), shown before the title so the object stays in view. Decorative. */
+  media?: ReactNode
   /** Sheet content. */
   children?: ReactNode
   /** Label for the close button. */
   closeLabel?: string
 }
 
+/** How far a pull upward moves the sheet: less and less, never past this many pixels. */
+const STRETCH_MAX = 48
+/** A pull upward of `d` pixels moves the sheet by this much (resistance grows with distance). */
+function stretch(d: number): number {
+  return (1 - 1 / ((d * 0.55) / STRETCH_MAX + 1)) * STRETCH_MAX
+}
+/** A release this far down (a share of the sheet's height, capped) or this fast (pixels per millisecond) dismisses. */
+const AWAY_SHARE = 0.25
+const AWAY_MAX = 160
+const AWAY_SPEED = 0.5
+/** A flick counts only once the sheet has moved this far, so a twitch on release does not dismiss. */
+const FLICK_MIN = 24
+/** Movement under this many pixels is a tap, not a drag. */
+const DRAG_START = 4
+
+interface Drag {
+  id: number
+  startY: number
+  lastY: number
+  lastT: number
+  speed: number
+  height: number
+  moved: boolean
+}
+
+/** Dragging applies to the phone layout only (the sheet is a centred dialog on wide windows) and never under reduced motion. */
+function canDrag(): boolean {
+  if (typeof window.matchMedia !== 'function') return false
+  return !window.matchMedia('(min-width: 640px)').matches && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/** Drops what a drag left on the dialog, at once (the dialog's own transition takes it from there). */
+function clearDrag(dialog: HTMLDialogElement) {
+  delete dialog.dataset.dragging
+  dialog.style.removeProperty('transform')
+  dialog.style.removeProperty('--sheet-scrim')
+}
+
+/** Lets a dragged sheet spring back to its place. */
+function settle(dialog: HTMLDialogElement) {
+  dialog.dataset.settling = ''
+  clearDrag(dialog)
+  window.setTimeout(() => delete dialog.dataset.settling, 400)
+}
 
 /**
  * Modal dialog that slides up on phones and centres on wide screens. Uses `<dialog>`, so focus is
  * contained and the page behind is inert; background scroll is locked in CSS. React state stays
  * the source of truth: if the browser closes the dialog on its own, `onClose` is called.
+ *
+ * On phones the sheet can be pulled by its header: down, it follows the finger and a release past
+ * a quarter of its height (or a quick flick) dismisses it; up, it gives a little with growing
+ * resistance. Released anywhere else it springs back. The close button and Escape work as before.
  */
-export function BottomSheet({ open, onClose, title, description, children, closeLabel = 'Close', className, ref, ...rest }: BottomSheetProps) {
+export function BottomSheet({ open, onClose, title, description, media, children, closeLabel = 'Close', className, ref, ...rest }: BottomSheetProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const returnTo = useRef<HTMLElement | null>(null)
   const openRef = useRef(open)
   const pressedBackdrop = useRef(false)
   const closedByProp = useRef(false)
+  const drag = useRef<Drag | null>(null)
   const titleId = useId()
   const descId = useId()
 
@@ -54,6 +106,8 @@ export function BottomSheet({ open, onClose, title, description, children, close
       closedByProp.current = true
       if (typeof dialog.close === 'function') dialog.close()
       else dialog.removeAttribute('open')
+      // A sheet dragged away leaves from where the finger let go of it.
+      clearDrag(dialog)
       returnTo.current?.focus()
       returnTo.current = null
     }
@@ -99,6 +153,49 @@ export function BottomSheet({ open, onClose, title, description, children, close
     if (started && e.target === e.currentTarget) onClose()
   }
 
+  const handleHeadDown = (e: PointerEvent<HTMLElement>) => {
+    const dialog = dialogRef.current
+    if (!dialog || !e.isPrimary || e.button !== 0 || !canDrag()) return
+    if (e.target instanceof Element && e.target.closest('button, a')) return
+    drag.current = { id: e.pointerId, startY: e.clientY, lastY: e.clientY, lastT: e.timeStamp, speed: 0, height: dialog.offsetHeight, moved: false }
+    if (typeof e.currentTarget.setPointerCapture === 'function') e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  const handleHeadMove = (e: PointerEvent<HTMLElement>) => {
+    const d = drag.current
+    const dialog = dialogRef.current
+    if (!d || !dialog || e.pointerId !== d.id) return
+    const dy = e.clientY - d.startY
+    if (!d.moved && Math.abs(dy) < DRAG_START) return
+    d.moved = true
+    const dt = e.timeStamp - d.lastT
+    if (dt > 0) d.speed = (e.clientY - d.lastY) / dt
+    d.lastY = e.clientY
+    d.lastT = e.timeStamp
+    dialog.dataset.dragging = ''
+    delete dialog.dataset.settling
+    dialog.style.transform = `translateY(${dy >= 0 ? dy : -stretch(-dy)}px)`
+    // The scrim clears as the sheet leaves.
+    dialog.style.setProperty('--sheet-scrim', String(1 - Math.min(1, Math.max(0, dy) / Math.max(1, d.height)) * 0.7))
+  }
+  const handleHeadUp = (e: PointerEvent<HTMLElement>, cancelled: boolean) => {
+    const d = drag.current
+    const dialog = dialogRef.current
+    if (!d || e.pointerId !== d.id) return
+    drag.current = null
+    if (!dialog || !d.moved) return
+    delete dialog.dataset.dragging
+    const dy = e.clientY - d.startY
+    if (!cancelled && dy > 0 && (dy > Math.min(d.height * AWAY_SHARE, AWAY_MAX) || (dy > FLICK_MIN && d.speed > AWAY_SPEED))) {
+      // The sheet keeps its place until the owner closes it (the effect above), then leaves from there.
+      onClose()
+      window.setTimeout(() => {
+        if (openRef.current) settle(dialog)
+      }, 80)
+    } else {
+      settle(dialog)
+    }
+  }
+
   return (
     <dialog
       {...rest}
@@ -112,7 +209,19 @@ export function BottomSheet({ open, onClose, title, description, children, close
       onClick={handleBackdrop}
     >
       <div className="bottom-sheet__panel">
-        <header className="bottom-sheet__head">
+        <header
+          className="bottom-sheet__head"
+          onPointerDown={handleHeadDown}
+          onPointerMove={handleHeadMove}
+          onPointerUp={(e) => handleHeadUp(e, false)}
+          onPointerCancel={(e) => handleHeadUp(e, true)}
+        >
+          <span className="bottom-sheet__grab" aria-hidden="true" />
+          {media ? (
+            <span className="bottom-sheet__media" aria-hidden="true">
+              {media}
+            </span>
+          ) : null}
           <div className="bottom-sheet__heading">
             <h2 className="bottom-sheet__title" id={titleId}>
               {title}

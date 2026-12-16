@@ -67,6 +67,8 @@ export async function addItem(page, baseUrl, { title, price, qty, love, contrib,
   }
   if (love) await page.getByRole('radio', { name: 'Would love' }).check()
   if (newCategory) {
+    // The field for a new category opens from its chip.
+    await page.getByRole('button', { name: 'New category' }).click()
     await page.getByRole('textbox', { name: 'New category' }).fill(newCategory)
     await page.getByRole('button', { name: 'Add category', exact: true }).click()
     await page.getByRole('button', { name: newCategory, pressed: true }).waitFor()

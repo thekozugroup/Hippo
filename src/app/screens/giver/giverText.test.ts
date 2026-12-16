@@ -1,5 +1,5 @@
 import { resolveItemState, type ClaimPayload, type ItemPayload, type ResolveClaim } from '../../../core/index.ts'
-import { claimResultMessage, coveredPercent, fundingProgress, OFFLINE_SAVED_NOTE, orderHighlights, todayIso } from './giverText.ts'
+import { claimResultMessage, coveredPercent, fundingProgress, localResultMessage, OFFLINE_SAVED_NOTE, orderHighlights, todayIso } from './giverText.ts'
 
 const T = Date.UTC(2026, 10, 1)
 const OTHER = 'b'.repeat(64)
@@ -104,6 +104,30 @@ describe('claimResultMessage', () => {
     )
     expect(claimResultMessage([{ claim, result: ok, outcome: { kind: 'rejected', reason: 'future' } }], 'Thank you!')).toBe("Others cannot see this: fix this device's clock and try again.")
     expect(claimResultMessage([{ claim, result: { ok: false, relays: [] }, outcome: { kind: 'counted' } }], 'Thank you!')).toBe(OFFLINE_SAVED_NOTE)
+  })
+})
+
+describe('localResultMessage', () => {
+  it('returns the success text for a counted outcome', () => {
+    expect(localResultMessage({ kind: 'counted' }, 'Thank you!', true)).toBe('Thank you!')
+    expect(localResultMessage({ kind: 'counted' }, 'Thank you!')).toBe('Thank you!')
+  })
+
+  it('explains a rejected outcome, with a clock hint for a future date', () => {
+    expect(localResultMessage({ kind: 'rejected', reason: 'future' }, 'Thank you!', true)).toBe("Others cannot see this: fix this device's clock and try again.")
+    expect(localResultMessage({ kind: 'rejected', reason: 'invalid' }, 'Thank you!', true)).toBe('Others cannot see this. Please try again.')
+  })
+
+  it('explains each not-counted reason', () => {
+    expect(localResultMessage({ kind: 'not-counted', reason: 'taken' }, 'Thank you!', true)).toBe('Someone else got there first, so yours does not count. You can take it back.')
+    expect(localResultMessage({ kind: 'not-counted', reason: 'currency' }, 'Thank you!', true)).toBe('Your amount is in another currency, so it does not count.')
+    expect(localResultMessage({ kind: 'not-counted', reason: 'unavailable' }, 'Thank you!', true)).toBe('This wish is no longer on the list, so it does not count.')
+  })
+
+  it('returns the offline note when offline, whatever the outcome', () => {
+    expect(localResultMessage({ kind: 'counted' }, 'Thank you!', false)).toBe(OFFLINE_SAVED_NOTE)
+    expect(localResultMessage({ kind: 'rejected', reason: 'future' }, 'Thank you!', false)).toBe(OFFLINE_SAVED_NOTE)
+    expect(localResultMessage({ kind: 'not-counted', reason: 'taken' }, 'Thank you!', false)).toBe(OFFLINE_SAVED_NOTE)
   })
 })
 

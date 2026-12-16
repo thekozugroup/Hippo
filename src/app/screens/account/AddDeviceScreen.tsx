@@ -147,7 +147,7 @@ export default function AddDeviceScreen() {
       </p>
 
       {waiting && s ? (
-        <section className="app-stack motion-enter" aria-labelledby="add-link">
+        <section className="app-stack motion-unfold" aria-labelledby="add-link">
           <h2 id="add-link" className="app-section-title">
             Your link
           </h2>

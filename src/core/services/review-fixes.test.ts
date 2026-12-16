@@ -191,3 +191,38 @@ describe('tracking parameters', () => {
     expect(draftFromCapture({ url: 'https://shop.example/lamp?variant=2&utm_campaign=xmas' }).url).toBe('https://shop.example/lamp?variant=2')
   })
 })
+
+describe('publishing a list with many wishes', () => {
+  it('sends the wishes a few at a time and the list meta event last', async () => {
+    const clock = testClock()
+    const owner = testDevice(new MemoryNetwork(), clock, 'owner')
+    const itemIds: string[] = []
+    for (let i = 0; i < 9; i++) itemIds.push((await createItem(owner.db, { title: `Wish ${i}` }, clock.now())).id)
+    const list = await createSharedList(owner, { name: 'Big list', itemIds })
+
+    const original = owner.transport.publish.bind(owner.transport)
+    const order: string[] = []
+    let inFlight = 0
+    let peak = 0
+    owner.transport.publish = async (event) => {
+      const d = event.tags.find((t) => t[0] === 'd')?.[1] ?? ''
+      order.push(d.endsWith(':meta') ? 'meta' : 'item')
+      inFlight++
+      peak = Math.max(peak, inFlight)
+      try {
+        // Stay in flight for a moment so overlapping publishes can be seen.
+        await new Promise((r) => setTimeout(r, 5))
+        return await original(event)
+      } finally {
+        inFlight--
+      }
+    }
+
+    expect((await publishList(owner, list.id)).ok).toBe(true)
+    expect(order.filter((x) => x === 'item')).toHaveLength(9)
+    expect(order.filter((x) => x === 'meta')).toHaveLength(1)
+    expect(order[order.length - 1]).toBe('meta')
+    expect(peak).toBeGreaterThan(1)
+    expect(peak).toBeLessThanOrEqual(4)
+  })
+})

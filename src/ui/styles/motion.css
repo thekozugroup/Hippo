@@ -16,6 +16,7 @@
    hippo-page      the sheet's content: slides in the direction of travel
    hippo-nav       the bottom navigation: stays; its items grow and shrink live (BottomNav)
    hippo-fab       a screen's floating action: stays, or grows in and shrinks away
+   hippo-object    a list's name: travels from the tapped row to the page title
    hippo-rail      the side navigation on wider windows: stays
    hippo-step*     the setup flow: content slides, dots and actions stay */
 
@@ -149,6 +150,24 @@
 ::view-transition-old(hippo-fab):only-child {
   display: block;
   animation: vt-pop-out var(--dur-exit) var(--ease-in) both;
+}
+
+/* A list's name travels from the row that was tapped to the title of its page (motionLocation.ts).
+   Both images keep their own proportions and share a start edge and a height, so the letters grow
+   in place while one fades into the other; nothing is stretched. */
+::view-transition-group(hippo-object) {
+  animation-duration: var(--dur-sheet);
+  animation-timing-function: var(--ease-move);
+}
+::view-transition-old(hippo-object),
+::view-transition-new(hippo-object) {
+  inline-size: auto;
+  block-size: 100%;
+  animation-duration: var(--dur);
+}
+/* The page has no such title after all: the row's name goes with the rest of its page. */
+::view-transition-old(hippo-object):only-child {
+  animation: vt-fade-out var(--dur-press) var(--ease) both;
 }
 
 /* The toast stays where it is, above everything, across screens. */
@@ -295,6 +314,25 @@
   animation: vt-fade-in var(--dur) var(--ease) both;
 }
 
+/* A named part opens in place (a share link's box, a confirmation, a field asked for): it is wiped
+   in from its top edge by a clip while it fades, so it reads as unfolding from the control above
+   it. The clip ends past the box and is dropped after the animation, so focus rings are whole. */
+:root[data-booted] .motion-unfold:not([data-shown]) {
+  animation: motion-unfold var(--dur-page) var(--ease-move) backwards;
+}
+@keyframes motion-unfold {
+  from {
+    opacity: 0;
+    clip-path: inset(0 0 100% 0 round var(--r-card));
+  }
+  40% {
+    opacity: 1;
+  }
+  to {
+    clip-path: inset(calc(-1 * var(--sp-2)) calc(-1 * var(--sp-2)) calc(-1 * var(--sp-2)) calc(-1 * var(--sp-2)) round var(--r-card));
+  }
+}
+
 @keyframes motion-enter {
   from {
     opacity: 0;
@@ -308,7 +346,8 @@
   ::view-transition-new(*) {
     animation: none !important;
   }
-  :root[data-booted] .motion-enter:not([data-shown]) {
+  :root[data-booted] .motion-enter:not([data-shown]),
+  :root[data-booted] .motion-unfold:not([data-shown]) {
     animation: vt-fade-in var(--dur-press) linear both;
   }
 }

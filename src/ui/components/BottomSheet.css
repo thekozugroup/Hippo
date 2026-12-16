@@ -72,10 +72,72 @@
 }
 
 .bottom-sheet__head {
+  position: relative;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--sp-3);
+}
+
+.bottom-sheet__media {
+  flex: none;
+}
+.bottom-sheet__heading {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The grabber: shows that the sheet can be pulled, on phones only. */
+.bottom-sheet__grab {
+  display: none;
+}
+
+/* Phones: the sheet can be pulled by its header (BottomSheet.tsx). The header takes the gesture
+   (no scrolling starts there), and the pull zone reaches up over the panel's top padding. */
+@media (max-width: 639.98px) and (prefers-reduced-motion: no-preference) {
+  .bottom-sheet__head {
+    margin-block-start: calc(-1 * var(--sp-5));
+    padding-block-start: var(--sp-5);
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .bottom-sheet__grab {
+    display: block;
+    position: absolute;
+    inset-block-start: var(--sp-2);
+    inset-inline-start: 50%;
+    width: 36px;
+    height: 4px;
+    margin-inline-start: -18px;
+    border-radius: var(--r-pill);
+    background: color-mix(in srgb, var(--text) 22%, transparent);
+  }
+  /* While a finger holds the sheet it follows at once; the surface continues below it, so a pull
+     upward never shows the page under the sheet's bottom edge. */
+  .bottom-sheet[data-dragging],
+  .bottom-sheet[data-settling] {
+    box-shadow:
+      0 0 0 1px var(--hairline),
+      var(--shadow-sheet),
+      0 var(--sp-9) 0 0 var(--surface);
+  }
+  .bottom-sheet[data-dragging] {
+    transition: none;
+  }
+  .bottom-sheet[data-dragging]::backdrop {
+    opacity: var(--sheet-scrim, 1);
+    transition: none;
+  }
+  /* Let go short of dismissing: it springs back, a little past its place and home. */
+  .bottom-sheet[open][data-settling] {
+    transition-timing-function: var(--ease-spring);
+  }
+}
+@media (forced-colors: active) {
+  .bottom-sheet__grab {
+    background: CanvasText;
+  }
 }
 
 .bottom-sheet__title {

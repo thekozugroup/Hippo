@@ -242,7 +242,7 @@ function BootFlag() {
     const id = window.setTimeout(() => {
       // What is already on screen has appeared: it must not fade in again when the flag turns the
       // enter effects on (motion.css), which would blink every card and count once, ~1 s after load.
-      for (const el of document.querySelectorAll('.motion-reveal, .motion-enter')) el.setAttribute('data-shown', '')
+      for (const el of document.querySelectorAll('.motion-reveal, .motion-enter, .motion-unfold')) el.setAttribute('data-shown', '')
       document.documentElement.dataset.booted = ''
     }, 800)
     return () => window.clearTimeout(id)

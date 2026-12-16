@@ -35,7 +35,7 @@ export function SyncFeedback({ summary, kind = 'sent' }: { summary: SyncSummary;
   const all = summary.accepted === summary.total
   const none = summary.accepted === 0
   return (
-    <div className={none ? 'app-banner app-banner--warn motion-enter' : 'app-banner motion-enter'}>
+    <div className={none ? 'app-banner app-banner--warn motion-unfold' : 'app-banner motion-unfold'}>
       {none ? <CloudOff aria-hidden="true" /> : <SuccessCheck ring />}
       <div className="app-banner__body">
         <p className="app-banner__title">{none ? 'Not sent yet. Hippo keeps trying.' : all ? words.all : words.some(summary.accepted, summary.total)}</p>

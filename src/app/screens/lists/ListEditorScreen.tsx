@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { CloudOff, Copy, Link2Off, ListPlus, RefreshCw, Send, Share2, Trash2, X } from 'lucide-react'
 import { useLocation } from 'wouter'
+import { rememberedTitle } from '../../layout/motionLocation.ts'
 import {
   BottomSheet,
   Button,
@@ -336,7 +337,7 @@ function ShareLinkBox({
 
   return (
     // Just shared: the link rises into place, so it is clear where it came from.
-    <div className={entering ? 'app-stack motion-enter' : 'app-stack'}>
+    <div className={entering ? 'app-stack motion-unfold' : 'app-stack'}>
       <TextField id={inputId} label={label ?? 'Link'} readOnly value={link} onFocus={(e) => e.currentTarget.select()} hint={hint} data-testid={testId} />
       <SiteReachNote />
       <div className="app-row app-row--fill">
@@ -1317,7 +1318,8 @@ export function ListEditorScreen({ id }: { id?: string }) {
     <AppScreen
       area="lists"
       width="wide"
-      title={list ? list.name : 'List'}
+      // Until the list has loaded, the name of the row that led here (so the title is never a placeholder on the way in).
+      title={list ? list.name : ((list === undefined ? rememberedTitle(`/list/${id}`) : undefined) ?? 'List')}
       occasion={list?.name}
       compactTitle
       intro={list?.eventDate ? <p>{formatEventWhen(list.eventDate)}</p> : null}

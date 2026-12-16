@@ -1,8 +1,8 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { BottomSheet, Button, Checkbox, MoneyField, TextField } from '../../../ui/index.ts'
+import { BottomSheet, Button, Checkbox, MoneyField, TextField, Thumb } from '../../../ui/index.ts'
 import { LIMITS, type ClaimActionResult, type ClaimRow, type GiverItemView, type GiverListSession, type OnLocalClaim } from '../../../core/index.ts'
 import { useNotify } from '../../core/notify.ts'
-import { moneyInputValue, moneyText, parseMoneyInput, priceExample } from '../../lib/format.ts'
+import { moneyInputValue, moneyText, parseMoneyInput, priceExample, safeUrl } from '../../lib/format.ts'
 import { actionErrorMessage, claimResultMessage, isCounted, localResultMessage } from './giverText.ts'
 import { haptic } from '../../native/index.ts'
 
@@ -278,7 +278,14 @@ export function ClaimSheet({ request, session, onClose }: ClaimSheetProps) {
   if (request !== track.current) setTrack({ current: request, shown: request ?? track.shown, n: request ? track.n + 1 : track.n })
   const shown = request ?? track.shown
   return (
-    <BottomSheet open={request !== null} onClose={() => onClose(false)} title={shown ? sheetTitle(shown) : ''} {...(shown ? { description: sheetDescription(shown) } : {})}>
+    <BottomSheet
+      open={request !== null}
+      onClose={() => onClose(false)}
+      title={shown ? sheetTitle(shown) : ''}
+      {...(shown ? { description: sheetDescription(shown) } : {})}
+      // The wish's picture comes along from its card, so it is plain which wish the sheet is about.
+      {...(shown && 'view' in shown ? { media: <Thumb name={shown.view.item.title} src={safeUrl(shown.view.item.imageUrl)} size="md" /> } : {})}
+    >
       {shown ? <Body key={track.n} request={shown} session={session} onDone={onClose} /> : null}
     </BottomSheet>
   )

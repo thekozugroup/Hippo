@@ -102,7 +102,7 @@ export default function RecoveryCodeScreen() {
       ) : null}
 
       {words ? (
-        <section className="app-stack motion-enter" aria-labelledby="code-words">
+        <section className="app-stack motion-unfold" aria-labelledby="code-words">
           <h2 id="code-words" className="app-section-title">
             13 words, in this order
           </h2>

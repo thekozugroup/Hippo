@@ -83,6 +83,41 @@ function replayTapDuringTransition(e: MouseEvent): void {
   t.finished.then(replay, replay)
 }
 
+/**
+ * The shared element of a route transition (motion.css, `hippo-object`): a list's name travels
+ * from the row that was tapped to the title of the list's page, so the eye keeps hold of it. Only
+ * on the way in: on the way back the rows are not on screen yet when the transition is captured.
+ */
+const OBJECT = 'hippo-object'
+const LIST_PAGE = /^\/list\/(?!new$|main$)[^/]+$/
+/** The link to a list's page tapped last, and when. */
+let lastTap: { link: HTMLAnchorElement; at: number } | null = null
+/** Titles seen on the way to a page, shown there until the page has loaded its own. */
+const titles = new Map<string, string>()
+
+function noteTap(e: MouseEvent): void {
+  const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>('a[href^="#/list/"]') : null
+  lastTap = link ? { link, at: Date.now() } : null
+}
+
+/** The title a page was opened with (the text of the row that led to it), for its first frame. */
+export function rememberedTitle(path: string): string | undefined {
+  return titles.get(path)
+}
+
+/** The tapped row's title, when this transition goes from that row to its list's page. */
+function objectSource(to: string, dir: NavDirection): HTMLElement | null {
+  const path = pathOnly(to)
+  if (dir !== 'forward' || !LIST_PAGE.test(path) || !lastTap || Date.now() - lastTap.at > 1000) return null
+  if (lastTap.link.getAttribute('href') !== '#' + path) return null
+  const el = lastTap.link.querySelector<HTMLElement>('.list-row__title')
+  const text = el?.textContent
+  if (!el || !text) return null
+  titles.clear()
+  titles.set(path, text)
+  return el
+}
+
 function hashPath(): string {
   return '/' + window.location.hash.replace(/^#?\/?/, '')
 }
@@ -167,6 +202,10 @@ function render(shownBefore: string, to: string, dir: NavDirection): void {
   if (sheetCoversHeadline()) root.dataset.navCovered = ''
   else delete root.dataset.navCovered
 
+  const objectFrom = objectSource(to, dir)
+  let objectTo: HTMLElement | null = null
+  if (objectFrom) objectFrom.style.viewTransitionName = OBJECT
+
   let updated = false
   const update = async () => {
     // Give a lazy screen a moment to load so the transition lands on it, not on a placeholder.
@@ -176,10 +215,21 @@ function render(shownBefore: string, to: string, dir: NavDirection): void {
     // A newer transition (a quick second tap, Back mid-transition) renders the latest address.
     if (my !== token) return
     flushSync(commit)
+    if (objectFrom) {
+      // The row may still be in the document (the page did not change after all): it gives the name up.
+      objectFrom.style.removeProperty('view-transition-name')
+      const title = document.querySelector<HTMLElement>('.screen:not(.screen--contained) .app-hero__title')
+      if (title && title.textContent === objectFrom.textContent) {
+        title.style.viewTransitionName = OBJECT
+        objectTo = title
+      }
+    }
   }
   const transition = document.startViewTransition(update)
   running = transition
   const settle = () => {
+    objectFrom?.style.removeProperty('view-transition-name')
+    objectTo?.style.removeProperty('view-transition-name')
     if (running === transition) running = null
     if (my !== token) return
     clearDirection()
@@ -254,6 +304,7 @@ function ensureStarted(): void {
   window.addEventListener('hashchange', onHistoryChange)
   window.addEventListener('popstate', onHistoryChange)
   window.addEventListener('click', replayTapDuringTransition, true)
+  window.addEventListener('click', noteTap, true)
 }
 
 function urlFor(to: string): string {

@@ -54,6 +54,7 @@ import { requestPersistentStorage } from '../core/storage.ts'
 import { AppScreen } from '../layout/AppScreen.tsx'
 import { CURRENCIES, IMPORTANCE_LABEL, moneyInputValue, parseMoneyInput, priceExample, safeUrl } from '../lib/format.ts'
 import { clearFormDraft, readFormDraft, writeFormDraft } from '../lib/form-draft.ts'
+import { markFresh } from '../lib/fresh-item.ts'
 import { isNativeApp, lookupOnDevice } from '../native/index.ts'
 import { useSiteRole, type SiteRole } from '../owner/site-owner.ts'
 import { previewRequestUrl } from '../../core/services/link-preview.ts'
@@ -504,6 +505,10 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
   const [saving, setSaving] = useState(false)
   const [newCat, setNewCat] = useState('')
   const [newCatError, setNewCatError] = useState<string | undefined>()
+  // The field for a new category stays out of the way until asked for: most wishes use the chips.
+  const [newCatOpen, setNewCatOpen] = useState(false)
+  const newCatChip = useRef<HTMLButtonElement>(null)
+  const newCatField = useRef<HTMLInputElement>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [busy, setBusy] = useState<'archive' | 'delete' | null>(null)
 
@@ -568,6 +573,9 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
       setF((prev) => ({ ...prev, categoryIds: prev.categoryIds.includes(cat.id) ? prev.categoryIds : [...prev.categoryIds, cat.id] }))
       setNewCat('')
       setNewCatError(undefined)
+      setNewCatOpen(false)
+      // The field is gone; focus goes back to the chip that opened it.
+      queueMicrotask(() => newCatChip.current?.focus())
       notify(`${cat.name} added and selected`)
     } catch (e) {
       setNewCatError(isHippoError(e, 'invalid-input') ? `Use up to ${LIMITS.categoryName} characters.` : 'Could not add this category.')
@@ -614,6 +622,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
         const r = await mergeItemEdit(core.db, item.id, patch, expected, core.now())
         saved.current = true
         clearFormDraft(draftKey)
+        markFresh(item.id)
         if (Object.keys(patch).length > 0) resyncItem(core, item.id, notify)
         notify(
           r.changedElsewhere.length > 0
@@ -631,6 +640,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
         saved.current = true
         clearFormDraft(draftKey)
         clearCaptureDraft()
+        markFresh(created.id)
         // Shared lists that take every wish (the wishlist itself, too) show it to friends.
         resyncItem(core, created.id, notify)
         // Ask the browser to keep Hippo's data now that there is something worth keeping (never awaited).
@@ -794,41 +804,56 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
 
       <fieldset className="item-form__group">
         <legend className="field__label">Categories</legend>
-        {categories.length > 0 ? (
-          <div className="app-row">
-            {categories.map((c) => {
-              const on = f.categoryIds.includes(c.id)
-              return (
-                <Chip
-                  key={c.id}
-                  selected={on}
-                  onClick={() => set('categoryIds', on ? f.categoryIds.filter((x) => x !== c.id) : [...f.categoryIds, c.id])}
-                >
-                  {c.emoji ? `${c.emoji} ${c.name}` : c.name}
-                </Chip>
-              )
-            })}
+        <div className="app-row">
+          {categories.map((c) => {
+            const on = f.categoryIds.includes(c.id)
+            return (
+              <Chip
+                key={c.id}
+                selected={on}
+                onClick={() => set('categoryIds', on ? f.categoryIds.filter((x) => x !== c.id) : [...f.categoryIds, c.id])}
+              >
+                {c.emoji ? `${c.emoji} ${c.name}` : c.name}
+              </Chip>
+            )
+          })}
+          <Chip
+            ref={newCatChip}
+            avatar={<Plus size={16} />}
+            aria-expanded={newCatOpen}
+            aria-controls="item-new-category"
+            onClick={() => {
+              const open = !newCatOpen
+              setNewCatOpen(open)
+              if (open) queueMicrotask(() => newCatField.current?.focus())
+              else setNewCatError(undefined)
+            }}
+          >
+            New category
+          </Chip>
+        </div>
+        {newCatOpen ? (
+          <div className="item-form__newcat motion-unfold" id="item-new-category">
+            <TextField
+              ref={newCatField}
+              label="New category"
+              value={newCat}
+              maxLength={LIMITS.categoryName}
+              placeholder="Kitchen"
+              onChange={(e) => setNewCat(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  void addCategory()
+                }
+              }}
+              {...(newCatError ? { error: newCatError } : {})}
+            />
+            <Button variant="secondary" size="md" icon={<Plus />} loading={addingCat} onClick={() => void addCategory()}>
+              Add category
+            </Button>
           </div>
         ) : null}
-        <div className="item-form__newcat">
-          <TextField
-            label="New category"
-            value={newCat}
-            maxLength={LIMITS.categoryName}
-            placeholder="Kitchen"
-            onChange={(e) => setNewCat(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                void addCategory()
-              }
-            }}
-            {...(newCatError ? { error: newCatError } : {})}
-          />
-          <Button variant="secondary" size="md" icon={<Plus />} loading={addingCat} onClick={() => void addCategory()}>
-            Add category
-          </Button>
-        </div>
       </fieldset>
 
       <details
@@ -904,10 +929,13 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
 
       {item && lists.length > 0 ? <ItemLists item={item} lists={lists} /> : null}
 
-      <div className="item-form__actions">
+      {/* The main action stays in reach at the bottom of the window while the form scrolls (phones). */}
+      <div className="item-form__save">
         <Button type="submit" variant="primary" fullWidth loading={saving}>
           {item ? 'Save changes' : 'Add to wishlist'}
         </Button>
+      </div>
+      <div className="item-form__actions">
         {item ? (
           <div className="app-row app-row--fill">
             <Button

@@ -1,5 +1,5 @@
-import { lazy, Suspense, useState } from 'react'
-import { Plus, Share2, SlidersHorizontal, Tags } from 'lucide-react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { Plus, Share2, SlidersHorizontal, Tags, X } from 'lucide-react'
 import {
   Button,
   Chip,
@@ -19,6 +19,7 @@ import { filterAndSortItems, type Importance, type ItemSort } from '../../core/i
 import { useCategories, useItems } from '../core/data.ts'
 import { AppScreen } from '../layout/AppScreen.tsx'
 import { IMPORTANCE_LABEL, importanceLevel, plural, safeUrl } from '../lib/format.ts'
+import { takeFresh } from '../lib/fresh-item.ts'
 
 // Managing categories (which updates lists by category) loads on first use, and so do the less
 // used view choices (order, importance, archived wishes).
@@ -43,6 +44,13 @@ export function WishlistScreen() {
   // null until first opened, so the sheet's code loads then and stays mounted (focus returns to the chip on close).
   const [manage, setManage] = useState<boolean | null>(null)
   const [viewSheet, setViewSheet] = useState<boolean | null>(null)
+  // The wish saved a moment ago is pointed out once: its row is brought into view and tinted briefly.
+  const [fresh] = useState(takeFresh)
+  const freshRow = useRef<HTMLLIElement>(null)
+  const freshShown = fresh !== undefined && allItems !== undefined
+  useEffect(() => {
+    if (freshShown) freshRow.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [freshShown])
 
   const pool = (allItems ?? []).filter((i) => (showArchived ? i.archivedAt !== undefined : i.archivedAt === undefined))
   const activeCount = (allItems ?? []).filter((i) => i.archivedAt === undefined).length
@@ -79,12 +87,12 @@ export function WishlistScreen() {
         <div className="app-chips" role="group" aria-label="Category">
           {/* A view choice made in the sheet shows here, and one tap takes it off again. */}
           {showArchived ? (
-            <Chip selected onClick={() => view(() => setShowArchived(false))}>
+            <Chip selected avatar={<X size={16} />} onClick={() => view(() => setShowArchived(false))}>
               Archived
             </Chip>
           ) : null}
           {importance ? (
-            <Chip selected onClick={() => view(() => setImportance(undefined))}>
+            <Chip selected avatar={<X size={16} />} onClick={() => view(() => setImportance(undefined))}>
               {IMPORTANCE_LABEL[importance]}
             </Chip>
           ) : null}
@@ -160,6 +168,7 @@ export function WishlistScreen() {
               return (
                 <ListRow
                   key={item.id}
+                  {...(item.id === fresh ? { ref: freshRow, className: 'is-fresh' } : {})}
                   href={`#/item/${item.id}`}
                   leading={<Thumb name={item.title} src={safeUrl(item.imageUrl)} size="md" />}
                   title={item.title}
