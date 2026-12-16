@@ -4,6 +4,7 @@ export { EXPANDED_QUERY, MEDIUM_QUERY, layoutSize, useLayoutSize } from './layou
 export type { LayoutSize } from './layout.ts'
 export { durationToken, easingToken, motionOff, useListMotion, useShiftMotion } from './motion.ts'
 export { lastInput } from './lastInput.ts'
+export { appScrolls } from './appScroll.ts'
 
 export { BigValue } from './components/BigValue.tsx'
 export type { BigValueProps } from './components/BigValue.tsx'

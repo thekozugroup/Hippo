@@ -347,3 +347,13 @@ ul.app-steps {
     display: none;
   }
 }
+
+/* Edges drawn as shadows are dropped in forced colours: an outline inside the same box stands in,
+   so a banner or a code block is still a box and nothing changes size. */
+@media (forced-colors: active) {
+  .app-banner,
+  .app-code {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+}

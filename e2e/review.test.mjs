@@ -88,13 +88,19 @@ test('two givers claim the same wish at once; the later one sees the conflict', 
   // Neither can see the other's claim before making their own: both claim while the relay is unreachable,
   // and both claims go out when it is back (each giver's view retries unsent claims).
   // Every word the waiting line ever shows is kept, however briefly it shows it.
+  // And every moment at which a giver is told both that their gift lost and that it still waits.
   for (const u of [b, c]) {
     await u.page.evaluate(() => {
       window.__line = []
+      window.__both = []
       new MutationObserver(() => {
-        for (const el of document.querySelectorAll('.giver-sending__line:not(.is-leaving)')) {
+        const lines = [...document.querySelectorAll('.giver-sending__line:not(.is-leaving)')]
+        for (const el of lines) {
           if (!window.__line.includes(el.textContent)) window.__line.push(el.textContent)
         }
+        const lost = document.body.textContent.includes('yours does not count')
+        const waits = lines.some((el) => !el.classList.contains('giver-sending__line--sent')) || [...document.querySelectorAll('.giver-line__pending')].some((el) => el.textContent.includes('Not sent yet'))
+        if (lost && waits && window.__both.length < 5) window.__both.push(`${lines.map((el) => el.textContent).join(' / ')} | label ${document.querySelectorAll('.giver-line__pending').length}`)
       }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true })
     })
   }
@@ -133,6 +139,9 @@ test('two givers claim the same wish at once; the later one sees the conflict', 
   // The giver whose gift does not count is told so by name, once, and is never told "Sent.".
   assert.ok(told.get(loser).has('Someone else got Mug first, so yours does not count.'), [...told.get(loser)].join(' | '))
   assert.ok(![...told.get(loser)].some((t) => t.includes('Sent.')), [...told.get(loser)].join(' | '))
+  // From the moment the loss is on the screen, nothing there says the gift is still being sent:
+  // not the line ("Hippo keeps trying"), and not "Not sent yet" on the card.
+  assert.deepEqual(await loser.page.evaluate(() => window.__both), [], 'the loser is not told "does not count" and "not sent yet" together')
   // The other giver's wait ends with "Sent." where the wait was said, and no word of the gift that lost.
   assert.ok(told.get(winner).has('Sent.'), [...told.get(winner)].join(' | '))
   assert.ok(![...told.get(winner)].some((t) => t.includes('does not count')))

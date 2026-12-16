@@ -203,6 +203,28 @@ test('feel: the floating Add a wish button is at the thumb side, steps aside whi
   const focused = await state2()
   assert.equal(await fab.evaluate((el) => el === document.activeElement), true)
   assert.equal(focused.opacity, 1)
+
+  // Adding wishes one after another on a short phone: the wishlist comes back with the new row
+  // brought into view. That scroll is the app's, not someone reading, so the button is there
+  // for the next wish.
+  await page.setViewportSize({ width: 360, height: 640 })
+  try {
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.waitForTimeout(300)
+    await fab.click()
+    await page.getByRole('heading', { level: 1, name: 'Add a wish' }).waitFor()
+    await page.getByRole('textbox', { name: 'Name' }).fill('Kettle')
+    await page.getByRole('button', { name: 'Add to wishlist' }).click()
+    await page.getByRole('heading', { level: 1, name: 'Wishlist' }).waitFor()
+    await page.locator('.list-row.is-fresh').waitFor()
+    await page.waitForTimeout(600)
+    const back = await state2()
+    assert.equal(back.away, false, `the button is shown after a wish is added (page at ${await page.evaluate(() => scrollY)})`)
+    assert.equal(back.opacity, 1)
+    assert.equal(back.presses, 'auto')
+  } finally {
+    await page.setViewportSize({ width: 390, height: 844 })
+  }
   assertNoProblems(problems)
 })
 
@@ -315,6 +337,8 @@ test('feel: a one-press claim moves the cards below into place, and the waiting 
     await first.getByRole('button', { name: after }).waitFor()
     await page.waitForTimeout(400)
     assert.ok(await nameInView(), `after "${press}" the focused name is in the window`)
+    // And it is seen to have focus: the button that was pressed is gone, so the ring is the only mark.
+    assert.equal(await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle), 'solid', `after "${press}" the focused name shows a ring`)
   }
   await page.waitForTimeout(400)
   // The same press with a finger or a mouse shows no focus, so it moves nothing: the name takes
@@ -328,10 +352,24 @@ test('feel: a one-press claim moves the cards below into place, and the waiting 
     await first.getByRole('button', { name: after }).waitFor()
     await page.waitForTimeout(400)
     assert.equal(await page.evaluate(() => document.activeElement.tagName), 'H3')
+    assert.equal(await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle), 'none', 'no ring after a pointer press')
     assert.equal(await page.evaluate(() => scrollY), before, `a pointer press on "${press}" does not scroll the page`)
   }
   await page.waitForTimeout(400)
 
+  // The card and the line say the same for as long as either says a gift waits: they come in
+  // one render, both stay after the servers accept the gift until the list has been read again,
+  // and they end together. Watched from before the press, on every change to the page.
+  await page.evaluate(() => {
+    window.__apart = []
+    const look = () => {
+      const line = document.querySelector('.giver-sending__line:not(.is-leaving):not(.giver-sending__line--sent)')
+      const label = [...document.querySelectorAll('.giver-line__pending')].some((el) => el.textContent.includes('Not sent yet'))
+      if (Boolean(line) !== label) window.__apart.push(line ? 'the line says it waits, the card does not' : 'the card says it waits, the line does not')
+    }
+    look()
+    new MutationObserver(look).observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true })
+  })
   // A gift that cannot be sent: the fixed line comes, and the page keeps room for it at its end.
   relay.pause()
   try {
@@ -350,18 +388,7 @@ test('feel: a one-press claim moves the cards below into place, and the waiting 
         .map((el) => el.textContent.trim().slice(0, 40))
     })
     assert.deepEqual(under, [], 'nothing of the page is under the line at the end of the page')
-    // The card and the line say the same for as long as either says the gift waits: after the
-    // servers accept it, both stay until the list has been read again, and end together.
-    await page.evaluate(() => {
-      window.__apart = []
-      const look = () => {
-        const line = document.querySelector('.giver-sending__line:not(.is-leaving):not(.giver-sending__line--sent)')
-        const label = [...document.querySelectorAll('.giver-line__pending')].some((el) => el.textContent.includes('Not sent yet'))
-        if (Boolean(line) !== label) window.__apart.push(line ? 'the line says it waits, the card does not' : 'the card says it waits, the line does not')
-      }
-      look()
-      new MutationObserver(look).observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true })
-    })
+    assert.equal(await page.getByText('Not sent yet', { exact: true }).count(), 1)
   } finally {
     relay.resume()
   }
@@ -374,7 +401,25 @@ test('feel: a one-press claim moves the cards below into place, and the waiting 
   assert.deepEqual(await page.evaluate(() => window.__apart), [], 'the card and the line agree')
   assert.equal(await page.getByText('Not sent yet').count(), 0)
   await page.locator('.giver-sending__line').waitFor({ state: 'detached', timeout: 6000 })
-  assertNoProblems(u.problems.filter((p) => !/WebSocket|ERR_CONNECTION|connection/i.test(p)))
+
+  // The same across a return from offline. A gift changed offline says so in both places at
+  // once; back online both stay exactly as they are while it is sent (the card does not lose its
+  // line a second before the screen's line changes), and both end with "Sent.".
+  await u.context.setOffline(true)
+  try {
+    await first.getByRole('button', { name: 'Mark bought' }).click()
+    await page.locator('.giver-sending__line').filter({ hasText: 'You are offline' }).waitFor({ timeout: 3000 })
+    assert.equal(await first.getByText('Not sent yet').count(), 1)
+    await page.waitForTimeout(600)
+  } finally {
+    await u.context.setOffline(false)
+  }
+  await page.locator('.giver-sending__line--sent').waitFor({ timeout: 20000 })
+  assert.equal(await page.getByText('Not sent yet').count(), 0)
+  assert.deepEqual(await page.evaluate(() => window.__apart), [], 'the card and the line agree across a return from offline')
+  // "Not sent yet. Hippo keeps trying." was never the line's reason: the gift went out as soon as it could.
+  await page.locator('.giver-sending__line').waitFor({ state: 'detached', timeout: 6000 })
+  assertNoProblems(u.problems.filter((p) => !/WebSocket|ERR_CONNECTION|ERR_INTERNET_DISCONNECTED|connection/i.test(p)))
   await u.context.close()
 })
 

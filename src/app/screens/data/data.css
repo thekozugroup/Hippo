@@ -178,4 +178,11 @@
   .data-server__dot {
     background: CanvasText;
   }
+  /* Edges drawn as shadows are dropped in forced colours: an outline inside the same box stands in. */
+  .data-map,
+  .data-map__icon,
+  .data-servers {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
 }

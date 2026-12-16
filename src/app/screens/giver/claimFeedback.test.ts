@@ -1,4 +1,4 @@
-import { createElement, type ReactNode } from 'react'
+import { createElement, useSyncExternalStore, type ReactNode } from 'react'
 import { act, renderHook } from '@testing-library/react'
 import type { ClaimActionResult, ClaimOutcome, ClaimPayload, GiverListSession } from '../../../core/index.ts'
 import { NotifyContext } from '../../core/notify.ts'
@@ -270,6 +270,7 @@ describe('"Sent." on the giver screen waits for the list to be read again', () =
   /** A watch as the screen makes it: `read` is the list being read again, ended by `answer()`. */
   function screenWatch() {
     const log: string[] = []
+    const waits: string[] = []
     let pending: string[] = ['c1']
     let gifts: MyGift[] = [{ id: 'c1', title: 'Wool socks', lost: null }]
     let answer: () => void = () => undefined
@@ -285,6 +286,7 @@ describe('"Sent." on the giver screen waits for the list to be read again', () =
           return new Promise<void>((resolve) => (answer = resolve))
         },
         hold: (held) => log.push(held.length > 0 ? `hold ${held.join(' ')}` : 'release'),
+        waits: (ids) => waits.push(ids.join(' ')),
         unsay: () => log.push('UNSAY'),
       },
     )
@@ -292,6 +294,7 @@ describe('"Sent." on the giver screen waits for the list to be read again', () =
     return {
       watch,
       log,
+      waits,
       reads: () => reads,
       setPending: (ids: string[]) => {
         pending = ids
@@ -325,10 +328,12 @@ describe('"Sent." on the giver screen waits for the list to be read again', () =
     const h = screenWatch()
     h.watch.watch(['c1'])
     h.setPending([])
-    // The read brings the other giver's earlier gift.
+    // The read brings the other giver's earlier gift. The gift is not held a moment longer: the
+    // screen stops saying "not sent yet" of it in the same breath as it says it does not count.
     h.setGifts([{ id: 'c1', title: 'Wool socks', lost: 'taken' }])
+    expect(h.log).toEqual(['hold c1', 'release', LOST])
     await h.answer()
-    expect(h.log).toEqual(['hold c1', LOST, 'release'])
+    expect(h.log).toEqual(['hold c1', 'release', LOST])
   })
 
   it('takes "Sent." back when the gift it was said for is beaten a moment later', async () => {
@@ -376,7 +381,7 @@ describe('"Sent." on the giver screen waits for the list to be read again', () =
     expect(h.log).toEqual(['hold c1', 'release', 'hold c1 c2', 'release', 'SENT'])
   })
 
-  it('a gift that goes out during the read is held with the others, and "Sent." is said once for all', async () => {
+  it('a gift that goes out during the read is held with the others, and the list is read once more for it before one "Sent." for all', async () => {
     const h = screenWatch()
     h.setGifts([
       { id: 'c1', title: 'Wool socks', lost: null },
@@ -391,8 +396,94 @@ describe('"Sent." on the giver screen waits for the list to be read again', () =
     h.setPending([])
     expect(h.log).toEqual(['hold c1', 'hold c1 c2'])
     expect(h.reads()).toBe(1)
+    // The read that was under way began before "c2" went out, so it says nothing about "c2":
+    // both stay held, and a read that begins now decides.
     await h.answer()
-    expect(h.log).toEqual(['hold c1', 'hold c1 c2', 'release', 'SENT'])
+    expect(h.log).toEqual(['hold c1', 'hold c1 c2', 'hold c1 c2'])
+    expect(h.reads()).toBe(2)
+    await h.answer()
+    expect(h.log).toEqual(['hold c1', 'hold c1 c2', 'hold c1 c2', 'release', 'SENT'])
+    expect(h.reads()).toBe(2)
+  })
+
+  it('never says "Sent." for a gift that went out during the read and is beaten in the read made for it', async () => {
+    const h = screenWatch()
+    h.setGifts([
+      { id: 'c1', title: 'Wool socks', lost: null },
+      { id: 'c2', title: 'Tea set', lost: null },
+    ])
+    h.setPending(['c1', 'c2'])
+    h.watch.watch(['c1', 'c2'])
+    h.setPending(['c2'])
+    h.setPending([])
+    // "c1" went out while "c2" still waited, so no read had begun: one read, after both, for both.
+    expect(h.reads()).toBe(1)
+    await h.answer()
+    expect(h.log).toEqual(['hold c1 c2', 'release', 'SENT'])
+
+    // Now with "c2" going out while "c1" is read: the second read brings the other giver's gift.
+    const late = screenWatch()
+    late.setGifts([
+      { id: 'c1', title: 'Wool socks', lost: null },
+      { id: 'c2', title: 'Tea set', lost: null },
+    ])
+    late.watch.watch(['c1'])
+    late.setPending(['c2'])
+    late.watch.watch(['c2'])
+    late.setPending([])
+    await late.answer()
+    expect(late.log).not.toContain('SENT')
+    late.setGifts([
+      { id: 'c1', title: 'Wool socks', lost: null },
+      { id: 'c2', title: 'Tea set', lost: 'taken' },
+    ])
+    await late.answer()
+    // "Sent." is true of "c1", and is not said of "c2", which has its own message.
+    expect(late.log).toEqual(['hold c1', 'hold c1 c2', 'hold c1 c2', 'hold c1', 'Someone else got Tea set first, so yours does not count.', 'release', 'SENT'])
+    late.setGifts([
+      { id: 'c1', title: 'Wool socks', lost: 'taken' },
+      { id: 'c2', title: 'Tea set', lost: 'taken' },
+    ])
+    expect(late.log.slice(-2)).toEqual(['UNSAY', LOST])
+  })
+
+  it('a gift that went out during the read and one that still waits: no extra read, the one that follows covers both', async () => {
+    const h = screenWatch()
+    h.setGifts([
+      { id: 'c1', title: 'Wool socks', lost: null },
+      { id: 'c2', title: 'Tea set', lost: null },
+      { id: 'c3', title: 'Mug', lost: null },
+    ])
+    h.watch.watch(['c1'])
+    h.setPending(['c2', 'c3'])
+    h.watch.watch(['c2', 'c3'])
+    h.setPending(['c3'])
+    await h.answer()
+    expect(h.reads()).toBe(1)
+    expect(h.log).toEqual(['hold c1', 'hold c1 c2', 'release'])
+    h.setPending([])
+    expect(h.reads()).toBe(2)
+    await h.answer()
+    expect(h.log).toEqual(['hold c1', 'hold c1 c2', 'release', 'hold c1 c2 c3', 'release', 'SENT'])
+    expect(h.reads()).toBe(2)
+  })
+
+  it('tells the screen which gifts it knows are not sent, as that changes', () => {
+    const h = screenWatch()
+    expect(h.waits).toEqual([])
+    h.watch.watch(['c1'])
+    // Told again of the same gift: no news.
+    h.watch.watch(['c1'])
+    // A gift that is not waiting (it went out meanwhile) is not taken on.
+    h.watch.watch(['c9'])
+    expect(h.waits).toEqual(['c1'])
+    h.setPending(['c1', 'c2'])
+    h.watch.watch(['c2'])
+    expect(h.waits).toEqual(['c1', 'c1 c2'])
+    h.setPending(['c2'])
+    expect(h.waits).toEqual(['c1', 'c1 c2', 'c2'])
+    h.setPending([])
+    expect(h.waits).toEqual(['c1', 'c1 c2', 'c2', ''])
   })
 
   it('says "Sent." on the servers\' own word when the read fails', async () => {
@@ -445,9 +536,11 @@ describe('useSentWatch: what the screen waits for before "Sent."', () => {
 
   it('gives a gift sent just before mine a moment to arrive, then reads the list, then says "Sent."', async () => {
     const s = screen()
-    s.hook.result.current[0].watch(['c1'])
+    act(() => void s.hook.result.current[0].watch(['c1']))
+    // The screen says of this gift that it waits, from now on.
+    expect(s.said()).toMatchObject({ held: [], waiting: ['c1'] })
     s.change({ pendingClaimIds: [] })
-    expect(s.said()).toMatchObject({ said: 0, held: ['c1'] })
+    expect(s.said()).toMatchObject({ said: 0, held: ['c1'], waiting: [] })
     await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS - 1))
     expect(s.read).not.toHaveBeenCalled()
     await act(() => vi.advanceTimersByTimeAsync(1))
@@ -465,8 +558,11 @@ describe('useSentWatch: what the screen waits for before "Sent."', () => {
     s.hook.result.current[0].watch(['c1'])
     s.change({ pendingClaimIds: [] })
     await act(() => vi.advanceTimersByTimeAsync(300))
+    expect(s.said()).toMatchObject({ held: ['c1'] })
     s.change({ items: [{ item: { title: 'Wool socks' }, state: { rows: [row(true)] } }] })
     expect(s.notify.mock.calls).toEqual([['Someone else got Wool socks first, so yours does not count.']])
+    // And nothing on the screen goes on saying the gift waits: it was sent, and it lost.
+    expect(s.said()).toMatchObject({ said: 0, held: [], waiting: [] })
     await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS + CONFIRM_MS))
     expect(s.said()).toMatchObject({ said: 0, unsaid: 0, held: [] })
     expect(s.notify).toHaveBeenCalledTimes(1)
@@ -480,5 +576,50 @@ describe('useSentWatch: what the screen waits for before "Sent."', () => {
     s.hook.unmount()
     await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS + CONFIRM_MS))
     expect(s.read).not.toHaveBeenCalled()
+  })
+})
+
+describe('useSentWatch: one picture per render', () => {
+  it('a gift going out reaches the screen as gone and held in the same render, never as gone and forgotten', async () => {
+    // The list's own state comes through a store and the watch's through React state. The
+    // screen's line and the cards rely on seeing both changes at once: a render with the gift
+    // neither waiting nor held would drop "Not sent yet" and lose "Sent.".
+    const notify = vi.fn()
+    const listeners = new Set<() => void>()
+    let view = { pendingClaimIds: ['c1'], items: [{ item: { title: 'Wool socks' }, state: { rows: [{ claimId: 'c1', mine: true, conflict: false, currencyMismatch: false }] } }] }
+    const session = {
+      getSnapshot: () => view,
+      subscribe: (fn: () => void) => {
+        listeners.add(fn)
+        return () => listeners.delete(fn)
+      },
+      refresh: () => new Promise<never[]>(() => undefined),
+    } as unknown as GiverListSession
+    const renders: string[] = []
+    const hook = renderHook(
+      () => {
+        const now = useSyncExternalStore(session.subscribe, session.getSnapshot)
+        const [sent, said] = useSentWatch(session)
+        renders.push(`pending ${now.pendingClaimIds.join(' ')} | held ${said.held.join(' ')} | waiting ${said.waiting.join(' ')}`)
+        return sent
+      },
+      { wrapper: ({ children }: { children: ReactNode }) => createElement(NotifyContext, { value: notify }, children) },
+    )
+    act(() => void hook.result.current.watch(['c1']))
+    expect(renders.at(-1)).toBe('pending c1 | held  | waiting c1')
+    renders.length = 0
+    // As in the app: the servers' answer arrives outside any React event, and nothing gathers the updates.
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    env.IS_REACT_ACT_ENVIRONMENT = false
+    try {
+      view = { ...view, pendingClaimIds: [] }
+      for (const fn of listeners) fn()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    } finally {
+      env.IS_REACT_ACT_ENVIRONMENT = true
+    }
+    expect(renders.length).toBeGreaterThan(0)
+    expect(new Set(renders)).toEqual(new Set(['pending  | held c1 | waiting ']))
+    hook.unmount()
   })
 })

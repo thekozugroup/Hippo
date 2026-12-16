@@ -1,5 +1,6 @@
 import { act, render } from '@testing-library/react'
 import { Screen } from './Screen.tsx'
+import { appScrolls } from '../appScroll.ts'
 
 const root = document.documentElement
 
@@ -57,6 +58,27 @@ describe('Screen: the floating action steps aside while the page scrolls down', 
     expect(root.dataset.fabAway).toBe('')
     scrollTo(0)
     expect(root.dataset.fabAway).toBeUndefined()
+  })
+
+  it('a scroll the app makes itself is not reading: the action stays, and the person\'s next scroll counts from there', () => {
+    // A second ago, so that nothing of this is left for the next test.
+    const t = performance.now() - 1000
+    const now = vi.spyOn(performance, 'now').mockReturnValue(t)
+    render(page(true))
+    // A wish was just added, and its row is brought into view.
+    appScrolls()
+    scrollTo(24)
+    expect(root.dataset.fabAway).toBeUndefined()
+    now.mockReturnValue(t + 250)
+    scrollTo(60)
+    expect(root.dataset.fabAway).toBeUndefined()
+    // A moment later the person scrolls on: that is reading, measured from where the app left the page.
+    now.mockReturnValue(t + 400)
+    scrollTo(66)
+    expect(root.dataset.fabAway).toBeUndefined()
+    scrollTo(200)
+    expect(root.dataset.fabAway).toBe('')
+    now.mockRestore()
   })
 
   it('leaves nothing behind when the screen goes, and a screen with no floating action never sets it', () => {

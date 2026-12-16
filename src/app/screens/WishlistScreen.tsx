@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Plus, Share2, SlidersHorizontal, Tags, X } from 'lucide-react'
 import {
+  appScrolls,
   Button,
   Chip,
   EmptyState,
@@ -62,7 +63,9 @@ export function WishlistScreen() {
   const freshRow = useRef<HTMLLIElement>(null)
   const freshShown = fresh !== undefined && allItems !== undefined
   useEffect(() => {
-    if (freshShown) freshRow.current?.scrollIntoView?.({ block: 'nearest' })
+    if (!freshShown) return
+    appScrolls()
+    freshRow.current?.scrollIntoView?.({ block: 'nearest' })
   }, [freshShown])
 
   const pool = (allItems ?? []).filter((i) => (showArchived ? i.archivedAt !== undefined : i.archivedAt === undefined))

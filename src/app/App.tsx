@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Route, Router, Switch, useLocation } from 'wouter'
 import type { Core } from '../core/index.ts'
-import { Skeleton } from '../ui/index.ts'
+import { appScrolls, Skeleton } from '../ui/index.ts'
 import { useCore } from './core/context.ts'
 import { endBoot, isSetupBoot } from './core/boot.ts'
 import { homeRedirect, peekCaptureDraft } from './core/capture.ts'
@@ -120,6 +120,7 @@ function restoreScroll(y: number): void {
   for (const ev of ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const) window.addEventListener(ev, cancel, opts)
   const tick = () => {
     if (stop) return
+    appScrolls()
     window.scrollTo(0, y)
     if (Math.abs(window.scrollY - y) < 2 || performance.now() > until) {
       for (const ev of ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const) window.removeEventListener(ev, cancel, opts)
@@ -145,6 +146,7 @@ function RouteFocus() {
       return
     }
     const y = takeRestoredScroll()
+    appScrolls()
     window.scrollTo(0, 0)
     if (y !== undefined && y > 0) restoreScroll(y)
     // Leaving Home or setup: whatever shows now has its own background.

@@ -30,7 +30,7 @@ import { formatEventWhen, plural, possessive } from '../../lib/format.ts'
 import { useCopied } from '../../lib/copied.ts'
 import { ClaimSheet, type SheetRequest } from './ClaimSheet.tsx'
 import { GiverItemCard, MyGiftLine } from './GiverItemCard.tsx'
-import { describeRow, itemHeadingId, LATE_SEND_MS, orderHighlights, SENT_NOTE, SENT_SHOWN_MS, OWNER_HIDDEN_NOTE, requestItemId, todayIso } from './giverText.ts'
+import { describeRow, itemHeadingId, orderHighlights, SENT_NOTE, SENT_SHOWN_MS, OWNER_HIDDEN_NOTE, requestItemId, todayIso } from './giverText.ts'
 import { useSentWatch } from './claimFeedback.ts'
 import { useMarkPurchased } from './useMarkPurchased.ts'
 import { useClaimNow } from './useClaimNow.ts'
@@ -82,9 +82,19 @@ function ConnectionBanner({ hasList, onRetry }: { hasList: boolean; onRetry: () 
 /** How long past its animation a leaving line may stay before it is taken away regardless. */
 const LEAVE_SPARE_MS = 100
 
+/** What the screen's line for my waiting gifts can say, and whether a line on its way out made way for another. */
+type Line = 'waiting' | 'offline' | 'sent'
+type Leaving = Partial<Record<Line, { swapped: boolean }>>
+const LINES: Record<Line, string> = {
+  waiting: 'Your gifts are not sent yet. Hippo keeps trying.',
+  offline: 'You are offline. Your gifts are sent when you are back online.',
+  sent: SENT_NOTE,
+}
+
 /**
  * A quiet line while some of my gifts have waited a while for the sync servers (the cards say
- * which, "Not sent yet"). It is one polite live region that stays in place, so it is announced
+ * which, "Not sent yet"; `waiting` and `offline` come from `useNotSent`, which decides both, so
+ * the line and the cards change in one render). It is one polite live region that stays in place, so it is announced
  * when it appears, once, and not for every gift. It floats above the bottom edge of the window
  * (outside the page, so nothing on the page moves when it comes or goes), under the toast.
  * Once the gifts have gone out the same line says "Sent." with the check for a moment (`sent`
@@ -95,72 +105,58 @@ const LEAVE_SPARE_MS = 100
  * takes focus is never brought into view under it. Room once given stays for as long as the list
  * is open, so nothing moves when the line goes either.
  */
-export function SendingNote({ waiting, holding = false, sent = 0, unsent = 0, onShown }: { waiting: boolean; holding?: boolean; sent?: number; unsent?: number; onShown?: () => void }) {
+export function SendingNote({ waiting, offline = false, sent = 0, unsent = 0 }: { waiting: boolean; offline?: boolean; sent?: number; unsent?: number }) {
   const line = useRef<HTMLSpanElement>(null)
-  const browserOnline = useBrowserOnline()
-  const [late, setLate] = useState(false)
   // Whether the waiting words were showing at the last render.
   const [seen, setSeen] = useState(false)
-  // The gifts have gone out and the list is being read again before "Sent." is said (`holding`):
-  // a line that shows stays as it is until then. It keeps a line, and never brings one: gifts the
-  // line never showed are not said to be waiting once they have been sent.
-  const kept = holding && seen
-  if (!waiting && !kept && late) setLate(false)
-  useEffect(() => {
-    if (!waiting) return
-    const t = setTimeout(() => setLate(true), LATE_SEND_MS)
-    return () => clearTimeout(t)
-  }, [waiting])
-  // Going offline is said at once. Coming back is not: the gifts are sent in that moment, and
-  // "not sent yet" is only said if they have still not gone out after the same wait as above.
-  const [online, setOnline] = useState(browserOnline)
-  if (!browserOnline && online) setOnline(false)
-  useEffect(() => {
-    if (!browserOnline || online) return
-    const t = setTimeout(() => setOnline(true), LATE_SEND_MS)
-    return () => clearTimeout(t)
-  }, [browserOnline, online])
-  // Offline nothing is on its way, so there is no quick send to wait out: the line is there at once.
-  const shown = (waiting && (late || !online)) || kept
   // "Sent." takes the line's place for a moment, then the line goes. It is the end of a wait that
-  // was said here: gifts that went out before the line ever showed get no "Sent." from nowhere.
+  // was said here: gifts that went out before the line ever showed get no "Sent." from nowhere,
+  // and while another gift still waits the line goes on saying that (its own "Sent." follows).
   // `unsent` takes it back at once (the gifts turned out not to count; their own message says so).
   const [said, setSaid] = useState({ sent, unsent })
   const [doneWas, setDone] = useState(false)
   // Known in this very render, so what follows sees one state and not one that is half changed.
   let done = doneWas
   if (sent !== said.sent || unsent !== said.unsent) {
-    done = unsent === said.unsent && (seen || shown)
+    done = unsent === said.unsent && seen && !waiting
     setSaid({ sent, unsent })
     setDone(done)
   }
-  if (seen !== shown) setSeen(shown)
+  if (seen !== waiting) setSeen(waiting)
   useEffect(() => {
     if (!done) return
     const t = setTimeout(() => setDone(false), SENT_SHOWN_MS)
     return () => clearTimeout(t)
   }, [done, said])
-  useEffect(() => {
-    if (shown) onShown?.()
-    // Only the line's coming is the news; the function itself may be new on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown])
-  const state: 'waiting' | 'sent' | null = shown ? 'waiting' : done ? 'sent' : null
-  const waitingText = online ? 'Your gifts are not sent yet. Hippo keeps trying.' : 'You are offline. Your gifts are sent when you are back online.'
+  const state: Line | null = waiting ? (offline ? 'offline' : 'waiting') : done ? 'sent' : null
   // The line that was there leaves over `--dur-exit` (as a toast does) and is not cut: it sinks out
-  // when nothing follows it, and cross-fades with the line that takes its place. `swap` says the
-  // line now showing took another's place, so it fades in where it is and does not rise.
-  const [was, setWas] = useState<{ state: typeof state; text: string; swap: boolean }>({ state, text: waitingText, swap: false })
-  const [leaving, setLeaving] = useState<{ state: 'waiting' | 'sent'; text: string; swapped: boolean } | null>(null)
-  if (was.state !== state || (state === 'waiting' && was.text !== waitingText)) {
-    setWas({ state, text: waitingText, swap: was.state !== state ? was.state !== null && state !== null : was.swap })
-    if (was.state !== state) setLeaving(was.state ? { state: was.state, text: was.text, swapped: state !== null } : null)
+  // when nothing follows it, and cross-fades with the line that takes its place, also when only
+  // the reason for the wait changes. `swap` says the line now showing took another's place, so
+  // it fades in where it is and does not rise.
+  const [was, setWas] = useState<{ state: typeof state; swap: boolean }>({ state, swap: false })
+  // Each line leaves on its own: "Sent." taken back while the waiting line is still fading out
+  // leaves both to finish, and neither is cut.
+  const [leaving, setLeaving] = useState<Leaving>({})
+  if (was.state !== state) {
+    setWas({ state, swap: was.state !== null && state !== null })
+    // The line that comes (back) is live again; the one that was there leaves.
+    const next = { ...leaving }
+    if (state) delete next[state]
+    if (was.state) next[was.state] = { swapped: state !== null }
+    setLeaving(next)
   }
-  // The line goes when its leaving animation has ended (so it is never cut short of nothing); the
+  const gone = (kind: Line) =>
+    setLeaving((now) => {
+      if (!now[kind]) return now
+      const rest = { ...now }
+      delete rest[kind]
+      return rest
+    })
+  // A line goes when its leaving animation has ended (so it is never cut short of nothing); the
   // timer is for where no animation runs (reduced motion) or its end is not reported.
   useEffect(() => {
-    if (!leaving) return
-    const t = setTimeout(() => setLeaving(null), durationToken('--dur-exit', 160) + LEAVE_SPARE_MS)
+    if (Object.keys(leaving).length === 0) return
+    const t = setTimeout(() => setLeaving({}), durationToken('--dur-exit', 160) + LEAVE_SPARE_MS)
     return () => clearTimeout(t)
   }, [leaving])
   useLayoutEffect(() => {
@@ -187,10 +183,10 @@ export function SendingNote({ waiting, holding = false, sent = 0, unsent = 0, on
   )
   return createPortal(
     <p className="giver-sending" role="status">
-      {(['waiting', 'sent'] as const).map((kind) => {
+      {(Object.keys(LINES) as Line[]).map((kind) => {
         // One element per line for as long as it is seen, live or leaving, so its check is drawn once.
         const live = state === kind
-        const out = !live && leaving?.state === kind
+        const out = live ? undefined : leaving[kind]
         if (!live && !out) return null
         return (
           <span
@@ -198,16 +194,11 @@ export function SendingNote({ waiting, holding = false, sent = 0, unsent = 0, on
             ref={live ? line : undefined}
             aria-hidden={out ? 'true' : undefined}
             // The check inside has animations of its own: only the line's own end counts.
-            onAnimationEnd={out ? (e) => e.target === e.currentTarget && setLeaving(null) : undefined}
-            className={cx(
-              'giver-sending__line',
-              kind === 'sent' && 'giver-sending__line--sent',
-              out ? 'is-leaving' : was.swap ? 'is-swap' : 'motion-enter',
-              out && leaving?.swapped && 'is-swapped',
-            )}
+            onAnimationEnd={out ? (e) => e.target === e.currentTarget && gone(kind) : undefined}
+            className={cx('giver-sending__line', kind === 'sent' && 'giver-sending__line--sent', out ? 'is-leaving' : was.swap ? 'is-swap' : 'motion-enter', out?.swapped && 'is-swapped')}
           >
             {kind === 'sent' ? <SuccessCheck ring /> : <CloudOff aria-hidden="true" />}
-            <span>{kind === 'sent' ? SENT_NOTE : live ? waitingText : leaving?.text}</span>
+            <span>{LINES[kind]}</span>
           </span>
         )
       })}
@@ -477,9 +468,6 @@ function GiverList({
   const [confirmForget, setConfirmForget] = useState(false)
   const [forgetting, setForgetting] = useState(false)
   const [sent, sentSaid] = useSentWatch(session)
-  // A gift that waits long enough for the line to say so is watched from then on, however its
-  // action ends: when it has gone out, the line that said the wait says its end.
-  const watchShown = () => void sent.watch(session.getSnapshot().pendingClaimIds)
   const markPurchased = useMarkPurchased(session, sent)
   // The button pressed is gone once the gift is mine (or someone else's), so focus goes to the wish.
   const claimNow = useClaimNow(session, sent, focusItem)
@@ -499,7 +487,16 @@ function GiverList({
   const [cardsView, setCardsView] = useState(view)
   if (!request && cardsView !== view) setCardsView(view)
   const cards = request ? cardsView : view
-  const notSent = useNotSent(cards.pendingClaimIds, view.meta !== null, sentSaid.held)
+  // What is said of gifts that are not sent goes by the list as it is now, also under a sheet:
+  // the cards and the screen's line say it together.
+  const lost = view.items.flatMap((v) => v.state.rows.filter((r) => r.mine && (r.conflict || r.currencyMismatch)).map((r) => r.claimId))
+  const notSent = useNotSent(view.pendingClaimIds, { opened: view.meta !== null, held: sentSaid.held, told: sentSaid.waiting, lost })
+  // A gift that is said to wait is watched from then on, however its action ends: when it has
+  // gone out, the line that said the wait says its end.
+  const saidToWait = notSent.claimIds
+  useEffect(() => {
+    if (saidToWait.length > 0) sent.watch(saidToWait)
+  }, [sent, saidToWait])
   // A card that grows by a line (a gift of mine, with its actions) moves everything under it: the
   // cards below and the rest of the page glide to their new place and do not jump.
   const cardList = useRef<HTMLDivElement>(null)
@@ -616,7 +613,7 @@ function GiverList({
 
       {view.status === 'offline' ? <ConnectionBanner hasList={meta !== null} onRetry={() => session.retryNow()} /> : null}
       {/* While the sync servers are not reached at all, the banner above says it already. */}
-      {meta && view.status !== 'unpublished' ? <SendingNote waiting={view.status !== 'offline' && view.pendingClaimIds.length > 0} holding={sentSaid.held.length > 0} sent={sentSaid.said} unsent={sentSaid.unsaid} onShown={watchShown} /> : null}
+      {meta && view.status !== 'unpublished' ? <SendingNote waiting={view.status !== 'offline' && notSent.claimIds.length > 0} offline={notSent.offline} sent={sentSaid.said} unsent={sentSaid.unsaid} /> : null}
 
       {showIntro && meta && view.status !== 'unpublished' && !gone ? (
         <GiverIntro
@@ -675,7 +672,7 @@ function GiverList({
                 <GiverItemCard
                   key={v.item.id}
                   view={v}
-                  notSentClaimIds={notSent}
+                  notSentClaimIds={notSent.claimIds}
                   onRequest={open}
                   onMarkPurchased={(row, p) => void markPurchased(row, p)}
                 />

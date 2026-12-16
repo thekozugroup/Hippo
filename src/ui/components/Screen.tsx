@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type FocusEvent, type ReactNode } from 'react'
+import { appScrolls, scrolledByApp } from '../appScroll.ts'
 import { cx } from '../cx.ts'
 import { HeroBackground } from './HeroBackground.tsx'
 import { Sheet } from './Sheet.tsx'
@@ -75,7 +76,9 @@ function revealHero(e: FocusEvent<HTMLDivElement>) {
   } catch {
     // Older engines: leave the page where it is.
   }
-  if (byKeyboard) window.scrollTo({ top: 0 })
+  if (!byKeyboard) return
+  appScrolls()
+  window.scrollTo({ top: 0 })
 }
 
 /**
@@ -111,15 +114,20 @@ export function Screen({
       delete root.dataset.fab
     }
   }, [floating])
-  // While the page scrolls down, the floating action steps aside, so it is never on a row that is
-  // being read. It is back on the way up, at the top, and at the end of the page, where the last
-  // row is clear of it (Screen.css).
+  // While the person scrolls down, the floating action steps aside, so it is never on a row that
+  // is being read. It is back on the way up, at the top, and at the end of the page, where the last
+  // row is clear of it (Screen.css). A scroll the app makes itself (to a wish that was just added)
+  // is not reading: the action stays where the next press expects it.
   useEffect(() => {
     if (!floating) return
     const root = document.documentElement
     let last = window.scrollY
     const onScroll = () => {
       const y = window.scrollY
+      if (scrolledByApp()) {
+        last = y
+        return
+      }
       const moved = y - last
       if (Math.abs(moved) < FAB_SCROLL_MIN) return
       last = y

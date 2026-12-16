@@ -129,15 +129,22 @@ describe('giver wish card: my own gift', () => {
     expect(within(card).getByText('You are getting 1 of these')).toBeInTheDocument()
   })
 
-  it('one giver getting all of a wish wanted several times: the pill says it, and no line repeats it', () => {
+  it('one giver getting all of a wish wanted several times: the pill says it, with how many, and no line repeats it', () => {
     const theirs = renderCard(item({ quantity: 2 }), [claim(OTHER, { quantity: 2 })])
-    expect(within(theirs).getByText('Someone is getting these', { selector: '.status-pill' })).toBeInTheDocument()
+    expect(within(theirs).getByText('Someone is getting both', { selector: '.status-pill' })).toBeInTheDocument()
     expect(within(theirs).queryByText(/2 of these/)).toBeNull()
     cleanup()
-    const mine = renderCard(item({ quantity: 2 }), [claim(ME, { quantity: 2 })])
-    expect(within(mine).getByText("You're getting these", { selector: '.status-pill' })).toBeInTheDocument()
-    expect(within(mine).queryByText(/2 of these/)).toBeNull()
+    const mine = renderCard(item({ quantity: 3 }), [claim(ME, { quantity: 3 })])
+    // The number is what the giver goes shopping by, so it is on the card and not only behind "Change".
+    expect(within(mine).getByText("You're getting all 3", { selector: '.status-pill' })).toBeInTheDocument()
+    expect(within(mine).queryByText(/3 of these/)).toBeNull()
     expect(within(mine).getByRole('button', { name: 'Take back' })).toBeInTheDocument()
+    cleanup()
+    const bought = renderCard(item({ quantity: 3 }), [claim(ME, { quantity: 3, status: 'purchased' })])
+    expect(within(bought).getByText('You bought all 3', { selector: '.status-pill' })).toBeInTheDocument()
+    cleanup()
+    const named = renderCard(item({ quantity: 2 }), [claim(OTHER, { quantity: 2, status: 'purchased', nickname: 'Ben' })])
+    expect(within(named).getByText('Ben bought both', { selector: '.status-pill' })).toBeInTheDocument()
     cleanup()
     // Two givers, one each: the pill cannot say who, so each has a line.
     const both = renderCard(item({ quantity: 2 }), [claim(OTHER, { quantity: 1 }), claim(ME, { quantity: 1 }, T + 1000)])
@@ -150,77 +157,112 @@ describe('giver wish card: my own gift', () => {
     const hook = renderHook(({ pending }: { pending: string[] }) => useNotSent(pending), { initialProps: { pending: [] as string[] } })
     // On its way: nothing flashes, and the card does not grow by a line for a send that is answered.
     hook.rerender({ pending: ['a'] })
-    expect(hook.result.current).toEqual([])
+    expect(hook.result.current.claimIds).toEqual([])
     act(() => vi.advanceTimersByTime(2999))
-    expect(hook.result.current).toEqual([])
+    expect(hook.result.current.claimIds).toEqual([])
     // A second gift a moment later has its own wait, and does not restart the first one's.
     hook.rerender({ pending: ['a', 'b'] })
     act(() => vi.advanceTimersByTime(1))
-    expect(hook.result.current).toEqual(['a'])
+    expect(hook.result.current.claimIds).toEqual(['a'])
     act(() => vi.advanceTimersByTime(2999))
-    expect(hook.result.current).toEqual(['a', 'b'])
+    expect(hook.result.current.claimIds).toEqual(['a', 'b'])
     // Sent. A later change to the same gift gets the same moment to go out.
     hook.rerender({ pending: ['b'] })
-    expect(hook.result.current).toEqual(['b'])
+    expect(hook.result.current.claimIds).toEqual(['b'])
     hook.rerender({ pending: ['b', 'a'] })
-    expect(hook.result.current).toEqual(['b'])
+    expect(hook.result.current.claimIds).toEqual(['b'])
     act(() => vi.advanceTimersByTime(3000))
-    expect(hook.result.current).toEqual(['b', 'a'])
+    expect(hook.result.current.claimIds).toEqual(['b', 'a'])
     hook.unmount()
 
     // A gift that was waiting when the list opened says so at once: with the screen, or with what
     // the device saved of the list, which comes a moment after the screen.
     const opened = renderHook(() => useNotSent(['c']))
-    expect(opened.result.current).toEqual(['c'])
+    expect(opened.result.current.claimIds).toEqual(['c'])
     opened.unmount()
-    const loading = renderHook(({ pending, ready }: { pending: string[]; ready: boolean }) => useNotSent(pending, ready), { initialProps: { pending: [] as string[], ready: false } })
+    const loading = renderHook(({ pending, ready }: { pending: string[]; ready: boolean }) => useNotSent(pending, { opened: ready }), { initialProps: { pending: [] as string[], ready: false } })
     loading.rerender({ pending: ['c'], ready: true })
-    expect(loading.result.current).toEqual(['c'])
+    expect(loading.result.current.claimIds).toEqual(['c'])
     // From then on a new gift gets its moment.
     loading.rerender({ pending: ['c', 'e'], ready: true })
-    expect(loading.result.current).toEqual(['c'])
+    expect(loading.result.current.claimIds).toEqual(['c'])
     act(() => vi.advanceTimersByTime(3000))
-    expect(loading.result.current).toEqual(['c', 'e'])
+    expect(loading.result.current.claimIds).toEqual(['c', 'e'])
     loading.unmount()
+
+    // A gift whose action was told it is not sent says so at once: the send has been refused.
+    const told = renderHook(({ pending, told }: { pending: string[]; told: string[] }) => useNotSent(pending, { told }), { initialProps: { pending: [] as string[], told: [] as string[] } })
+    told.rerender({ pending: ['f', 'g'], told: [] })
+    expect(told.result.current.claimIds).toEqual([])
+    told.rerender({ pending: ['f', 'g'], told: ['f'] })
+    expect(told.result.current.claimIds).toEqual(['f'])
+    // And no longer once it has gone out, whatever the list of those told still holds.
+    told.rerender({ pending: ['g'], told: ['f'] })
+    expect(told.result.current.claimIds).toEqual([])
+    told.unmount()
+
+    // A gift that does not count is never said to wait, whatever else is true of it: its card
+    // says it lost, and "not sent yet" beside that would read as if it might still win.
+    const beaten = renderHook(({ pending, held, lost }: { pending: string[]; held: string[]; lost: string[] }) => useNotSent(pending, { held, lost }), {
+      initialProps: { pending: ['h', 'i'], held: [] as string[], lost: [] as string[] },
+    })
+    expect(beaten.result.current.claimIds).toEqual(['h', 'i'])
+    beaten.rerender({ pending: ['h', 'i'], held: [], lost: ['h'] })
+    expect(beaten.result.current.claimIds).toEqual(['i'])
+    // Also while it is held, and also offline, where every other gift says it at once.
+    beaten.rerender({ pending: [], held: ['i'], lost: ['h'] })
+    expect(beaten.result.current.claimIds).toEqual(['i'])
+    beaten.rerender({ pending: [], held: ['i'], lost: ['h', 'i'] })
+    expect(beaten.result.current.claimIds).toEqual([])
+    beaten.unmount()
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    const beatenOffline = renderHook(() => useNotSent(['h', 'i'], { lost: ['h'] }))
+    expect(beatenOffline.result.current.claimIds).toEqual(['i'])
+    beatenOffline.unmount()
+    vi.restoreAllMocks()
 
     // Offline nothing is on its way.
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
     const offline = renderHook(({ pending }: { pending: string[] }) => useNotSent(pending), { initialProps: { pending: [] as string[] } })
     offline.rerender({ pending: ['d'] })
-    expect(offline.result.current).toEqual(['d'])
+    expect(offline.result.current.claimIds).toEqual(['d'])
     vi.restoreAllMocks()
     vi.useRealTimers()
   })
 
   it('a gift that went out keeps "Not sent yet" while the list is read again, as the screen\'s line does; one that never said it gets none', () => {
     vi.useFakeTimers()
-    const hook = renderHook(({ pending, held }: { pending: string[]; held: string[] }) => useNotSent(pending, true, held), { initialProps: { pending: [] as string[], held: [] as string[] } })
+    const hook = renderHook(({ pending, held }: { pending: string[]; held: string[] }) => useNotSent(pending, { held }), { initialProps: { pending: [] as string[], held: [] as string[] } })
     hook.rerender({ pending: ['a'], held: [] })
     act(() => vi.advanceTimersByTime(3000))
     hook.rerender({ pending: ['a', 'b'], held: [] })
-    expect(hook.result.current).toEqual(['a'])
+    expect(hook.result.current.claimIds).toEqual(['a'])
     // Both went out. "a" said it was not sent, so it says so until the read is over; "b" never did.
     hook.rerender({ pending: [], held: ['a', 'b'] })
-    expect(hook.result.current).toEqual(['a'])
+    expect(hook.result.current.claimIds).toEqual(['a'])
     act(() => vi.advanceTimersByTime(5000))
-    expect(hook.result.current).toEqual(['a'])
+    expect(hook.result.current.claimIds).toEqual(['a'])
     hook.rerender({ pending: [], held: [] })
-    expect(hook.result.current).toEqual([])
+    expect(hook.result.current.claimIds).toEqual([])
     // The next change to "a" gets its own moment to go out, held or not.
     hook.rerender({ pending: ['a'], held: [] })
-    expect(hook.result.current).toEqual([])
+    expect(hook.result.current.claimIds).toEqual([])
     hook.unmount()
 
     // Offline the words show at once; back online and sent, they stay through the read too.
     const line = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
-    const offline = renderHook(({ pending, held }: { pending: string[]; held: string[] }) => useNotSent(pending, true, held), { initialProps: { pending: ['d'], held: [] as string[] } })
-    expect(offline.result.current).toEqual(['d'])
+    const offline = renderHook(({ pending, held }: { pending: string[]; held: string[] }) => useNotSent(pending, { held }), { initialProps: { pending: ['d'], held: [] as string[] } })
+    expect(offline.result.current.claimIds).toEqual(['d'])
     line.mockReturnValue(true)
     act(() => void window.dispatchEvent(new Event('online')))
+    // Back online the gift is being sent: the words stay until it has gone out and been read.
+    expect(offline.result.current.claimIds).toEqual(['d'])
+    act(() => vi.advanceTimersByTime(400))
+    expect(offline.result.current.claimIds).toEqual(['d'])
     offline.rerender({ pending: [], held: ['d'] })
-    expect(offline.result.current).toEqual(['d'])
+    expect(offline.result.current.claimIds).toEqual(['d'])
     offline.rerender({ pending: [], held: [] })
-    expect(offline.result.current).toEqual([])
+    expect(offline.result.current.claimIds).toEqual([])
     vi.restoreAllMocks()
     vi.useRealTimers()
   })

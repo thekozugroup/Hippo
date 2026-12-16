@@ -292,7 +292,7 @@
   color: var(--accent);
 }
 /* Leaving: the line sinks out as a toast does. When another line takes its place ("Sent." after
-   the wait), the two cross-fade where they are and neither moves. */
+   the wait, or the wait with another reason), the two cross-fade where they are and neither moves. */
 .giver-sending__line.is-leaving {
   animation: giver-sending-out var(--dur-exit) var(--ease-in) forwards;
 }
@@ -333,9 +333,10 @@
   .giver-sending__line {
     border: 1px solid CanvasText;
   }
-  /* The card's edge is a shadow, which forced colours drop: an outline inside the same box
+  /* A card's edge is a shadow, which forced colours drop: an outline inside the same box
      stands in for it, so cards stay apart and nothing changes size. */
-  .giver-item {
+  .giver-item,
+  .giver-intro {
     outline: 1px solid CanvasText;
     outline-offset: -1px;
   }
@@ -355,7 +356,9 @@
 #giver-items:focus {
   outline: none;
 }
-.giver-item__title:focus-visible,
+/* The wish's name takes focus after a press on its card, and a keyboard user must see where
+   focus went: this outranks the rule that headings focused from script draw no ring (base.css). */
+.giver-item .giver-item__title:focus-visible,
 #giver-items:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

@@ -203,6 +203,16 @@
   animation-delay: calc(var(--dur-sheet) * 0.3);
   animation-duration: calc(var(--dur-sheet) * 0.7);
 }
+/* The page's old title is where the new page's back arrow comes: it is gone in that same first
+   part of the move, and the arrow (with the rest of the new page's headline) comes after it,
+   as the page does, so the two are never drawn over each other. */
+:root[data-nav-object][data-nav-dir='forward']::view-transition-old(hippo-headline) {
+  animation-duration: calc(var(--dur-sheet) * 0.3);
+}
+:root[data-nav-object][data-nav-dir='forward']::view-transition-new(hippo-headline) {
+  animation-delay: calc(var(--dur-sheet) * 0.3);
+  animation-duration: calc(var(--dur-sheet) * 0.7);
+}
 /* The page has no such title after all: the row's name goes with the rest of its page. */
 ::view-transition-old(hippo-object):only-child {
   animation: vt-fade-out var(--dur-press) var(--ease) both;

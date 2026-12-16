@@ -205,18 +205,38 @@ describe('taking a gift back: what is said is what happens', () => {
     expect(takeBackQuestion(what, 'Board game')).toBe('Board game is no longer on the list. This clears it from your gifts.')
     expect(takenBack(what)).toBe('Taken back.')
   })
-  it('a gift on a wish that was open all along (some were still left): "open again" is not said', () => {
-    const one = takeBackOf(row({}), { remainingQuantity: 2 })
-    expect(takeBackQuestion(one, 'Mug')).toBe('Mug. Others will see one more left to get.')
-    expect(takenBack(one)).toBe('Taken back. Others will see one more left to get.')
-    expect(takenBack(one, true)).toBe('Taken back on this device. Others will see one more left to get once you are back online.')
-    const two = takeBackOf(row({ quantity: 2 }), { remainingQuantity: 1 })
-    expect(takeBackQuestion(two, 'Mug')).toBe('Mug. Others will see 2 more left to get.')
-    expect(takenBack(two)).toBe('Taken back. Others will see 2 more left to get.')
+  it('a gift on a wish that others saw open all along (some were still left): "open again" is not said, and the card\'s own words are', () => {
+    // Wanted 3: I am getting one, and one is still left.
+    const one = takeBackOf(row({}), { status: 'partial', grantedQuantity: 2, remainingQuantity: 1 })
+    expect(one).toEqual({ kind: 'more', left: 2, of: 3 })
+    expect(takeBackQuestion(one, 'Mug')).toBe('Mug. Others will see 2 of 3 still wanted.')
+    expect(takenBack(one)).toBe('Taken back. Others will see 2 of 3 still wanted.')
+    expect(takenBack(one, true)).toBe('Taken back on this device. Others will see 2 of 3 still wanted once you are back online.')
+    // I am getting two of the three, and nobody else any.
+    const two = takeBackOf(row({ quantity: 2 }), { status: 'partial', grantedQuantity: 2, remainingQuantity: 1 })
+    expect(takeBackQuestion(two, 'Mug')).toBe('Mug. Others will see 3 of 3 still wanted.')
+    expect(takenBack(two)).toBe('Taken back. Others will see 3 of 3 still wanted.')
     // Mine was the last one: the wish was closed, and is open again.
-    expect(takeBackOf(row({}), { remainingQuantity: 0 })).toEqual({ kind: 'open' })
+    expect(takeBackOf(row({}), { status: 'claimed', grantedQuantity: 3, remainingQuantity: 0 })).toEqual({ kind: 'open' })
+    expect(takeBackOf(row({ status: 'purchased' }), { status: 'purchased', grantedQuantity: 1, remainingQuantity: 0 })).toEqual({ kind: 'open' })
     // A gift that does not count changes nothing, however many are left.
-    expect(takeBackOf(row({ conflict: true }), { remainingQuantity: 2 })).toEqual({ kind: 'not-counted' })
+    expect(takeBackOf(row({ conflict: true }), { status: 'partial', grantedQuantity: 1, remainingQuantity: 2 })).toEqual({ kind: 'not-counted' })
+  })
+  it('a wish whose rest is paid for with money shows "Covered": it was closed, so my gift taken back opens it again', () => {
+    // Wanted twice at $10. I am getting one, and someone chipped in the $10 for the other.
+    const kite: ItemPayload = { v: 1, id: '0'.repeat(32), title: 'Kite', quantity: 2, importance: 'want', allowContributions: true, updatedAt: T, price: { amount: 1000, currency: 'USD' } }
+    const claim = (pubkey: string, id: string, over: Partial<ClaimPayload>): ResolveClaim => ({
+      eventId: id.repeat(64),
+      pubkey,
+      eventCreatedAt: Math.floor(T / 1000) + 1,
+      payload: { v: 1, id: id.repeat(32), itemId: kite.id, kind: 'full', status: 'reserved', quantity: 1, createdAt: T, updatedAt: T, ...over } as ClaimPayload,
+    })
+    const state = resolveItemState(kite, [claim('a'.repeat(64), '1', {}), claim('b'.repeat(64), '2', { kind: 'pledge', quantity: undefined, amount: { amount: 1000, currency: 'USD' } })], { myPubkey: 'a'.repeat(64) })
+    // One of the two is still not claimed, and nobody can get it: the wish is covered.
+    expect(state).toMatchObject({ status: 'funded', remainingQuantity: 1 })
+    const what = takeBackOf(state.rows.find((r) => r.mine), state)
+    expect(what).toEqual({ kind: 'open' })
+    expect(takeBackQuestion(what, 'Kite')).toBe('Kite. Others will see it as open again.')
   })
 })
 

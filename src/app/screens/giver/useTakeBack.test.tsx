@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { act, renderHook } from '@testing-library/react'
-import { resolveItemState, type ClaimActionResult, type ClaimPayload, type ClaimRow, type GiverItemView, type GiverListSession, type GiverListView, type ItemPayload, type OnLocalClaim } from '../../../core/index.ts'
+import { resolveItemState, type ClaimActionResult, type ClaimPayload, type ClaimRow, type GiverItemView, type GiverListSession, type GiverListView, type ItemPayload, type ItemStatus, type OnLocalClaim } from '../../../core/index.ts'
 import { NotifyContext } from '../../core/notify.ts'
 import { createSentWatch } from './claimFeedback.ts'
 import { myRow, takesBackAtOnce, useTakeBack } from './useTakeBack.ts'
@@ -12,10 +12,10 @@ const claim: ClaimPayload = { v: 1, id: 'c'.repeat(32), itemId: item.id, kind: '
 const result = (ok = true): ClaimActionResult => ({ claim, result: { ok, relays: ok ? [{ relay: 'r', ok: true }] : [] }, outcome: { kind: 'counted' } })
 const row = (over: Partial<ClaimRow> = {}): ClaimRow => ({ claimId: claim.id, eventId: 'e', kind: 'full', quantity: 1, status: 'reserved', mine: true, conflict: false, currencyMismatch: false, ...over }) as ClaimRow
 
-/** `mine`: my gift on the wish as the list shows it at the press (none: its wish has left the list); `remainingQuantity`: how many of the wish are still to get then. */
-function setup(act1: (onLocal: OnLocalClaim) => Promise<ClaimActionResult>, mine: ClaimRow | null = row(), remainingQuantity = 0) {
+/** `mine`: my gift on the wish as the list shows it at the press (none: its wish has left the list); `status`: what others see of the wish then. */
+function setup(act1: (onLocal: OnLocalClaim) => Promise<ClaimActionResult>, mine: ClaimRow | null = row(), status: ItemStatus = 'claimed') {
   const withdraw = vi.fn((_claimId: string, onLocal: OnLocalClaim) => act1(onLocal))
-  const items = mine ? [{ item, state: { rows: [mine], remainingQuantity } }] : []
+  const items = mine ? [{ item, state: { rows: [mine], status, grantedQuantity: 2, remainingQuantity: 1 } }] : []
   const session = { withdraw, getSnapshot: () => ({ items, pendingClaimIds: [] }) as unknown as GiverListView, subscribe: () => () => undefined } as unknown as GiverListSession
   const notify = vi.fn()
   const settled = vi.fn()
@@ -96,12 +96,12 @@ describe('useTakeBack: the press takes the gift back', () => {
         return result()
       },
       row(),
-      2,
+      'partial',
     )
     await act(async () => {
       await hook.result.current(claim.id, item.id)
     })
-    expect(notify.mock.calls).toEqual([['Taken back. Others will see one more left to get.', { quiet: true }]])
+    expect(notify.mock.calls).toEqual([['Taken back. Others will see 2 of 3 still wanted.', { quiet: true }]])
   })
 
   it('a second press before the first is saved does nothing; a failure is said', async () => {
