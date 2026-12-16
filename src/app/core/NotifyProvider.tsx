@@ -32,11 +32,15 @@ export function NotifyProvider({ children }: { children: ReactNode }) {
         const at = Date.now()
         setSaid((prev) => {
           const n = (prev?.n ?? 0) + 1
-          const together = prev !== null && at - prev.at < SAID_TOGETHER_MS && !prev.messages.includes(message)
-          return together ? { messages: [...prev.messages, message].slice(-SAID_TOGETHER_MAX), n, at: prev.at } : { messages: [message], n, at }
+          if (prev === null || at - prev.at >= SAID_TOGETHER_MS) return { messages: [message], n, at }
+          // (Words that are among them already stay where they are: the others are not dropped
+          // for them, and the count makes the region change so that all are said.)
+          if (prev.messages.includes(message)) return { ...prev, n }
+          return { messages: [...prev.messages, message].slice(-SAID_TOGETHER_MAX), n, at: prev.at }
         })
       }
-      if (options.replace) setToast(null)
+      const { replace } = options
+      if (replace) setToast((prev) => (prev !== null && (replace === true || prev.message === replace) ? null : prev))
     },
     [show],
   )

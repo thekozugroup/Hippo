@@ -30,6 +30,43 @@ describe('background sync retry', () => {
     r.stop()
   })
 
+  it('sends at once when the browser comes back online, however short a while ago a pass began offline', async () => {
+    const { target, doc } = fakeEnv()
+    let online = false
+    let end: (() => void) | null = null
+    const run = vi.fn(() => new Promise<{ pending: boolean }>((resolve) => (end = () => resolve({ pending: !online }))))
+    const r = startSyncRetry(run, { minGapMs: 3000, baseMs: 60_000, target, doc, online: () => online })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(run).toHaveBeenCalledTimes(1)
+    // Back online while that pass is still under way: it is run again as soon as it ends.
+    online = true
+    target.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(500)
+    expect(run).toHaveBeenCalledTimes(1)
+    end!()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(run).toHaveBeenCalledTimes(2)
+    end!()
+    await vi.advanceTimersByTimeAsync(0)
+    // Offline and back within the gap, after a pass that began online: folded as before.
+    target.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(run).toHaveBeenCalledTimes(2)
+    // A pass that began offline and has ended: the browser coming back sends at once.
+    online = false
+    await vi.advanceTimersByTimeAsync(3000)
+    target.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(run).toHaveBeenCalledTimes(3)
+    end!()
+    await vi.advanceTimersByTimeAsync(100)
+    online = true
+    target.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(run).toHaveBeenCalledTimes(4)
+    r.stop()
+  })
+
   it('retries when the browser comes online or the page becomes visible, but not in bursts', async () => {
     const { target, doc } = fakeEnv()
     const run = vi.fn(async () => ({ pending: false }))

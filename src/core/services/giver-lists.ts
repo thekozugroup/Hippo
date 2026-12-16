@@ -218,6 +218,12 @@ export class GiverListSession {
   private whole = false
   /** The last attempt reached the relays and got no answer in its time (`GiverListView.silent`). */
   private silent = false
+  /**
+   * A late answer to a list that was never shown has begun to come (`receive`). What it has
+   * brought so far is not shown: the list is drawn once, whole, when the relay says that is all
+   * (`onLate`), or as far as it came if that takes longer than `firstRetryMs`.
+   */
+  private lateHeld = false
   private unsubscribe: Unsubscribe | null = null
   private timers = new Set<ReturnType<typeof setTimeout>>()
   private snapshot: GiverListView
@@ -386,6 +392,7 @@ export class GiverListSession {
         // A relay that was silent has sent all it holds after all: the list is read.
         if (attempt !== this.attempt || this.stopped) return
         noting = false
+        this.lateHeld = false
         this.whole = true
         this.connection = 'live'
         this.reconnects = 0
@@ -441,7 +448,8 @@ export class GiverListSession {
     if (typeof target.addEventListener !== 'function') return
     const onOnline = () => {
       if (this.stopped) return
-      if (this.connection === 'offline') this.retryNow()
+      // (The connection is a new one: a question asked over the old one is asked again.)
+      if (this.connection === 'offline') this.askNow(false)
       else if (this.pending.size > 0) {
         this.retryAttempt = 0
         this.retryPending()
@@ -451,16 +459,33 @@ export class GiverListSession {
     this.unwatchOnline = () => target.removeEventListener?.('online', onOnline)
   }
 
-  /** "Try again": asks the relays again now instead of waiting for the next retry. */
+  /**
+   * "Try again": asks the relays again now instead of waiting for the next retry. Relays that were
+   * reached and have not answered yet (`silent`) are not asked again: the question they have is
+   * kept, since a new one would throw away the answer they may be about to give. The list waits
+   * for it as it does for a new one, and says "not heard back" again after `firstRetryMs`.
+   */
   retryNow(): void {
+    this.askNow(true)
+  }
+
+  private askNow(keepAsked: boolean): void {
     if (this.stopped || !this.startPromise || this.connection === 'live') return
     // What the page shows while not reached stays on it while this try runs.
     if (this.connection === 'offline' && this.state.meta) this.whole = true
-    this.silent = false
+    const kept = keepAsked && this.silent && this.unsubscribe !== null
     this.connection = 'loading'
     this.reconnects = 0
     this.emit()
-    this.connect()
+    if (!kept) {
+      this.silent = false
+      this.connect()
+      return
+    }
+    const asked = this.attempt
+    this.later(this.firstRetryMs, () => {
+      if (asked === this.attempt) this.goOffline()
+    })
   }
 
   /**
@@ -476,8 +501,10 @@ export class GiverListSession {
    *
    * `silent`: the relays were reached and have not answered. Where their time is used up they are
    * not asked again at once, which would throw away the answer they may be about to give: the
-   * question stays asked for as long again, and an answer that comes then is taken (`onLate` in
-   * `connect`). The list says "not heard back" after `firstRetryMs`, as above.
+   * question stays asked for `eoseTimeoutMs` more at the least, whatever the pace of the retries,
+   * and an answer that comes then is taken (`onLate` in `connect`). The list says "not heard
+   * back" after `firstRetryMs`, as above. (Relays that say nothing within `firstRetryMs` and are
+   * done, a connection that opened and closed, hold no question: they are asked at the pace.)
    */
   private notReached(spentMs: number, silent = false): void {
     if (this.connection === 'live') return
@@ -497,7 +524,7 @@ export class GiverListSession {
     if (wait > 0 || this.connection === 'offline') {
       setSilent(silent)
       this.goOffline()
-      askAgain(silent && wait === 0 ? this.eoseTimeoutMs : wait)
+      askAgain(silent && spentMs >= this.firstRetryMs ? Math.max(wait, this.eoseTimeoutMs) : wait)
       return
     }
     if (silent) {
@@ -519,8 +546,26 @@ export class GiverListSession {
 
   private goOffline(): void {
     if (this.connection !== 'loading') return
+    // (What had arrived is shown as not reached from here on: it counts as shown.)
+    if (this.state.meta) this.whole = true
     this.connection = 'offline'
     this.emit()
+  }
+
+  /**
+   * An event came for a list that is shown as not reached and of which nothing was ever shown:
+   * a slow relay has begun to answer. The rest usually follows within a moment, so the list is
+   * not drawn wish by wish under the notice: see `lateHeld`.
+   */
+  private holdLate(): void {
+    if (this.lateHeld) return
+    this.lateHeld = true
+    this.later(this.firstRetryMs, () => {
+      if (!this.lateHeld) return
+      this.lateHeld = false
+      if (this.connection === 'offline' && this.state.meta) this.whole = true
+      this.emit()
+    })
   }
 
   private receive(e: NostrEvent): void {
@@ -537,6 +582,7 @@ export class GiverListSession {
     if (before && before.event.id !== a.event.id) this.forget(before.event.id)
     void cacheIfNewer(this.deps.db, this.topic, a.d, a.event).catch(() => undefined)
     if (a.type === 'item' || (a.type === 'claim' && a.event.pubkey === this.myPubkey)) this.rememberTitles()
+    if (this.connection === 'offline' && !this.whole) this.holdLate()
     this.emit()
   }
 
@@ -599,7 +645,9 @@ export class GiverListSession {
   // ---- View ----
 
   private buildView(): GiverListView {
-    const meta = this.state.meta?.payload ?? null
+    // (The start of a late answer to a list that was never shown is kept back: `lateHeld`.)
+    const held = this.lateHeld && this.connection === 'offline' && !this.whole
+    const meta = held ? null : (this.state.meta?.payload ?? null)
     const itemEvents = this.state.items()
     const claims = this.state.claims()
     const byItem = new Map<string, ResolveClaim[]>()

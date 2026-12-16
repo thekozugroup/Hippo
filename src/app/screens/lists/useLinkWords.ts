@@ -1,7 +1,7 @@
 // What a list's page says when a warning about a link ("Not shared yet", "New link not sent
 // yet", "Sharing not stopped yet") stops being true because the retry in the background got the
 // send through: the words for screen readers, and where focus goes that was on "Try again".
-import { useEffect, useRef, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import type { SharedList } from '../../../core/index.ts'
 import type { NotifyOptions } from '../../core/notify.ts'
 import { focusReplacement } from '../../../ui/focusReplacement.ts'
@@ -59,7 +59,9 @@ export interface RetryFocus {
  */
 export function useLinkWords({ area, waits, status, oldOn, silent, sending, say, sayGone }: LinkWordsInput): RetryFocus {
   const waited = useRef(waits)
+  const waitedFocus = useRef(waits)
   const retryHadFocus = useRef(false)
+  const focusFrame = useRef(0)
   // What is still to be said of the old link after a new one went out by itself.
   const pending = useRef<{ state: 'no' | 'waiting' | 'on'; timer: number }>({ state: 'no', timer: 0 })
   const gone = useRef(sayGone)
@@ -75,14 +77,30 @@ export function useLinkWords({ area, waits, status, oldOn, silent, sending, say,
     n.state = 'no'
   }, [sending])
 
+  // Focus that was on "Try again" goes to what stands in its place in the commit that takes the
+  // button away, while focus is on nothing: a frame later the app has parked it on the page's
+  // heading (`FocusKeeper`), and a screen reader starts to read that. Bringing the control into
+  // the window for someone using the keyboard waits a frame, for the page's parts to settle.
+  useLayoutEffect(() => {
+    const was = waitedFocus.current
+    waitedFocus.current = waits
+    if (was === null || waits !== null || status !== (was === 'stop' ? 'unpublished' : 'published')) return
+    if (!retryHadFocus.current) return
+    retryHadFocus.current = false
+    const target = () => area.current?.querySelector<HTMLElement>(was === 'stop' ? '[data-share-start]' : '[data-share-copy]')
+    const active = document.activeElement
+    if (!active || active === document.body) target()?.focus({ preventScroll: true })
+    window.cancelAnimationFrame(focusFrame.current)
+    focusFrame.current = window.requestAnimationFrame(() => {
+      const now = target()
+      focusReplacement(now, (el) => el === now)
+    })
+  }, [waits, status, area])
+
   useEffect(() => {
     const was = waited.current
     waited.current = waits
     if (was === null || waits !== null || status !== (was === 'stop' ? 'unpublished' : 'published')) return
-    if (retryHadFocus.current) {
-      retryHadFocus.current = false
-      window.requestAnimationFrame(() => focusReplacement(area.current?.querySelector<HTMLElement>(was === 'stop' ? '[data-share-start]' : '[data-share-copy]')))
-    }
     if (silent) return
     if (was === 'new-link' && oldOn) {
       const n = pending.current
@@ -110,6 +128,7 @@ export function useLinkWords({ area, waits, status, oldOn, silent, sending, say,
     const n = pending.current
     return () => {
       window.clearTimeout(n.timer)
+      window.cancelAnimationFrame(focusFrame.current)
       // The new link is out and nothing was said of it yet. (Once "stops working once…" was
       // said, that stays true, and when the old link ends is not known from elsewhere.)
       if (n.state === 'waiting') gone.current(LINK_WORDS.newLinkOldOn)

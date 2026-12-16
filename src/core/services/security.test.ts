@@ -106,9 +106,13 @@ describe('rotation is durable (finding 1)', () => {
     owner.transport.offline = true
     const { list: rotated } = await rotateList(owner, list.id)
     owner.transport.offline = false
-    // On restart the app repairs retired lists and syncs the list.
-    expect((await repairRetiredLists(owner)).every((r) => r.ok)).toBe(true)
+    // On restart the app syncs the list and repairs retired lists (the old link is cut off once
+    // the new one is out, and not before).
+    expect(await repairRetiredLists(owner)).toEqual([])
     expect((await syncList(owner, rotated.id)).ok).toBe(true)
+    const cut = await repairRetiredLists(owner)
+    expect(cut.length).toBe(1)
+    expect(cut.every((r) => r.ok)).toBe(true)
     const old = await openAsGiver(net, link, 'old')
     await waitFor(() => old.session.getSnapshot().status === 'unpublished')
     const fresh = await openAsGiver(net, buildShareLink(rotated, BASE), 'new')

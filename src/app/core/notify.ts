@@ -11,8 +11,10 @@ export interface NotifyOptions {
    * With `quiet`: the words answer a press whose result the page itself now shows. A toast still
    * showing is about what was there before, and is taken away with them. With no words (the
    * press has only begun, and the page shows that), the toast is taken away and nothing is said.
+   * Given as words: only a toast that shows these words is taken away (news that a toast gave
+   * has been overtaken, and another toast that came since is none of its business).
    */
-  replace?: boolean
+  replace?: boolean | string
 }
 
 export interface Notify {

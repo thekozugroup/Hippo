@@ -109,3 +109,121 @@ test('fixes: at 200% text size the main screens keep everything readable, with n
   assertNoProblems(u.problems)
   await u.context.close()
 })
+
+/** A list with three wishes and a link of its own, on its page. */
+async function ownListShared(page, baseUrl) {
+  for (const title of ['Lamp', 'Socks', 'Mug']) await addItem(page, baseUrl, { title, price: '12' })
+  await page.goto(baseUrl + '#/list/new')
+  await page.getByRole('heading', { level: 1, name: 'New list' }).waitFor()
+  await page.getByRole('textbox', { name: 'List name' }).fill('Kites')
+  await page.getByRole('radio', { name: 'Chosen' }).check()
+  for (const t of ['Lamp', 'Socks', 'Mug']) await page.getByRole('checkbox', { name: t }).check()
+  await page.getByRole('button', { name: 'Create list' }).click()
+  await page.waitForURL((url) => /^#\/list\/[0-9a-f]{32}$/.test(url.hash))
+  await (await ownLinkButton(page)).click()
+  await page.locator('.list-own input[readonly]').waitFor({ timeout: 20000 })
+  await page.waitForTimeout(800)
+}
+
+test('fixes: a switch and a wish taken off during an outage are with friends once the servers are back, and the page stops saying they are not', async ({ browser, relay, baseUrl, state }) => {
+  const u = await newUser(browser, relay, 'fx-outage', state)
+  const { page } = u
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(baseUrl)
+  await skipSetup(page)
+  await ownListShared(page, baseUrl)
+  const link = await page.locator('.list-own input[readonly]').inputValue()
+  const line = page.locator('[data-waiting-line]')
+  const said = () => page.evaluate(() => document.querySelector('[data-notify-quiet]')?.textContent?.trim() ?? '')
+  relay.pause()
+  try {
+    // The switch signs every wish anew; one of them is then taken off while its event waits.
+    await page.getByRole('switch', { name: /Show prices/ }).evaluate((el) => el.click())
+    await page.waitForTimeout(400)
+    await page.getByRole('button', { name: 'Take Mug off this list' }).click()
+    await line.waitFor({ timeout: 10000 })
+    assert.match(await line.textContent(), /Some changes have not reached friends yet\. Hippo keeps trying\./)
+    // The wish taken off is said with the same news as the switch.
+    await page.waitForFunction(() => document.querySelector('[data-notify-quiet]')?.textContent?.includes('Mug taken off the list. Not sent to friends yet.'), null, { timeout: 8000 })
+    await page.waitForTimeout(1500)
+  } finally {
+    relay.resume()
+  }
+  // Sent by the retry in the background: the line goes, and that is said.
+  await line.waitFor({ state: 'detached', timeout: 15000 })
+  assert.match(await said(), /Your changes have reached friends\./)
+  assert.equal(await page.locator('.toast:not(.is-leaving) .toast__message').filter({ hasText: 'Not sent' }).count(), 0, 'no toast still says "not sent"')
+  await page.waitForTimeout(6000)
+  assert.equal(await line.count(), 0, 'and it does not come back')
+  // A friend who opens the link sees both changes.
+  const g = await newUser(browser, relay, 'fx-outage-g', state)
+  await g.page.goto(baseUrl)
+  await skipSetup(g.page)
+  await g.page.goto(link)
+  await g.page.locator('.giver-items > article').first().waitFor({ timeout: 20000 })
+  await g.page.waitForTimeout(800)
+  assert.deepEqual(await g.page.locator('.giver-items > article h3').allTextContents(), ['Lamp', 'Socks'])
+  assert.equal(await g.page.getByText('12', { exact: false }).count(), 0, 'no price shows')
+  assertNoProblems(u.problems)
+  await g.context.close()
+  await u.context.close()
+})
+
+test('fixes: a stop is said once, and a new link made during an outage is announced as a new link when it goes out', async ({ browser, relay, baseUrl, state }) => {
+  const u = await newUser(browser, relay, 'fx-newlink', state)
+  const { page } = u
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(baseUrl)
+  await skipSetup(page)
+  await ownListShared(page, baseUrl)
+  const box = page.locator('.list-own input[readonly]')
+  const old = await box.inputValue()
+  // (What was said of the first share is over.)
+  await page.waitForFunction(() => (document.querySelector('[data-notify-quiet]')?.textContent?.trim() ?? '') === '', null, { timeout: 8000 })
+  // Everything the link's part says, as the page draws it, frame by frame.
+  await page.evaluate(() => {
+    window.__said = new Set()
+    const look = () => {
+      for (const el of document.querySelectorAll('.list-own .app-banner__title, .list-own .app-note')) if (el.getClientRects().length > 0) window.__said.add(el.textContent.trim())
+      const quiet = document.querySelector('[data-notify-quiet]')?.textContent?.trim()
+      if (quiet) window.__said.add(`said: ${quiet}`)
+      requestAnimationFrame(look)
+    }
+    look()
+  })
+  relay.pause()
+  try {
+    await page.getByRole('button', { name: 'Make a new link' }).click()
+    await page.getByRole('dialog', { name: /new link/i }).getByRole('button', { name: 'Make a new link' }).click()
+    await page.locator('.list-own .app-banner__title', { hasText: 'New link not sent yet' }).waitFor({ timeout: 20000 })
+    await page.waitForTimeout(2500)
+  } finally {
+    relay.resume()
+  }
+  await box.waitFor({ timeout: 20000 })
+  assert.notEqual(await box.inputValue(), old, 'the new link is there')
+  await page.waitForFunction(() => [...window.__said].some((s) => s.startsWith('said:') && s.includes('New link ready. The old link no longer works.')), null, { timeout: 8000 })
+  let said = await page.evaluate(() => [...window.__said])
+  assert.equal(said.some((s) => s === 'Not shared yet'), false, `the list was at no time shown as not shared (${said.join(' / ')})`)
+  assert.equal(said.some((s) => s.includes('Shared. Copy the link')), false, 'and it is not said to be shared for the first time')
+  // (No line said that changes waited: a warning stood in the link's place.)
+  assert.equal(said.some((s) => s.includes('Your changes have reached friends')), false, `nor are changes said to have reached friends (${said.join(' / ')})`)
+
+  // A stop: its result says it, and the note that says the same is not put over it.
+  await page.evaluate(() => window.__said.clear())
+  await page.getByRole('button', { name: 'Stop sharing' }).click()
+  await page.getByRole('dialog', { name: 'Stop sharing this link?' }).getByRole('button', { name: 'Stop sharing' }).click()
+  await page.locator('.list-own').getByRole('button', { name: 'Share again' }).waitFor({ timeout: 20000 })
+  await page.locator('.list-own .app-banner__title', { hasText: 'Sharing stopped.' }).waitFor({ timeout: 8000 })
+  await page.waitForTimeout(600)
+  said = await page.evaluate(() => [...window.__said])
+  assert.equal(said.some((s) => s.startsWith('Sharing is stopped.')), false, `the stop is on the page once (${said.join(' / ')})`)
+  // Opened again later there is no result, and the note says it.
+  await page.reload()
+  await page.getByRole('heading', { level: 1, name: 'Kites' }).waitFor()
+  const own = page.getByRole('button', { name: 'Share on its own' })
+  if ((await own.getAttribute('aria-expanded')) !== 'true') await own.click()
+  await page.locator('.list-own').getByText('Sharing is stopped. People with the link see it is no longer shared.').waitFor({ timeout: 8000 })
+  assertNoProblems(u.problems)
+  await u.context.close()
+})

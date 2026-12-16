@@ -521,16 +521,30 @@ async function changeMark(db: HippoDb, list: SharedList): Promise<string> {
  * list was rotated or deleted in the meantime. With `mark` (`changeMark` when
  * the sync started), the list also stays pending when it changed meanwhile;
  * returns false then.
+ *
+ * For a published list only what it shows now counts: its meta event and the wishes on it. A
+ * wish taken off (or deleted) while its event waited is named by no meta event and no sync sends
+ * it again, so its waiting event is not a change friends are missing. (The event keeps its
+ * mark: the wish put back on the list is sent then.)
  */
 async function recordSyncState(deps: CoreDeps, listId: string, topic: string, mark?: string): Promise<boolean> {
   const rows = await getCachedEvents(deps.db, topic)
-  const pending = rows.some((r) => r.pending)
   const meta = rows.find((r) => r.d === metaSlot(topic))
   const linkLive = meta !== undefined && !meta.pending
   return deps.db.transaction('rw', [deps.db.sharedLists, deps.db.items, deps.db.settings], async () => {
     const l = await deps.db.sharedLists.get(listId)
     if (!l || topicForSecret(l.listSecret) !== topic) return true
     const settled = mark === undefined || (await changeMark(deps.db, l)) === mark
+    let waiting = rows.filter((r) => r.pending)
+    if (l.status === 'published' && waiting.length > 0) {
+      const { slotKey } = deriveContentKeys(l.listSecret)
+      const shown = new Set([metaSlot(topic)])
+      for (const i of await deps.db.items.bulkGet(l.itemIds)) {
+        if (i !== undefined && i.archivedAt === undefined) shown.add(itemSlot(topic, sharedItemIdWith(slotKey, i.id)))
+      }
+      waiting = waiting.filter((r) => shown.has(r.d))
+    }
+    const pending = waiting.length > 0
     const before = `${l.syncPending === true}:${l.linkPending === true}`
     if (pending || !settled) l.syncPending = true
     else delete l.syncPending
@@ -793,13 +807,31 @@ function cutOffRetired(deps: CoreDeps, topic: string): Promise<SyncReport> {
   })
 }
 
-/** Retries cutting off every retired topic whose old link is not yet cut off. Call at startup and when back online. */
+/**
+ * Whether the list's new link (after "Make a new link") has reached no relay yet. The link it
+ * had before is cut off only once the new one is out: until then the old link stays on, so the
+ * people the list is shared with are at no time left with no link that opens it. (Both go to
+ * the same relays, so one usually follows the other at once.)
+ */
+async function newLinkWaits(deps: CoreDeps, listId: string): Promise<boolean> {
+  const l = await deps.db.sharedLists.get(listId)
+  return l !== undefined && l.status === 'published' && l.linkPending === true
+}
+
+/**
+ * Retries cutting off every retired topic whose old link is not yet cut off (not the old link of
+ * a list whose new link is not out yet: `newLinkWaits`). Call after the lists that wait have been
+ * sent: at startup and when back online.
+ */
 export async function repairRetiredLists(deps: CoreDeps, options: { listId?: string } = {}): Promise<SyncReport[]> {
   const pending = (await deps.db.retiredLists.toArray()).filter(
     (r) => r.pending !== undefined && (options.listId === undefined || r.listId === options.listId),
   )
   const out: SyncReport[] = []
-  for (const r of pending) out.push(await cutOffRetired(deps, r.topic))
+  for (const r of pending) {
+    if (r.reason === 'rotated' && (await newLinkWaits(deps, r.listId))) continue
+    out.push(await cutOffRetired(deps, r.topic))
+  }
   return out
 }
 
@@ -829,7 +861,8 @@ export async function oldLinkStaysOn(db: HippoDb, listId: string): Promise<boole
  * not migrated. The old keys are kept in a retired record (written in the
  * same transaction as the new keys, so a crash cannot lose them) until the
  * old link is cut off; `repairRetiredLists` retries. `unpublishedOld.ok` is
- * false while that is still pending.
+ * false while that is still pending. While no relay has the new link, the old
+ * one is left on (`newLinkWaits`).
  */
 export function rotateList(deps: CoreDeps, listId: string): Promise<{ list: SharedList; published: SyncReport; unpublishedOld: SyncReport }> {
   return serialize(lockKey(deps, listId), async () => {
@@ -859,7 +892,8 @@ export function rotateList(deps: CoreDeps, listId: string): Promise<{ list: Shar
       const mark = await changeMark(deps.db, after)
       published = await finishSync(deps, listId, ctx.topic, mark, await syncPublished(deps, ctx, after, true))
     }
-    const unpublishedOld = await cutOffRetired(deps, retired.topic)
+    // (`ok` false with no events: nothing was tried, and the old link is still on.)
+    const unpublishedOld = (await newLinkWaits(deps, listId)) ? { listId, ok: false, events: [] } : await cutOffRetired(deps, retired.topic)
     return { list: after, published, unpublishedOld }
   })
 }

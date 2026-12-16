@@ -2,6 +2,7 @@
 // Hidden guest lists, closed contributions, owner sync tracking and
 // tracking-parameter stripping.
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { publicKeyOf } from '../crypto/keys.ts'
 import { isHippoError } from '../errors.ts'
 import { testClock, testDevice, waitFor } from '../testing/fixtures.ts'
 import { MemoryNetwork } from '../transport/memory.ts'
@@ -17,14 +18,16 @@ import {
   resendUnpublished,
   stopStaysUnsent,
   publishList,
+  removeWishFromList,
   retryPendingSync,
   rotateList,
   sharedItemIdFor,
   syncList,
   syncListsForItem,
   unpublishList,
+  updateSharedList,
 } from './owner-lists.ts'
-import { createItem, updateItem } from './wishlist.ts'
+import { archiveItem, createItem, updateItem } from './wishlist.ts'
 
 const BASE = 'https://hippo.example/app/'
 const sessions: GiverListSession[] = []
@@ -188,6 +191,42 @@ describe('owner sync tracking', () => {
     await waitFor(() => s.getSnapshot().items.some((i) => i.item.title === 'Desk lamp'))
   })
 
+  it('a wish taken off while its own event waited does not keep the list waiting once the rest is sent', async () => {
+    const { network, clock, owner, link, bike, list } = await setup()
+    owner.transport.offline = true
+    // The switch signs the wish with a price anew, and no relay accepts it.
+    await updateSharedList(owner, list.id, { showPrices: false })
+    await syncList(owner, list.id)
+    await removeWishFromList(owner, list.id, bike.id)
+    await syncList(owner, list.id)
+    expect((await getSharedList(owner.db, list.id))?.syncPending).toBe(true)
+
+    owner.transport.offline = false
+    expect((await retryPendingSync(owner)).pending).toBe(false)
+    expect((await getSharedList(owner.db, list.id))?.syncPending).toBeUndefined()
+    const ann = testDevice(network, clock, 'ann')
+    const s = await open(ann, (await addGuestListFromLink(ann, link)).topic)
+    expect(s.getSnapshot().items.map((i) => i.item.title)).toEqual(['Lamp'])
+
+    // Put back on the list, the wish is sent: its event still waits.
+    await updateSharedList(owner, list.id, { itemIds: [...(await getSharedList(owner.db, list.id))!.itemIds, bike.id] })
+    await syncList(owner, list.id)
+    expect((await getSharedList(owner.db, list.id))?.syncPending).toBeUndefined()
+    await waitFor(() => s.getSnapshot().items.some((i) => i.item.title === 'Bike' && i.item.price === undefined))
+  })
+
+  it('a wish deleted while its own event waited does not keep the list waiting either', async () => {
+    const { owner, bike, list } = await setup()
+    owner.transport.offline = true
+    await updateSharedList(owner, list.id, { showPrices: false })
+    await syncList(owner, list.id)
+    await archiveItem(owner.db, bike.id)
+    await syncListsForItem(owner, bike.id)
+    owner.transport.offline = false
+    expect((await retryPendingSync(owner)).pending).toBe(false)
+    expect((await getSharedList(owner.db, list.id))?.syncPending).toBeUndefined()
+  })
+
   it('an unpublish no relay accepted is resent by the retry', async () => {
     const { owner, list } = await setup()
     owner.transport.offline = true
@@ -207,6 +246,33 @@ describe('owner sync tracking', () => {
     await retryPendingSync(owner)
     expect((await getSharedList(owner.db, list.id))?.linkPending).toBeUndefined()
     expect(await hasPendingSync(owner.db)).toBe(false)
+  })
+
+  it('a new link that no relay took leaves the old link on: it is cut off once the new one is out, in the same pass', async () => {
+    const { network, clock, owner, list, link } = await setup()
+    const ann = testDevice(network, clock, 'ann')
+    const old = await open(ann, (await addGuestListFromLink(ann, link)).topic)
+    // The new link's events find no relay; the event that ends the old link would.
+    const publish = owner.transport.publish.bind(owner.transport)
+    const oldKey = publicKeyOf(list.ownerSecretKey)
+    let block = true
+    vi.spyOn(owner.transport, 'publish').mockImplementation(async (event) => {
+      if (block && event.pubkey !== oldKey) return { ok: false, relays: [{ relay: 'wss://relay.test', ok: false, message: 'away' }] }
+      return publish(event)
+    })
+    const r = await rotateList(owner, list.id)
+    expect(r.published.ok).toBe(false)
+    expect(r.unpublishedOld).toEqual({ listId: list.id, ok: false, events: [] })
+    expect(await oldLinkStaysOn(owner.db, list.id)).toBe(true)
+    // A pass that still cannot send the new link leaves the old one alone.
+    expect((await retryPendingSync(owner)).pending).toBe(true)
+    expect(await oldLinkStaysOn(owner.db, list.id)).toBe(true)
+    expect(old.getSnapshot().status).toBe('live')
+    block = false
+    expect((await retryPendingSync(owner)).pending).toBe(false)
+    expect((await getSharedList(owner.db, list.id))?.linkPending).toBeUndefined()
+    expect(await oldLinkStaysOn(owner.db, list.id)).toBe(false)
+    await waitFor(() => old.getSnapshot().status === 'unpublished')
   })
 
   it('says the old link stays on for as long as the new link has not cut it off, and not for any other wait', async () => {

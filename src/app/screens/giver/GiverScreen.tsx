@@ -36,11 +36,11 @@ import { GiverItemCard, MyGiftLine } from './GiverItemCard.tsx'
 import { describeRow, itemHeadingId, orderHighlights, sentNote, SENT_SHOWN_MS, OWNER_HIDDEN_NOTE, requestItemId, todayIso } from './giverText.ts'
 import { useMarkPurchased } from './useMarkPurchased.ts'
 import { useClaimNow } from './useClaimNow.ts'
-import { useBrowserOnline } from '../../lib/useBrowserOnline.ts'
+import { useOnlineWords } from '../../lib/useOnlineWords.ts'
 import { Unfold } from '../../../ui/components/Unfold.tsx'
 import { useLineForBanner, useSending, type Sending } from './useSending.ts'
 import { useInWindow } from '../../lib/useInWindow.ts'
-import { continueFrom, shownPartly } from '../../../ui/continueFrom.ts'
+import { continueFrom, shownAwayFrom } from '../../../ui/continueFrom.ts'
 import { myRow, takesBackAtOnce, useTakeBack } from './useTakeBack.ts'
 import { offersOpenInApp } from '../../pwa/open-in-app.ts'
 import { OpenInAppLink } from '../../pwa/OpenInAppLink.tsx'
@@ -66,9 +66,10 @@ function Banner({ icon, title, children, ref }: { icon: ReactNode; title: string
  * and the sync servers are not answering, which says nothing about whether the list exists.
  * `silent`: they were reached and have not answered yet (a slow connection): that is not called
  * "cannot reach", and what shows of the list came from them, not from what this device saved.
+ * `online`: what is said of the browser's connection (`useOnlineWords`: a browser that is just
+ * back online has asked again, and is not said to reach no server in the moment that takes).
  */
-function ConnectionBanner({ hasList, silent, onRetry, ref }: { hasList: boolean; silent: boolean; onRetry: () => void; ref?: Ref<HTMLDivElement> }) {
-  const online = useBrowserOnline()
+function ConnectionBanner({ hasList, silent, online, onRetry, ref }: { hasList: boolean; silent: boolean; online: boolean; onRetry: () => void; ref?: Ref<HTMLDivElement> }) {
   const title = !online ? 'You are offline' : silent ? 'Hippo has not heard back from its sync servers yet' : 'Hippo cannot reach its sync servers'
   const body = hasList
     ? online && silent
@@ -94,6 +95,8 @@ const LEAVE_SPARE_MS = 100
 
 /** What the screen's line for my waiting gifts can say, and whether a line on its way out made way for another. */
 type Line = 'waiting' | 'offline' | 'sent'
+/** The animations that take a line away (GiverScreen.css). */
+const LEAVES: ReadonlySet<string> = new Set(['giver-sending-out', 'giver-sending-fade'])
 /** `from`: what the line showed when it was turned round half way (`continueFrom`). */
 type Leaving = Partial<Record<Line, { swapped: boolean; from?: number }>>
 const lineEl = (kind: Line) => document.querySelector<HTMLElement>(`.giver-sending__line[data-line="${kind}"]`)
@@ -166,14 +169,15 @@ export function SendingNote({
   // leaves both to finish, and neither is cut.
   const [leaving, setLeaving] = useState<Leaving>({})
   if (was.state !== state) {
-    // A line that is turned round half way (it was leaving and is wanted again, or was coming in
-    // and has to go: the banner scrolled back and forth over its half) goes on from what it
-    // shows now, read here before the change is drawn.
-    setWas({ state, swap: was.state !== null && state !== null, from: state && leaving[state] ? shownPartly(lineEl(state)) : undefined })
+    // A line that is turned round on its way (it was leaving and is wanted again, or was coming
+    // in and has to go: the banner scrolled back and forth over its half) goes on from what it
+    // shows now, read here before the change is drawn. Also one that had only just begun: a line
+    // still whole that is wanted again stays whole, and is not brought in again from nothing.
+    setWas({ state, swap: was.state !== null && state !== null, from: state && leaving[state] ? shownAwayFrom(lineEl(state), 0) : undefined })
     // The line that comes (back) is live again; the one that was there leaves.
     const next = { ...leaving }
     if (state) delete next[state]
-    if (was.state) next[was.state] = { swapped: state !== null, from: shownPartly(lineEl(was.state)) }
+    if (was.state) next[was.state] = { swapped: state !== null, from: shownAwayFrom(lineEl(was.state), 1) }
     setLeaving(next)
   }
   const continued = useRef(new WeakSet<object>())
@@ -236,8 +240,10 @@ export function SendingNote({
             data-line={kind}
             ref={live ? line : undefined}
             aria-hidden={out ? 'true' : undefined}
-            // The check inside has animations of its own: only the line's own end counts.
-            onAnimationEnd={out ? (e) => e.target === e.currentTarget && gone(kind) : undefined}
+            // The check inside has animations of its own: only the line's own end counts, and only
+            // the end of its leaving (the end of its coming in may be told a moment after the
+            // line was turned round, and would take away a line that is still whole).
+            onAnimationEnd={out ? (e) => e.target === e.currentTarget && LEAVES.has(e.animationName) && gone(kind) : undefined}
             className={cx('giver-sending__line', kind === 'sent' && 'giver-sending__line--sent', out ? 'is-leaving' : was.swap ? 'is-swap' : 'motion-enter', out?.swapped && 'is-swapped')}
           >
             {kind === 'sent' ? <SuccessCheck ring /> : <CloudOff aria-hidden="true" />}
@@ -520,8 +526,11 @@ function GiverList({
   const lineSays = useLineForBanner(bannerSpoke, view.status === 'offline', bannerSeen)
   // (The banner keeps its words while it folds away, when the list is no longer "not reached":
   // the reason it gave, and whether there was a list to show under it.)
-  const [bannerSays, setBannerSays] = useState({ silent: false, hasList: false })
-  if (view.status === 'offline' && (bannerSays.silent !== (view.silent === true) || bannerSays.hasList !== (view.meta !== null))) setBannerSays({ silent: view.silent === true, hasList: view.meta !== null })
+  const onlineWords = useOnlineWords()
+  const [bannerSays, setBannerSays] = useState({ silent: false, hasList: false, online: onlineWords })
+  if (view.status === 'offline' && (bannerSays.silent !== (view.silent === true) || bannerSays.hasList !== (view.meta !== null) || bannerSays.online !== onlineWords)) {
+    setBannerSays({ silent: view.silent === true, hasList: view.meta !== null, online: onlineWords })
+  }
   const waits = notSent.claimIds.length > 0
   const markPurchased = useMarkPurchased(session, sent)
   // The button pressed is gone once the gift is mine (or someone else's), so focus goes to the wish.
@@ -669,7 +678,7 @@ function GiverList({
       {/* It comes and goes while the list is on the page: unfolded, so the cards glide and never
           jump under a finger. */}
       <Unfold open={view.status === 'offline'}>
-        <ConnectionBanner hasList={bannerSays.hasList} silent={bannerSays.silent} onRetry={() => session.retryNow()} ref={bannerRef} />
+        <ConnectionBanner hasList={bannerSays.hasList} silent={bannerSays.silent} online={bannerSays.online} onRetry={() => session.retryNow()} ref={bannerRef} />
       </Unfold>
       {/* While the sync servers are not reached at all, the banner above says it already, where
           it is in the window; and for the moment after, while the gifts go out (`useSending`).

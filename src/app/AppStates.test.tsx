@@ -293,7 +293,8 @@ describe('owner list editor sharing state', () => {
     expect((await publishList(core, list.id)).ok).toBe(true)
     window.location.hash = `#/list/${list.id}`
     render(<App core={core} />)
-    fireEvent.click(await screen.findByText('Share on its own'))
+    // A list with a link of its own shows that part open.
+    expect(await screen.findByRole('button', { name: 'Share on its own' })).toHaveAttribute('aria-expanded', 'true')
     expect(await screen.findByRole('textbox', { name: 'Link on its own' })).toBeInTheDocument()
     slow.waits = true
     fireEvent.click(screen.getByRole('button', { name: 'Stop sharing' }))
@@ -409,7 +410,13 @@ describe('owner list editor sharing state', () => {
     // The page is as it was, with the pressed button busy, and no other.
     expect(screen.getByRole('button', { name: 'Share this list' })).toHaveAttribute('aria-busy', 'true')
     expect(screen.queryByRole('button', { name: /^Try again/ })).toBeNull()
-    const own = screen.getByRole('button', { name: 'Make its own link', hidden: true })
+    // (The list's own link is behind "Share on its own", closed on a list that the wishlist shows.)
+    const opener = screen.getByRole('button', { name: 'Share on its own' })
+    expect(opener).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: 'Make its own link' })).toBeNull()
+    fireEvent.click(opener)
+    expect(opener).toHaveAttribute('aria-expanded', 'true')
+    const own = screen.getByRole('button', { name: 'Make its own link' })
     expect(own).not.toHaveAttribute('aria-busy')
     // A press on the other one meanwhile is answered in words, and starts nothing.
     fireEvent.click(own)
@@ -486,7 +493,8 @@ describe('owner list editor sharing state', () => {
     fireEvent.click(again())
     expect(await screen.findByText('Sharing stopped. The link now says the list is no longer shared.')).toBeInTheDocument()
     expect(screen.queryByText('Sharing not stopped yet')).toBeNull()
-    expect(screen.getByText('Sharing is stopped. People with the link see it is no longer shared.')).toBeInTheDocument()
+    // The result says it; the note that says the same is not put over it.
+    expect(screen.queryByText('Sharing is stopped. People with the link see it is no longer shared.')).toBeNull()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Share again' })).toHaveFocus())
     expect(screen.getByRole('button', { name: 'Make a new link' })).toBeInTheDocument()
     await waitFor(() => expect(toasts()).toEqual([]))

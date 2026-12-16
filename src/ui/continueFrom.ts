@@ -34,9 +34,19 @@ export function continueFrom(el: HTMLElement, opacity: number): void {
   animation.currentTime = (from + to) / 2
 }
 
-/** The opacity an element shows now, when an animation has it part of the way; else undefined. */
-export function shownPartly(el: Element | null): number | undefined {
+/**
+ * The opacity an element shows now, when the animation that is about to start on it would not
+ * begin there. `starts`: where that animation begins (0 for one that brings the element in, 1
+ * for one that takes it out). Undefined when the animation begins where the element is, and has
+ * nothing to go on from.
+ *
+ * An element that had only just begun to leave (still at 1) and is wanted again is away from
+ * where the animation that brings it in begins: it goes on from 1, which is that animation's
+ * end, and is not brought in again from nothing. The same, turned round, for one that had only
+ * just begun to come.
+ */
+export function shownAwayFrom(el: Element | null, starts: 0 | 1): number | undefined {
   if (!el) return undefined
   const opacity = Number(getComputedStyle(el).opacity)
-  return opacity > 0.01 && opacity < 0.99 ? opacity : undefined
+  return Math.abs(opacity - starts) > 0.01 ? opacity : undefined
 }

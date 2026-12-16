@@ -3,7 +3,9 @@
 // back online, when the page becomes visible, and on a backoff timer while
 // anything is still pending. Passes never overlap, and events closer
 // together than `minGapMs` are folded into one pass, so relays are not
-// hammered. A list that newly became pending gets a pass a moment later
+// hammered (a browser that comes back online is not held up by a pass that
+// began while it was offline: that pass could send nothing). A list that
+// newly became pending gets a pass a moment later
 // (`changed`), whoever made the change and whether or not they send it.
 // While the person is on a page that shows something waiting (`hurry`), the
 // passes follow each other at a steady short delay: the backoff is for an app
@@ -35,6 +37,8 @@ export interface SyncRetryOptions {
   /** Event source for `visibilitychange` (document). */
   doc?: Listenable & { readonly visibilityState: DocumentVisibilityState }
   now?: () => number
+  /** Whether the browser is online (`navigator.onLine`). */
+  online?: () => boolean
 }
 
 export interface SyncRetry {
@@ -66,6 +70,7 @@ export function startSyncRetry(run: () => Promise<RetryPass>, options: SyncRetry
   const target = options.target ?? window
   const doc = options.doc ?? document
   const now = options.now ?? (() => Date.now())
+  const online = options.online ?? (() => typeof navigator === 'undefined' || navigator.onLine !== false)
 
   let attempt = 0
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -76,6 +81,8 @@ export function startSyncRetry(run: () => Promise<RetryPass>, options: SyncRetry
   let again = false
   let stopped = false
   let lastStart = -Infinity
+  /** The last pass began while the browser was offline. */
+  let lastOffline = false
   let hurried = 0
 
   const clearTimer = () => {
@@ -102,6 +109,7 @@ export function startSyncRetry(run: () => Promise<RetryPass>, options: SyncRetry
     }
     running = true
     lastStart = now()
+    lastOffline = !online()
     clearTimer()
     let pending = true
     try {
@@ -125,7 +133,13 @@ export function startSyncRetry(run: () => Promise<RetryPass>, options: SyncRetry
     attempt = 0 // conditions changed: start the backoff over
     void pass()
   }
-  const onOnline = () => onEvent()
+  // Back online after a pass that began offline: what waits is sent now, however short a while
+  // ago that pass was (it is run again when it is still under way).
+  const onOnline = () => {
+    if (!lastOffline) return onEvent()
+    attempt = 0
+    void pass()
+  }
   const onVisible = () => {
     if (doc.visibilityState === 'visible') onEvent()
   }

@@ -399,12 +399,13 @@ test('feel: a one-press claim moves the cards below into place, and the waiting 
   relay.pause()
   try {
     await page.locator('.giver-items > article').nth(1).getByRole('button', { name: "I'll get this" }).click()
-    const line = page.locator('.giver-sending__line')
+    // (The line that is there now: under load one that is leaving may still be in the page.)
+    const line = page.locator('.giver-sending__line:not(.is-leaving)')
     await line.waitFor({ timeout: 8000 })
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
     await page.waitForTimeout(400)
     const under = await page.evaluate(() => {
-      const p = document.querySelector('.giver-sending__line').getBoundingClientRect()
+      const p = document.querySelector('.giver-sending__line:not(.is-leaving)').getBoundingClientRect()
       return [...document.querySelectorAll('.screen__sheet button, .screen__sheet a, .screen__sheet p')]
         .filter((el) => {
           const r = el.getBoundingClientRect()
@@ -420,12 +421,12 @@ test('feel: a one-press claim moves the cards below into place, and the waiting 
   // Sent: the line itself says so, with the check, where the wait was said, and then goes. No toast.
   await page.locator('.giver-sending__line--sent').waitFor({ timeout: 20000 })
   // The wait fades out as "Sent." fades in, in one place; then "Sent." is all the line says.
-  await page.locator('.giver-sending__line.is-leaving').waitFor({ state: 'detached', timeout: 2000 })
+  await page.waitForFunction(() => document.querySelectorAll('.giver-sending__line.is-leaving').length === 0, null, { timeout: 2000 })
   assert.equal(await page.locator('.giver-sending').textContent(), 'Sent.')
   assert.equal(await page.locator('.toast').count(), 0)
   assert.deepEqual(await page.evaluate(() => window.__apart), [], 'the card and the line agree')
   assert.equal(await page.getByText('Not sent yet').count(), 0)
-  await page.locator('.giver-sending__line').waitFor({ state: 'detached', timeout: 6000 })
+  await page.waitForFunction(() => document.querySelectorAll('.giver-sending__line').length === 0, null, { timeout: 6000 })
 
   // The same across a return from offline. A gift changed offline says so in both places at
   // once; back online both stay exactly as they are while it is sent (the card does not lose its
@@ -443,7 +444,7 @@ test('feel: a one-press claim moves the cards below into place, and the waiting 
   assert.equal(await page.getByText('Not sent yet').count(), 0)
   assert.deepEqual(await page.evaluate(() => window.__apart), [], 'the card and the line agree across a return from offline')
   // "Not sent yet. Hippo keeps trying." was never the line's reason: the gift went out as soon as it could.
-  await page.locator('.giver-sending__line').waitFor({ state: 'detached', timeout: 6000 })
+  await page.waitForFunction(() => document.querySelectorAll('.giver-sending__line').length === 0, null, { timeout: 6000 })
 
   // Two lines that swap stay one solid surface: half way through, nothing behind shows through
   // them. Staged on a copy of the region over a red band, with both animations held half way.
@@ -549,7 +550,8 @@ test('feel: a list made after the wishlist is shared is with friends at once, an
 
 /**
  * Records, every frame from now on, where `selector`'s first match is seen on the page (from the
- * page's top, so scrolling does not count; null while it takes no room). `stop()` gives the samples.
+ * page's top, so scrolling does not count; null while it takes no room). `stop()` gives the samples
+ * (and, as `times` on them, when each was taken).
  * `stop.glides()` gives the time, in ms, of every glide seen on it or on a part it is inside
  * (animations started by script, which is how what follows a part is moved): how long a glide
  * takes is the same on a busy machine, where a frame that is dropped makes one step look large.
@@ -557,12 +559,14 @@ test('feel: a list made after the wishlist is shared is with friends at once, an
 async function watchTop(page, selector) {
   await page.evaluate((sel) => {
     window.__tops = []
+    window.__topTimes = []
     window.__glides = new Set()
     window.__watching = true
     const look = () => {
       if (!window.__watching) return
       const el = document.querySelector(sel)
       window.__tops.push(el && el.getClientRects().length > 0 ? Math.round((el.getBoundingClientRect().top + window.scrollY) * 10) / 10 : null)
+      window.__topTimes.push(performance.now())
       for (let part = el; part && !part.classList.contains('sheet'); part = part.parentElement) {
         for (const a of part.getAnimations()) if (!(a instanceof CSSAnimation) && !(a instanceof CSSTransition)) window.__glides.add(a.effect.getTiming().duration)
       }
@@ -570,11 +574,14 @@ async function watchTop(page, selector) {
     }
     look()
   }, selector)
-  const stop = () =>
-    page.evaluate(() => {
+  const stop = async () => {
+    const seen = await page.evaluate(() => {
       window.__watching = false
-      return window.__tops
+      return { tops: window.__tops, times: window.__topTimes }
     })
+    // (The samples, as before; when each was taken goes with them, for `travel`.)
+    return Object.assign(seen.tops, { times: seen.times })
+  }
   stop.glides = () => page.evaluate(() => [...window.__glides])
   return stop
 }
@@ -586,19 +593,36 @@ const durationOf = (page, token) =>
     return Number.parseFloat(raw) * (raw.endsWith('ms') ? 1 : 1000)
   }, token)
 
+const FRAME_MS = 1000 / 60
+
 /**
- * The largest change between two frames in a run of positions, and the change from first to last.
- * `glides`: it got there over several frames. Either no step is half the way; or, where a frame
- * came late on a busy machine and its step holds two or three frames' travel, it was still seen
- * at five places or more and no step is most of the way. A jump is one step for the whole way.
+ * The largest step between two samples, counted for one frame's time: a frame that comes late on
+ * a busy machine holds the travel of the frames it stands for, so its step is set against the
+ * time since the sample before it. A jump is still a jump: a step made within one frame's time
+ * counts in full. Without `times`, every step counts in full.
  */
-function travel(tops) {
-  const seen = tops.filter((t) => t !== null)
+function largestStep(values, times) {
   let step = 0
-  for (let i = 1; i < seen.length; i++) step = Math.max(step, Math.abs(seen[i] - seen[i - 1]))
+  let last = -1
+  values.forEach((v, i) => {
+    if (v === null || v === undefined) return
+    if (last >= 0) step = Math.max(step, (Math.abs(v - values[last]) * FRAME_MS) / Math.max(FRAME_MS, times ? times[i] - times[last] : 0))
+    last = i
+  })
+  return step
+}
+
+/**
+ * The largest step in a run of positions (for one frame's time, `largestStep`) and the change
+ * from first to last. `glides`: it got there over frames: no step is half the way, and it was
+ * seen at a place between its two ends.
+ */
+function travel(tops, times = tops.times) {
+  const seen = tops.filter((t) => t !== null)
+  const step = largestStep(tops, times)
   const whole = seen.at(-1) - seen[0]
   const places = new Set(seen.map((t) => Math.round(t))).size
-  return { step, whole, glides: step < Math.abs(whole) / 2 || (places >= 5 && step < Math.abs(whole) * 0.8) }
+  return { step, whole, glides: step < Math.abs(whole) / 2 && places >= 3 }
 }
 
 test('feel: a field that a chip opens unfolds, and what follows it glides to make room and back', async ({ baseUrl, state }) => {
@@ -957,7 +981,7 @@ test('feel: a notice that comes above a giver who has scrolled down moves nothin
     assert.equal(await line.filter({ hasText: 'not sent yet' }).count(), 1, 'the line stays while the notice is out of the window')
     // With the notice in view the wait is said once, by the notice.
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
-    await page.locator('.giver-sending__line').waitFor({ state: 'detached', timeout: 4000 })
+    await page.waitForFunction(() => document.querySelectorAll('.giver-sending__line').length === 0, null, { timeout: 4000 })
     await low()
     await line.filter({ hasText: 'not sent yet' }).waitFor({ timeout: 4000 })
     await page.waitForTimeout(400)
@@ -1005,6 +1029,7 @@ test('feel: a share that fails, a stop and "Share again" each show their parts i
           const el = [...document.querySelectorAll(sel)].find((e) => e.getClientRects().length > 0 && (!text || e.textContent.trim().startsWith(text)))
           if (el) row[name] = [el.getBoundingClientRect().top + window.scrollY, el.getBoundingClientRect().bottom + window.scrollY]
         }
+        row.t = performance.now()
         window.__film.push(row)
         requestAnimationFrame(look)
       }
@@ -1028,7 +1053,7 @@ test('feel: a share that fails, a stop and "Share again" each show their parts i
     await page.waitForTimeout(500)
     const seen = await stop()
     assert.ok(seen.reveals.some((t) => t.includes('Not shared yet') && t.includes('Try again')), `the warning and its button are revealed together (${JSON.stringify(seen.reveals)})`)
-    const moved = travel(seen.frames.map((f) => f.prices?.[0] ?? null))
+    const moved = travel(seen.frames.map((f) => f.prices?.[0] ?? null), seen.frames.map((f) => f.t))
     assert.ok(moved.whole > 40, `the warning takes room (${moved.whole}px)`)
     assert.ok(moved.glides, `what follows glides for it (largest step ${moved.step}px of ${moved.whole}px)`)
     await page.getByText('Hippo has not heard back from the sync servers yet. The link shows here once it has.').waitFor()
@@ -1070,7 +1095,7 @@ test('feel: a share that fails, a stop and "Share again" each show their parts i
   // (A button's text holds the words it says after a long wait as well.)
   assert.ok(again.reveals.some((t) => /^Stop sharing(Still sending…)?$/.test(t.trim())), `"Stop sharing" is revealed (${JSON.stringify(again.reveals)})`)
   assert.equal(over(again.frames, 'new', 'details'), 0, '"Make a new link" is never drawn over the Details heading')
-  const pushed = travel(again.frames.map((f) => f.new?.[0] ?? null))
+  const pushed = travel(again.frames.map((f) => f.new?.[0] ?? null), again.frames.map((f) => f.t))
   assert.ok(pushed.whole > 40 && pushed.glides, `"Make a new link" glides down for it (largest step ${pushed.step}px of ${pushed.whole}px)`)
 
   // 4. A new link that no server takes: the words say that the old link stays on, since it does.
@@ -1095,20 +1120,26 @@ async function eachFrame(page, read) {
   await page.evaluate((src) => {
     const read = new Function(`return (${src})`)()
     const frames = []
+    const times = []
     window.__frames = frames
+    window.__frameTimes = times
     const look = () => {
       if (window.__frames !== frames) return
       frames.push(read())
+      times.push(performance.now())
       requestAnimationFrame(look)
     }
     look()
   }, read.toString())
-  return () =>
-    page.evaluate(() => {
+  return async () => {
+    const seen = await page.evaluate(() => {
       const frames = window.__frames
       window.__frames = null
-      return frames
+      return { frames, times: window.__frameTimes }
     })
+    // (The frames, as before; when each was read goes with them, for `glideOf`.)
+    return Object.assign(seen.frames, { times: seen.times })
+  }
 }
 
 /** How far a value strays from its first reading over a run of frames. */
@@ -1362,33 +1393,41 @@ test('feel: the line about a waiting gift turns round from where it is seen, and
     }
     frames = await stop()
     assert.equal(new Set(frames.map((f) => f.state)).size, 1, `the line keeps its state near the half (${[...new Set(frames.map((f) => f.state))].join(', ')})`)
-    // Well past the half and back, quicker than the line's own animation: it turns round from
-    // the opacity it has.
-    stop = await eachFrame(page, line)
-    for (let round = 0; round < 4; round++) {
-      await showing(0.85)
-      await page.waitForTimeout(70)
-      await showing(0.15)
-      await page.waitForTimeout(70)
-    }
-    await page.waitForTimeout(500)
-    frames = await stop()
+    // Well past the half and back, quicker than the line's own animation (`--dur-exit`, 160ms):
+    // it turns round from the opacity it has. An animation starts with the frame after the
+    // change, so where frames come late (other pages open in the same browser) a turn after
+    // 70ms can find the line where it started: the stay is then made longer, still short of the
+    // animation, until a turn was caught on the way.
     let turns = 0
     let midway = 0
     let jump = 0
     let at = ''
-    for (let i = 1; i < frames.length; i++) {
-      if (frames[i].state === frames[i - 1].state) continue
-      turns += 1
-      if (frames[i - 1].seen > 0.05 && frames[i - 1].seen < 0.95) midway += 1
-      // Between two frames the line may have gone as far as its animation goes in that time
-      // (`--dur-exit`, 160ms): a frame that came late is not read as a jump.
-      const ms = frames[i].t - frames[i - 1].t
-      const over = Math.abs(frames[i].seen - frames[i - 1].seen) - ms / 160
-      if (over > jump) at = `${frames[i - 1].seen.toFixed(2)} to ${frames[i].seen.toFixed(2)} in ${ms}ms`
-      jump = Math.max(jump, over)
+    let trace = ''
+    for (const stay of [70, 100, 125]) {
+      stop = await eachFrame(page, line)
+      for (let round = 0; round < 4; round++) {
+        await showing(0.85)
+        await page.waitForTimeout(stay)
+        await showing(0.15)
+        await page.waitForTimeout(stay)
+      }
+      await page.waitForTimeout(500)
+      frames = await stop()
+      for (let i = 1; i < frames.length; i++) {
+        if (frames[i].state === frames[i - 1].state) continue
+        turns += 1
+        if (frames[i - 1].seen > 0.05 && frames[i - 1].seen < 0.95) midway += 1
+        // Between two frames the line may have gone as far as its animation goes in that time:
+        // a frame that came late is not read as a jump.
+        const ms = frames[i].t - frames[i - 1].t
+        const over = Math.abs(frames[i].seen - frames[i - 1].seen) - ms / 160
+        if (over > jump) at = `${frames[i - 1].seen.toFixed(2)} to ${frames[i].seen.toFixed(2)} in ${ms}ms`
+        jump = Math.max(jump, over)
+      }
+      trace = frames.map((f) => `${f.t - frames[0].t}:${f.state || '-'}${f.seen.toFixed(2)}`).join(' ')
+      if (midway >= 2) break
     }
-    assert.ok(turns >= 2 && midway >= 1, `the line turned round while it was coming or going (${midway} of ${turns} turns)`)
+    assert.ok(turns >= 2 && midway >= 1, `the line turned round while it was coming or going (${midway} of ${turns} turns: ${trace})`)
     assert.ok(jump <= 0.2, `and went on from the opacity it had (at a turn ${at}, ${midway} of ${turns} turns midway)`)
   } finally {
     relay.resume()
@@ -1397,11 +1436,20 @@ test('feel: the line about a waiting gift turns round from where it is seen, and
   await o.context.close()
 })
 
-/** A value that goes from `from` to `to` over frames: how many frames show it on the way, and how far it ever is outside the two. */
-const glideOf = (values, from, to) => {
+/**
+ * A value that goes from `from` to `to` over frames: how many frames show it on the way, how far
+ * it ever is outside the two, and its largest step for one frame's time (`largestStep`, with the
+ * frames' `times`). `glides`: it is seen on the way, never outside it, and no step is half the
+ * way. (Judged by time and not by a count of frames: on a busy machine a glide of 280 ms may be
+ * drawn in two or three frames, and is a glide all the same.)
+ */
+const glideOf = (values, from, to, times) => {
   const lo = Math.min(from, to)
   const hi = Math.max(from, to)
-  return { onTheWay: values.filter((v) => v > lo + 2 && v < hi - 2).length, outside: Math.max(0, ...values.map((v) => Math.max(lo - v, v - hi))) }
+  const onTheWay = values.filter((v) => v > lo + 2 && v < hi - 2).length
+  const outside = Math.max(0, ...values.map((v) => Math.max(lo - v, v - hi)))
+  const step = largestStep(values, times)
+  return { onTheWay, outside, step, glides: onTheWay >= 1 && outside <= 1 && step < (hi - lo) / 2 }
 }
 
 test('feel: a wish taken off a list moves nothing above its row, the rows after it glide, and no line comes and goes for the send', async ({ browser, relay, baseUrl, state }) => {
@@ -1453,9 +1501,9 @@ test('feel: a wish taken off a list moves nothing above its row, the rows after 
     const pitch = before.rows[names[n + 1]] - before.rows[names[n]]
     for (const name of names.slice(n + 1)) {
       const tops = frames.map((f) => f.rows[name])
-      const { onTheWay, outside } = glideOf(tops, before.rows[name], before.rows[name] - pitch)
+      const { onTheWay, outside, step, glides } = glideOf(tops, before.rows[name], before.rows[name] - pitch, frames.times)
       assert.ok(Math.abs(last.rows[name] - (before.rows[name] - pitch)) <= 1, `${where}: a row after it ends one row up (${name}: ${before.rows[name]} to ${last.rows[name]}, a row is ${pitch}px)`)
-      assert.ok(onTheWay >= 3 && outside <= 1, `${where}: and glides there (${name}: ${onTheWay} frames on the way, ${outside}px outside its way)`)
+      assert.ok(glides, `${where}: and glides there (${name}: ${onTheWay} frames on the way, ${outside}px outside its way, largest step ${step.toFixed(1)}px a frame)`)
     }
     assert.deepEqual([...new Set(frames.map((f) => f.said))], [''], `${where}: no line comes for the send, and it is not called "already up to date" or "not sent"`)
     assert.equal(last.focus, names[n + 1], `${where}: focus is on the next row's button`)
@@ -1518,9 +1566,9 @@ test('feel: the result of a change comes into the status line: what follows it g
   assert.ok(last.tall > 40, `the result is on the page (${last.tall}px)`)
   assert.ok(strays(frames.map((f) => f.y)) <= 1, `the window stays (strays ${strays(frames.map((f) => f.y))}px)`)
   for (const part of ['prices', 'wishes']) {
-    const { onTheWay, outside } = glideOf(frames.map((f) => f[part]), before[part], last[part])
+    const { onTheWay, outside, step, glides } = glideOf(frames.map((f) => f[part]), before[part], last[part], frames.times)
     assert.ok(last[part] - before[part] > 40, `what follows the result has made room for it (${part}: ${before[part]} to ${last[part]})`)
-    assert.ok(onTheWay >= 3 && outside <= 1, `and glided there (${part}: ${onTheWay} frames on the way, ${outside}px outside its way)`)
+    assert.ok(glides, `and glided there (${part}: ${onTheWay} frames on the way, ${outside}px outside its way, largest step ${step.toFixed(1)}px a frame)`)
   }
 
   // 2. The status line is above the window: the window goes with the page, and nothing in view moves.
@@ -1538,6 +1586,110 @@ test('feel: the result of a change comes into the status line: what follows it g
   assert.ok(last.result !== null && last.result + last.tall <= 0, `the result came above the window (${last.result})`)
   assert.ok(last.y - before.y > 40, `the window went with the page (${before.y} to ${last.y})`)
   for (const part of ['notes', 'wishes']) assert.ok(strays(frames.map((f) => f[part])) <= 1, `what is in view stays where it is (${part} strays ${strays(frames.map((f) => f[part]))}px)`)
+  assertNoProblems(u.problems)
+  await u.context.close()
+})
+
+test('feel: at 200% text a wish taken off at the page\'s end moves nothing above its row, and no button is taller for a label it does not show', async ({ browser, relay, baseUrl, state }) => {
+  const u = await newUser(browser, relay, 'mo-rows-200', state)
+  const { page } = u
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(baseUrl)
+  await skipSetup(page)
+  const titles = ['Lamp', 'Socks', 'Kettle', 'Kite', 'Mug', 'Book', 'Pen', 'Cup', 'Hat', 'Scarf']
+  for (const title of titles) await addItem(page, baseUrl, { title, price: '12' })
+  await page.goto(baseUrl + '#/list/new')
+  await page.getByRole('heading', { level: 1, name: 'New list' }).waitFor()
+  await page.getByRole('textbox', { name: 'List name' }).fill('Kites')
+  await page.getByRole('radio', { name: 'Chosen' }).check()
+  for (const t of titles) await page.getByRole('checkbox', { name: t }).check()
+  await page.getByRole('button', { name: 'Create list' }).click()
+  await page.waitForURL((url) => /^#\/list\/[0-9a-f]{32}$/.test(url.hash))
+  await transitionDone(page)
+  await page.evaluate(() => (document.documentElement.style.fontSize = '200%'))
+  await page.waitForTimeout(800)
+
+  // A button whose words change while it is busy holds both labels. The one that does not show
+  // is laid out at its own width: in the width of the shorter one it would wrap, and make the
+  // button a line taller than a button with the same words alone.
+  const tall = await page.evaluate(() => {
+    const swapping = [...document.querySelectorAll('button')].filter((b) => b.getClientRects().length > 0 && b.querySelector('.label-swap[data-fit]'))
+    return swapping.map((b) => {
+      const labels = [...b.querySelectorAll('.label-swap__label')]
+      const lines = (el) => Math.round(el.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(el).lineHeight))
+      return { name: labels[0].textContent, shown: lines(labels[0]), other: lines(labels[1]) }
+    })
+  })
+  assert.ok(tall.length > 0, 'the page has a button whose words change while it is busy')
+  for (const b of tall) assert.ok(b.other <= Math.max(1, b.shown), `"${b.name}": the label that does not show takes no more lines than the one that shows (${b.other} against ${b.shown})`)
+
+  await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }))
+  await page.waitForTimeout(600)
+  const read = () => {
+    const rows = {}
+    for (const x of document.querySelectorAll('.list-editor__wishes li button[aria-label^="Take "]')) if (x.getClientRects().length > 0) rows[x.getAttribute('aria-label')] = x.closest('li').getBoundingClientRect().top
+    return { y: window.scrollY, rows }
+  }
+  // Six in a row, by keyboard: the page keeps its length each time, so the window stays.
+  for (let i = 0; i < 6; i++) {
+    const before = await page.evaluate(read)
+    const names = Object.keys(before.rows)
+    const stop = await eachFrame(page, read)
+    await page.getByRole('button', { name: names[1], exact: true }).focus()
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(900)
+    const frames = await stop()
+    assert.ok(!(names[1] in frames.at(-1).rows), `the wish is off the list (${names[1]})`)
+    assert.ok(strays(frames.map((f) => f.y)) <= 1, `${names[1]}: the window stays (strays ${strays(frames.map((f) => f.y))}px)`)
+    assert.ok(strays(frames.map((f) => f.rows[names[0]])) <= 1, `${names[1]}: the row above it stays where it is (strays ${strays(frames.map((f) => f.rows[names[0]]))}px)`)
+  }
+  await u.context.close()
+})
+
+test('feel: the wishlist\'s part of a list\'s page folds away and comes back, and "Share on its own" opens and closes, while what follows glides', async ({ browser, relay, baseUrl, state }) => {
+  const u = await newUser(browser, relay, 'mo-parts', state)
+  const { page } = u
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(baseUrl)
+  await skipSetup(page)
+  for (const title of ['Lamp', 'Socks', 'Kettle']) await addItem(page, baseUrl, { title, price: '12' })
+  await page.goto(baseUrl + '#/list/new')
+  await page.getByRole('heading', { level: 1, name: 'New list' }).waitFor()
+  await page.getByRole('textbox', { name: 'List name' }).fill('Kites')
+  await page.getByRole('radio', { name: 'Chosen' }).check()
+  for (const t of ['Lamp', 'Socks']) await page.getByRole('checkbox', { name: t }).check()
+  await page.getByRole('button', { name: 'Create list' }).click()
+  await page.waitForURL((url) => /^#\/list\/[0-9a-f]{32}$/.test(url.hash))
+  await transitionDone(page)
+  await page.waitForTimeout(800)
+  const read = () => {
+    const top = (el) => (el && el.getClientRects().length > 0 ? el.getBoundingClientRect().top : null)
+    return { y: window.scrollY, details: top(document.querySelector('#details-title')), wishes: top(document.querySelector('.list-editor__wishes')) }
+  }
+  const onWishlist = page.getByRole('switch', { name: /Show on your wishlist/ })
+  const own = page.getByRole('button', { name: 'Share on its own' })
+  // Each press changes the height of a part above "Details" and the wishes: both glide to their
+  // new place (the wishlist is not shared here, which is where the part used to jump).
+  for (const [what, press, way] of [
+    ['"Show on your wishlist" off', () => onWishlist.evaluate((el) => el.click()), -1],
+    ['"Show on your wishlist" on', () => onWishlist.evaluate((el) => el.click()), 1],
+    ['"Share on its own" opened', () => own.click(), 1],
+    ['"Share on its own" closed', () => own.click(), -1],
+  ]) {
+    const before = await page.evaluate(read)
+    const stop = await eachFrame(page, read)
+    await press()
+    await page.waitForTimeout(900)
+    const frames = await stop()
+    const last = frames.at(-1)
+    assert.ok(strays(frames.map((f) => f.y)) <= 1, `${what}: the window stays (strays ${strays(frames.map((f) => f.y))}px)`)
+    for (const part of ['details', 'wishes']) {
+      const { onTheWay, outside, step, glides } = glideOf(frames.map((f) => f[part]), before[part], last[part], frames.times)
+      assert.ok((last[part] - before[part]) * way > 40, `${what}: what follows has moved for it (${part}: ${before[part]} to ${last[part]})`)
+      assert.ok(glides, `${what}: and glided there (${part}: ${onTheWay} frames on the way, ${outside}px outside its way, largest step ${step.toFixed(1)}px a frame)`)
+    }
+  }
+  assert.equal(await own.getAttribute('aria-expanded'), 'false')
   assertNoProblems(u.problems)
   await u.context.close()
 })

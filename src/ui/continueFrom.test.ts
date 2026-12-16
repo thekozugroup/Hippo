@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { continueFrom, shownPartly } from './continueFrom.ts'
+import { continueFrom, shownAwayFrom } from './continueFrom.ts'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -44,16 +44,21 @@ describe('continueFrom', () => {
   })
 })
 
-describe('shownPartly', () => {
-  it('says what an element shows only while it is part of the way', () => {
+describe('shownAwayFrom', () => {
+  it('says what an element shows when the animation to come does not begin there', () => {
     const el = document.createElement('span')
     const style = vi.spyOn(window, 'getComputedStyle')
     style.mockReturnValue({ opacity: '0.4' } as CSSStyleDeclaration)
-    expect(shownPartly(el)).toBe(0.4)
-    style.mockReturnValue({ opacity: '1' } as CSSStyleDeclaration)
-    expect(shownPartly(el)).toBeUndefined()
+    expect(shownAwayFrom(el, 0)).toBe(0.4)
+    expect(shownAwayFrom(el, 1)).toBe(0.4)
+    // Only just begun to leave, and wanted again: it goes on from 1, and is not brought in from nothing.
+    style.mockReturnValue({ opacity: '0.998' } as CSSStyleDeclaration)
+    expect(shownAwayFrom(el, 0)).toBe(0.998)
+    expect(shownAwayFrom(el, 1)).toBeUndefined()
+    // Only just begun to come, and has to go: it goes on from nothing, and is not shown whole first.
     style.mockReturnValue({ opacity: '0' } as CSSStyleDeclaration)
-    expect(shownPartly(el)).toBeUndefined()
-    expect(shownPartly(null)).toBeUndefined()
+    expect(shownAwayFrom(el, 1)).toBe(0)
+    expect(shownAwayFrom(el, 0)).toBeUndefined()
+    expect(shownAwayFrom(null, 0)).toBeUndefined()
   })
 })

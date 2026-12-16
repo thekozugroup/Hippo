@@ -69,6 +69,12 @@ describe('NotifyProvider', () => {
     act(() => vi.advanceTimersByTime(26))
     act(() => notify('Kite taken off the list.', { quiet: true }))
     expect(said()).toBe('Prices are hidden. Friends will see the update. Kite taken off the list.')
+    // Words that are among them already, said again: the others are kept, and the region changes
+    // so that a screen reader says them all.
+    const before = quiet.textContent
+    act(() => notify('Prices are hidden. Friends will see the update.', { quiet: true }))
+    expect(said()).toBe('Prices are hidden. Friends will see the update. Kite taken off the list.')
+    expect(quiet.textContent).not.toBe(before)
     // The moment counts from the first: words that come after it stand alone.
     act(() => vi.advanceTimersByTime(480))
     act(() => notify('Link copied.', { quiet: true }))

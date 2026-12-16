@@ -6,14 +6,14 @@
 }
 
 /* `fit`: the cell has the width of the label that shows (set by LabelSwap.tsx), and the other
-   label is centred over it, out past both edges where it is longer. The width changes with the
-   fade, so what stands beside the label (a spinner) glides to its new place. */
+   label is centred over it, out past both edges where it is longer. The width is set at once
+   (no size is animated); what it moves beside the label (a spinner) glides there by a transform,
+   started by LabelSwap.tsx. */
 .label-swap[data-fit] {
   justify-content: center;
   justify-items: center;
   /* Where one label wraps and the other does not, the one that shows is in the middle. */
   align-items: center;
-  transition: inline-size var(--dur) var(--ease-move);
 }
 
 .label-swap__label {

@@ -76,9 +76,10 @@ export function animationsDone(page) {
  * share it this way.
  */
 export async function ownLinkButton(page) {
-  const area = page.locator('details.list-own')
-  await area.waitFor()
-  if (!(await area.evaluate((d) => d.open))) await area.locator('summary').click()
+  const area = page.locator('.list-own')
+  const open = area.getByRole('button', { name: 'Share on its own' })
+  await open.waitFor()
+  if ((await open.getAttribute('aria-expanded')) !== 'true') await open.click()
   return area.getByRole('button', { name: 'Make its own link' })
 }
 

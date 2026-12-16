@@ -1,4 +1,4 @@
-import { useEffect, useInsertionEffect, useLayoutEffect, useRef, useState, type HTMLAttributes } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type Ref } from 'react'
 import { cx } from '../cx.ts'
 import { glideFollowers } from '../followMotion.ts'
 import { durationToken, motionOff, useOwnAnchoring } from '../motion.ts'
@@ -14,6 +14,8 @@ export interface UnfoldProps extends HTMLAttributes<HTMLDivElement> {
    * everything ends up, whichever of the two is first in the page.
    */
   follow?: boolean
+  /** The part's element, for a screen that moves what is inside it (`useFollowMotion`). */
+  ref?: Ref<HTMLDivElement>
 }
 
 /**
@@ -48,8 +50,16 @@ const LEAVE_SPARE_MS = 100
  * `aria-controls`; its children are only there while it is open or leaving. A part that is open
  * when the screen arrives was not opened by a press, and does not unfold.
  */
-export function Unfold({ open, follow = true, className, children, ...rest }: UnfoldProps) {
+export function Unfold({ open, follow = true, className, children, ref: outer, ...rest }: UnfoldProps) {
   const ref = useRef<HTMLDivElement>(null)
+  const setRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      ref.current = el
+      if (typeof outer === 'function') return outer(el)
+      if (outer) outer.current = el
+    },
+    [outer],
+  )
   const [was, setWas] = useState(open)
   const [leaving, setLeaving] = useState(false)
   const [pressed, setPressed] = useState(false)
@@ -105,7 +115,7 @@ export function Unfold({ open, follow = true, className, children, ...rest }: Un
   return (
     <div
       {...rest}
-      ref={ref}
+      ref={setRef}
       hidden={!shown}
       inert={leaving}
       className={cx('unfold', pressed && shown && 'motion-unfold', leaving && 'is-leaving', !follow && 'unfold--led', className)}

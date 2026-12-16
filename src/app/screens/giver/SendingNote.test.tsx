@@ -12,7 +12,9 @@ afterEach(() => {
  * An animation on `el` ends. The test browser has no `AnimationEvent`, and React then listens for
  * the event under its old prefixed name.
  */
-const animationEnds = (el: Element) => fireEvent(el, new Event('webkitAnimationEnd', { bubbles: true }))
+// (Told with the animation's name, as a browser tells it: by default the one that takes this line away.)
+const animationEnds = (el: Element, name = el.classList.contains('is-swapped') ? 'giver-sending-fade' : 'giver-sending-out') =>
+  fireEvent(el, Object.assign(new Event('webkitAnimationEnd', { bubbles: true }), { animationName: name }))
 
 /** The leaving lines' animations run their time and end. */
 function ended() {
@@ -155,6 +157,9 @@ describe('SendingNote: gifts waiting for the sync servers', () => {
     // The check inside has animations of its own: their end is not the line's.
     animationEnds(sent!.querySelector('.success-check')!)
     act(() => vi.advanceTimersByTime(200))
+    expect(region.querySelector('.giver-sending__line--sent')).toBe(sent)
+    // Nor is the end of its coming in, when that is told only after the line began to leave.
+    animationEnds(sent!, 'giver-sending-in')
     expect(region.querySelector('.giver-sending__line--sent')).toBe(sent)
     animationEnds(sent!)
     expect(region).toBeEmptyDOMElement()
