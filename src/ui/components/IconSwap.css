@@ -1,0 +1,40 @@
+/* One icon turning into another (DESIGN.md 2a): scale, blur and opacity on a 20px glyph. */
+.icon-swap {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+}
+
+.icon-swap__icon {
+  display: inline-grid;
+  grid-area: 1 / 1;
+  place-items: center;
+  transition:
+    opacity var(--dur) var(--ease),
+    transform var(--dur) var(--ease-move),
+    filter var(--dur) var(--ease);
+}
+.icon-swap__icon > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.icon-swap:not([data-swapped]) > .icon-swap__to,
+.icon-swap[data-swapped] > .icon-swap__from {
+  opacity: 0;
+  transform: scale(0.5);
+  filter: blur(var(--blur-swap));
+}
+/* What leaves goes a little faster than what arrives. */
+.icon-swap:not([data-swapped]) > .icon-swap__to,
+.icon-swap[data-swapped] > .icon-swap__from {
+  transition-duration: var(--dur-exit);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .icon-swap__icon {
+    transition: none;
+    filter: none;
+  }
+}

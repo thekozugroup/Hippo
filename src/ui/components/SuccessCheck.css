@@ -1,0 +1,59 @@
+/* The success confirmation (DESIGN.md 2a): the check draws in, a ring pulses out once. */
+.success-check {
+  flex: none;
+  overflow: visible;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.success-check__mark {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+
+.success-check__pulse {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* Never on first paint, like every enter effect. Inside an icon swap it waits for the swap. */
+:root[data-booted] .success-check__mark {
+  animation: success-draw var(--dur-page) var(--ease-move) both;
+}
+:root[data-booted] .success-check__pulse {
+  animation: success-pulse var(--dur-confirm) var(--ease) calc(var(--dur-press)) both;
+}
+:root[data-booted] .icon-swap:not([data-swapped]) .success-check * {
+  animation: none;
+}
+
+@keyframes success-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+@keyframes success-pulse {
+  from {
+    opacity: 0.45;
+    transform: scale(0.7);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.7);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-booted] .success-check * {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .success-check {
+    stroke: CanvasText;
+  }
+}
