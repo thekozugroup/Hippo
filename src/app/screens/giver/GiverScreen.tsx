@@ -362,7 +362,7 @@ function GiverList({
   const [confirmForget, setConfirmForget] = useState(false)
   const [forgetting, setForgetting] = useState(false)
   const sent = useSentWatch(session)
-  const { mark: markPurchased } = useMarkPurchased(session, sent)
+  const markPurchased = useMarkPurchased(session, sent)
   const [showIntro, dismissIntro] = useGiverIntro()
   const place = useGiverPlace()
   // While a sheet covers the cards, they keep showing what was there; the change (dots filling,

@@ -114,6 +114,13 @@ export interface ClaimActionResult {
  */
 export type OnLocalClaim = (local: { claim: ClaimPayload; outcome: ClaimOutcome }) => void
 
+/** A version of a claim that is signed and saved, with how it stood when it was saved. */
+interface SignedClaim {
+  event: NostrEvent
+  payload: ClaimPayload
+  local: ClaimOutcome
+}
+
 export interface GiverSessionOptions {
   /** Time to wait for relays before showing 'offline'. */
   eoseTimeoutMs?: number
@@ -143,6 +150,8 @@ export class GiverListSession {
   private readonly pending = new Set<string>()
   /** Event ids of my claims whose slot no relay has ever accepted (re-stamped before sending). */
   private readonly unsent = new Set<string>()
+  /** Event ids of my claim versions that are being sent right now; each is answered by its own send. */
+  private readonly sending = new Set<string>()
   private readonly eoseTimeoutMs: number
   private readonly retryMs: number
   private readonly firstRetryMs: number
@@ -358,9 +367,14 @@ export class GiverListSession {
   }
 
   private receive(e: NostrEvent): void {
+    const slot = e.pubkey === this.myPubkey ? e.tags.find((t) => t[0] === 'd')?.[1] : undefined
+    const before = slot === undefined ? undefined : this.state.get(slot)
     const r = this.state.ingest(e)
     if (!r.accepted) return
     const a = r.accepted
+    // A version of mine from another device took the place of one that waited here: the relays
+    // have the slot, and the older version is never sent.
+    if (before && before.event.id !== a.event.id) this.forget(before.event.id)
     void cacheIfNewer(this.deps.db, this.topic, a.d, a.event).catch(() => undefined)
     if (a.type === 'item' || (a.type === 'claim' && a.event.pubkey === this.myPubkey)) this.rememberTitles()
     this.emit()
@@ -477,50 +491,72 @@ export class GiverListSession {
 
   // ---- Claim actions ----
 
+  /** A version that was replaced or accepted no longer waits for anything. */
+  private forget(eventId: string): void {
+    this.pending.delete(eventId)
+    this.unsent.delete(eventId)
+  }
+
   /**
-   * Signs and sends one version of a claim. The event is written to the
-   * cache (marked pending) before it is shown, so a failed write never
-   * leaves a claim that exists only on screen. `fresh` marks a claim whose
-   * slot no relay has accepted yet; edits of such a claim stay `unsent`.
+   * One version of a claim is signed and saved at a time, so each gets a later `created_at`
+   * than the one before, and each is built from the version before it and not from a copy read
+   * earlier. Sending is not part of the turn: a second change to the same claim (bought,
+   * straight after getting it) is saved and answered while the first is still on its way.
    */
-  private async publishClaim(payload: ClaimPayload, fresh = false, onLocal?: OnLocalClaim): Promise<ClaimActionResult> {
-    const key = `${this.deps.db.name}:claim:${payload.id}`
+  private turn<T>(claimId: string, fn: () => Promise<T>): Promise<T> {
+    return serialize(`${this.deps.db.name}:claim:${claimId}`, fn)
+  }
+
+  /**
+   * Signs and saves the next version of a claim; call it inside the claim's `turn` and hand the
+   * result to `deliver`. The event is written to the cache (marked pending) before it is shown,
+   * so a failed write never leaves a claim that exists only on screen. `fresh` marks a new
+   * claim: its slot is `unsent` until a relay accepts it, and so is every edit made before then.
+   */
+  private async sign(payload: ClaimPayload, fresh: boolean): Promise<SignedClaim> {
     const d = claimSlot(this.topic, payload.id)
-    // One version of a claim is signed and saved at a time, so each gets a later `created_at`
-    // than the one before. Sending is not part of that turn: a second change to the same claim
-    // (bought, straight after getting it) is saved and answered while the first is still on its way.
-    const { event, local } = await serialize(key, async () => {
-      const prev = await getCachedEvent(this.deps.db, this.topic, d)
-      const current = this.state.get(d)
-      const previousCreatedAt = Math.max(prev?.event.created_at ?? -1, current?.event.created_at ?? -1)
-      const signed = buildClaimEvent(payload, this.keys.claimsKey, {
-        topic: this.topic,
-        secretKey: this.guest.guestSecretKey,
-        createdAt: nextCreatedAt(this.deps.now(), previousCreatedAt < 0 ? undefined : previousCreatedAt),
-      })
-      const unsent = fresh || prev?.unsent === true || (current !== undefined && this.unsent.has(current.event.id))
-      await cacheIfNewer(this.deps.db, this.topic, d, signed, { pending: true, unsent })
-      this.pending.add(signed.id)
-      if (unsent) this.unsent.add(signed.id)
-      this.state.ingest(signed)
-      this.rememberTitles()
-      this.emit()
-      return { event: signed, local: this.judge(signed, payload) }
+    const prev = await getCachedEvent(this.deps.db, this.topic, d)
+    const current = this.state.get(d)
+    const previousCreatedAt = Math.max(prev?.event.created_at ?? -1, current?.event.created_at ?? -1)
+    const event = buildClaimEvent(payload, this.keys.claimsKey, {
+      topic: this.topic,
+      secretKey: this.guest.guestSecretKey,
+      createdAt: nextCreatedAt(this.deps.now(), previousCreatedAt < 0 ? undefined : previousCreatedAt),
     })
+    const unsent = fresh || prev?.unsent === true || (current !== undefined && this.unsent.has(current.event.id))
+    await cacheIfNewer(this.deps.db, this.topic, d, event, { pending: true, unsent })
+    // The version this one replaces is never sent again, so nothing waits for it.
+    if (current) this.forget(current.event.id)
+    this.pending.add(event.id)
+    if (unsent) this.unsent.add(event.id)
+    this.sending.add(event.id)
+    this.state.ingest(event)
+    this.rememberTitles()
+    this.emit()
+    return { event, payload, local: this.judge(event, payload) }
+  }
+
+  /** Reports a signed version as saved, sends it, and settles what waits for it. */
+  private async deliver({ event, payload, local }: SignedClaim, onLocal?: OnLocalClaim): Promise<ClaimActionResult> {
+    const d = claimSlot(this.topic, payload.id)
     try {
       onLocal?.({ claim: payload, outcome: local })
     } catch {
       // A failing listener never stops the claim from being sent.
     }
-    const result = await this.transport.publish(event)
+    let result: PublishResult
+    try {
+      result = await this.transport.publish(event)
+    } finally {
+      this.sending.delete(event.id)
+    }
     const current = this.state.get(d)
     if (current?.event.id !== event.id) {
       // A later version of this claim took this one's place while it was being sent. This one is
-      // finished whatever the relays said: nothing waits for it and nothing retries it (the later
-      // version has its own send). Judged again it would read as out of date, which says nothing
-      // about the action, so what held when it was saved stands.
-      this.pending.delete(event.id)
-      this.unsent.delete(event.id)
+      // finished whatever the relays said (the later version has its own send). Judged again it
+      // would read as out of date, which says nothing about the action, so what held when it was
+      // saved stands.
+      this.forget(event.id)
       if (result.ok && current && this.unsent.delete(current.event.id)) {
         // The slot has reached a relay with its first date, so the later version is an edit and
         // not a first send: a retry sends it as it is, without a new date.
@@ -530,14 +566,37 @@ export class GiverListSession {
       return { claim: payload, result, outcome: local }
     }
     if (result.ok) {
-      this.pending.delete(event.id)
-      this.unsent.delete(event.id)
+      this.forget(event.id)
       await cacheIfNewer(this.deps.db, this.topic, d, event)
       this.emit()
     } else {
       this.scheduleRetry()
     }
     return { claim: payload, result, outcome: this.judge(event, payload) }
+  }
+
+  /** A new claim: signed, saved, answered and sent. */
+  private async publishClaim(payload: ClaimPayload, onLocal?: OnLocalClaim): Promise<ClaimActionResult> {
+    return this.deliver(await this.turn(payload.id, () => this.sign(payload, true)), onLocal)
+  }
+
+  /** A change to a claim of mine, built from the claim as it is when its turn comes. */
+  private async amend(claimId: string, build: (prev: ClaimPayload) => ClaimPayload, onLocal?: OnLocalClaim): Promise<ClaimActionResult> {
+    return this.deliver(await this.turn(claimId, () => this.sign(build(this.myClaim(claimId).payload), false)), onLocal)
+  }
+
+  /**
+   * A resend the app decides on (repair, a new nickname): `build` sees the claim as it is when
+   * its turn comes and returns nothing when there is no longer anything to send.
+   */
+  private async resend(claimId: string, build: (current: AcceptedClaim) => ClaimPayload | null): Promise<ClaimActionResult | null> {
+    const signed = await this.turn(claimId, async () => {
+      const current = this.state.get(claimSlot(this.topic, claimId))
+      if (!current || current.type !== 'claim' || current.event.pubkey !== this.myPubkey) return null
+      const next = build(current)
+      return next ? this.sign(next, false) : null
+    })
+    return signed ? this.deliver(signed) : null
   }
 
   /**
@@ -582,7 +641,7 @@ export class GiverListSession {
     if (state.pledgeCount > 0) throw new HippoError('invalid-input', 'this item has pledges; use "cover the rest"')
     if (!Number.isSafeInteger(quantity) || quantity < 1) throw new HippoError('invalid-input', 'quantity must be a positive integer')
     if (quantity > state.remainingQuantity) throw new HippoError('item-unavailable', 'not enough quantity left')
-    return this.publishClaim(this.newClaim(itemId, { kind: 'full', quantity }), true, onLocal)
+    return this.publishClaim(this.newClaim(itemId, { kind: 'full', quantity }), onLocal)
   }
 
   /** Pledge `amount` minor units in the item currency (FR-20). */
@@ -591,7 +650,7 @@ export class GiverListSession {
     if (!item.allowContributions) throw new HippoError('contributions-disabled', 'this item does not accept contributions')
     if (!item.price) throw new HippoError('contributions-disabled', 'this item has no price to contribute towards')
     this.checkAmount(amount)
-    return this.publishClaim(this.newClaim(itemId, { kind: 'pledge', amount: { amount, currency: item.price.currency } }), true, onLocal)
+    return this.publishClaim(this.newClaim(itemId, { kind: 'pledge', amount: { amount, currency: item.price.currency } }), onLocal)
   }
 
   /**
@@ -608,7 +667,6 @@ export class GiverListSession {
     if (state.remainingAmount <= 0) throw new HippoError('item-unavailable', 'this item is already fully covered')
     return this.publishClaim(
       this.newClaim(itemId, { kind: 'pledge', amount: { amount: state.remainingAmount, currency: item.price.currency } }),
-      true,
       onLocal,
     )
   }
@@ -621,36 +679,45 @@ export class GiverListSession {
 
   /** Changes the quantity of a full claim or the amount of a pledge. */
   async updateClaim(claimId: string, change: { quantity?: number; amount?: number }, onLocal?: OnLocalClaim): Promise<ClaimActionResult> {
-    const prev = this.myClaim(claimId).payload
-    if (prev.status === 'withdrawn') throw new HippoError('invalid-input', 'claim was withdrawn')
-    const next: ClaimPayload = { ...prev, updatedAt: Math.max(this.deps.now(), prev.updatedAt + 1) }
-    if (prev.kind === 'full' && change.quantity !== undefined) {
-      if (!Number.isSafeInteger(change.quantity) || change.quantity < 1 || change.quantity > LIMITS.quantity) {
-        throw new HippoError('invalid-input', 'quantity must be a positive integer')
-      }
-      next.quantity = change.quantity
-    }
-    if (prev.kind === 'pledge' && change.amount !== undefined && prev.amount) {
-      this.checkAmount(change.amount)
-      // Once contributions are closed (or the item is gone), a pledge may shrink but never grow.
-      const item = this.state.items().get(prev.itemId)?.payload
-      if (change.amount > prev.amount.amount && !item?.allowContributions) {
-        throw new HippoError('contributions-disabled', 'this item no longer accepts contributions; a pledge can only be lowered')
-      }
-      next.amount = { amount: change.amount, currency: prev.amount.currency }
-    }
-    return this.publishClaim(next, false, onLocal)
+    return this.amend(
+      claimId,
+      (prev) => {
+        if (prev.status === 'withdrawn') throw new HippoError('invalid-input', 'claim was withdrawn')
+        const next: ClaimPayload = { ...prev, updatedAt: Math.max(this.deps.now(), prev.updatedAt + 1) }
+        if (prev.kind === 'full' && change.quantity !== undefined) {
+          if (!Number.isSafeInteger(change.quantity) || change.quantity < 1 || change.quantity > LIMITS.quantity) {
+            throw new HippoError('invalid-input', 'quantity must be a positive integer')
+          }
+          next.quantity = change.quantity
+        }
+        if (prev.kind === 'pledge' && change.amount !== undefined && prev.amount) {
+          this.checkAmount(change.amount)
+          // Once contributions are closed (or the item is gone), a pledge may shrink but never grow.
+          const item = this.state.items().get(prev.itemId)?.payload
+          if (change.amount > prev.amount.amount && !item?.allowContributions) {
+            throw new HippoError('contributions-disabled', 'this item no longer accepts contributions; a pledge can only be lowered')
+          }
+          next.amount = { amount: change.amount, currency: prev.amount.currency }
+        }
+        return next
+      },
+      onLocal,
+    )
   }
 
   async markPurchased(claimId: string, purchased = true, onLocal?: OnLocalClaim): Promise<ClaimActionResult> {
-    const prev = this.myClaim(claimId).payload
-    if (prev.status === 'withdrawn') throw new HippoError('invalid-input', 'claim was withdrawn')
-    return this.publishClaim({ ...prev, status: purchased ? 'purchased' : 'reserved', updatedAt: Math.max(this.deps.now(), prev.updatedAt + 1) }, false, onLocal)
+    return this.amend(
+      claimId,
+      (prev) => {
+        if (prev.status === 'withdrawn') throw new HippoError('invalid-input', 'claim was withdrawn')
+        return { ...prev, status: purchased ? 'purchased' : 'reserved', updatedAt: Math.max(this.deps.now(), prev.updatedAt + 1) }
+      },
+      onLocal,
+    )
   }
 
   async withdraw(claimId: string, onLocal?: OnLocalClaim): Promise<ClaimActionResult> {
-    const prev = this.myClaim(claimId).payload
-    return this.publishClaim({ ...prev, status: 'withdrawn', updatedAt: Math.max(this.deps.now(), prev.updatedAt + 1) }, false, onLocal)
+    return this.amend(claimId, (prev) => ({ ...prev, status: 'withdrawn', updatedAt: Math.max(this.deps.now(), prev.updatedAt + 1) }), onLocal)
   }
 
   /** Sets the nickname for future claims; with `applyToExisting`, republishes my live claims with it. */
@@ -670,12 +737,17 @@ export class GiverListSession {
     }
     if (!options.applyToExisting) return []
     const out: ClaimActionResult[] = []
-    for (const c of this.myClaims()) {
-      if (c.payload.status === 'withdrawn' || c.payload.nickname === clean) continue
-      const next: ClaimPayload = { ...c.payload, updatedAt: Math.max(this.deps.now(), c.payload.updatedAt + 1) }
-      if (clean) next.nickname = clean
-      else delete next.nickname
-      out.push(await this.publishClaim(next))
+    // Each claim is read again when its turn comes: one changed while the others were being
+    // sent (marked bought, taken back) keeps that change.
+    for (const claimId of this.myClaims().map((c) => c.claimId)) {
+      const sent = await this.resend(claimId, ({ payload }) => {
+        if (payload.status === 'withdrawn' || payload.nickname === clean) return null
+        const next: ClaimPayload = { ...payload, updatedAt: Math.max(this.deps.now(), payload.updatedAt + 1) }
+        if (clean) next.nickname = clean
+        else delete next.nickname
+        return next
+      })
+      if (sent) out.push(sent)
     }
     return out
   }
@@ -702,15 +774,22 @@ export class GiverListSession {
     const results: PublishResult[] = []
     const resent = new Set<string>()
 
-    for (const c of this.myClaims()) {
-      if (this.unsent.has(c.event.id)) {
-        const at = this.deps.now()
-        const restamped: ClaimPayload = { ...c.payload, createdAt: at, updatedAt: Math.max(at, c.payload.updatedAt) }
-        results.push((await this.publishClaim(restamped, true)).result)
-        resent.add(c.d)
-      } else if (c.payload.status !== 'withdrawn' && expiresSoon(c.event, now)) {
-        results.push((await this.publishClaim(c.payload)).result)
-        resent.add(c.d)
+    // Sending one claim can take seconds, so each is read again when its turn comes: what is
+    // sent is the claim as it is then, never a copy from before a change made in the meantime.
+    for (const { claimId, d } of this.myClaims()) {
+      const sent = await this.resend(claimId, ({ event, payload }) => {
+        // A version on its way is answered by its own send. Dated again here, a claim that a
+        // relay is about to accept would move later in line.
+        if (this.sending.has(event.id)) return null
+        if (this.unsent.has(event.id)) {
+          const at = this.deps.now()
+          return { ...payload, createdAt: at, updatedAt: Math.max(at, payload.updatedAt) }
+        }
+        return payload.status !== 'withdrawn' && expiresSoon(event, now) ? payload : null
+      })
+      if (sent) {
+        results.push(sent.result)
+        resent.add(d)
       }
     }
 
@@ -722,7 +801,7 @@ export class GiverListSession {
       if (!cur || e.created_at > cur.created_at) remoteBySlot.set(`${e.pubkey}:${d}`, e)
     }
     const missing = this.state.all().filter((a) => {
-      if (isExpired(a.event, now) || resent.has(a.d)) return false
+      if (isExpired(a.event, now) || resent.has(a.d) || this.sending.has(a.event.id)) return false
       const r = remoteBySlot.get(`${a.event.pubkey}:${a.d}`)
       return this.pending.has(a.event.id) || !r || (r.id !== a.event.id && r.created_at <= a.event.created_at)
     })
@@ -730,8 +809,8 @@ export class GiverListSession {
     for (const a of missing) {
       const result = await this.transport.publish(a.event)
       results.push(result)
-      if (result.ok && this.pending.delete(a.event.id)) {
-        this.unsent.delete(a.event.id)
+      if (result.ok && this.pending.has(a.event.id)) {
+        this.forget(a.event.id)
         await cacheIfNewer(this.deps.db, this.topic, a.d, a.event)
         this.emit()
       }

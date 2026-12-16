@@ -77,15 +77,6 @@ export function claimResultMessage(results: readonly ClaimActionResult[], succes
   return success
 }
 
-/**
- * What to tell a giver the moment a claim action is saved and judged on this device, before any
- * sync server has answered. `online` false means the browser already knows it cannot send: a
- * problem is still said as it is (it holds on this device), and success says it is sent later.
- */
-export function localResultMessage(outcome: ClaimOutcome, success: string, online = true): string {
-  return outcomeProblem(outcome) ?? (online ? success : offlineSavedMessage(success))
-}
-
 export function whoName(row: Pick<ClaimRow, 'mine' | 'nickname'>): string {
   return row.mine ? 'You' : (row.nickname ?? 'Someone')
 }

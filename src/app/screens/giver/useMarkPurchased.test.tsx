@@ -40,7 +40,7 @@ describe('useMarkPurchased', () => {
     const { hook, notify, answers } = setup()
     let done!: Promise<void>
     act(() => {
-      done = hook.result.current.mark(row('a'), true)
+      done = hook.result.current(row('a'), true)
     })
     await act(async () => {
       await Promise.resolve()
@@ -51,40 +51,68 @@ describe('useMarkPurchased', () => {
       await done
     })
     expect(notify.mock.calls).toEqual([['Marked as bought.']])
-    expect(hook.result.current.marking).toBeNull()
   })
 
-  it('the first call finishing does not clear the busy state of a later one', async () => {
+  it('a press made before the one before it is saved does nothing; after that the next press is taken', async () => {
+    const { hook, markPurchased } = setup()
+    // The first call has not got as far as its local save.
+    let save!: () => void
+    markPurchased.mockImplementationOnce((claimId: string, _purchased: boolean, onLocal: OnLocalClaim) => {
+      save = () => onLocal({ claim: payload(claimId), outcome: { kind: 'counted' } })
+      return new Promise<ClaimActionResult>(() => undefined)
+    })
+    act(() => {
+      void hook.result.current(row('a'), true)
+    })
+    await act(async () => {
+      await hook.result.current(row('a'), true)
+    })
+    expect(markPurchased).toHaveBeenCalledTimes(1)
+    // Saved and told: its send is still on its way, and the next press is taken.
+    act(() => save())
+    act(() => {
+      void hook.result.current(row('a'), false)
+    })
+    expect(markPurchased).toHaveBeenCalledTimes(2)
+  })
+
+  it('the answer to an earlier call does not end the turn of a later call on the same gift', async () => {
     const { hook, answers, markPurchased } = setup()
     let first!: Promise<void>
     act(() => {
-      first = hook.result.current.mark(row('a'), true)
+      first = hook.result.current(row('a'), true)
     })
-    // The first is saved and told, so it is no longer busy; its send is still on its way.
     await act(async () => {
       await Promise.resolve()
     })
-    expect(hook.result.current.marking).toBeNull()
-    // A second press on another gift, whose session call has not got as far as its local save.
+    const firstAnswer = answers.get('a')!
+    // "Not bought yet" on the same gift, not saved yet when the first send is answered.
     markPurchased.mockImplementationOnce(() => new Promise<ClaimActionResult>(() => undefined))
     act(() => {
-      void hook.result.current.mark(row('b'), true)
+      void hook.result.current(row('a'), false)
     })
-    expect(hook.result.current.marking).toBe('b')
+    expect(markPurchased).toHaveBeenCalledTimes(2)
     await act(async () => {
-      answers.get('a')!.resolve(result('a'))
+      firstAnswer.resolve(result('a'))
       await first
     })
-    expect(hook.result.current.marking).toBe('b')
+    // The second call is still saving, so a third press does nothing.
+    await act(async () => {
+      await hook.result.current(row('a'), true)
+    })
+    expect(markPurchased).toHaveBeenCalledTimes(2)
   })
 
-  it('a refusal before anything was saved is said', async () => {
+  it('a refusal before anything was saved is said, and the next press is taken', async () => {
     const { hook, notify, markPurchased } = setup()
     markPurchased.mockImplementationOnce(() => Promise.reject(new Error('x')))
     await act(async () => {
-      await hook.result.current.mark(row('a'), true)
+      await hook.result.current(row('a'), true)
     })
     expect(notify.mock.calls).toEqual([['Something went wrong. Please try again.']])
-    expect(hook.result.current.marking).toBeNull()
+    act(() => {
+      void hook.result.current(row('a'), true)
+    })
+    expect(markPurchased).toHaveBeenCalledTimes(2)
   })
 })

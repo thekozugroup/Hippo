@@ -239,7 +239,7 @@ Pure function `resolveItemState(item, claims[])`, deterministic for all givers w
    - `available` otherwise.
 6. Output includes `grantedQuantity`, `remainingQuantity`, `pledged`, `pledgeCount`, `target` (price × quantity), `remainingAmount = max(0, price × remainingQuantity − pledged)`, `surplus`, and per-claim rows (`mine`, `nickname`, `conflict`, `currencyMismatch`, effective `createdAt`) for display.
 
-The giver client sets `createdAt` when the claim is first sent. If no relay accepts it (offline), the claim stays `unsent`, and repair re-stamps `createdAt` (and `updatedAt`) with the current time before sending it again. So a claim drafted offline is dated when it reaches the relays, not when it was written.
+The giver client sets `createdAt` when the claim is first sent. If no relay accepts it (offline), the claim stays `unsent`, and repair re-stamps `createdAt` (and `updatedAt`) with the current time before sending it again. So a claim drafted offline is dated when it reaches the relays, not when it was written. A claim whose send is still waiting for the relays' answer is not re-stamped: a relay may be about to accept it with the date it has.
 
 Clients stamp `created_at`, `createdAt` and `updatedAt` with the corrected clock (section 10, note 13), so an honest device with a wrong clock neither back-dates its claims nor has them dropped as future-dated. Before telling a giver a claim worked, the client runs these rules and sections 5 and 6 on its own event, on a fresh state built from everything it holds, the way another device would; it reports success only when the event would be accepted and counted, and otherwise says why (another claim was counted first, the wish is gone, or the event would be dropped).
 
@@ -281,7 +281,7 @@ The owner also retries cutting off retired topics (section 9) on repair and at a
 
 Owner sync state: every local change to a published list (list fields, or a linked item) sets `syncPending` in the same transaction; publishing a draft or rotating also sets `linkPending`. After each sync the device clears `syncPending` once no event of the list's current topic is waiting for a relay, and clears `linkPending` once a relay has accepted the meta event under the current link. `retryPendingSync` resends whatever is pending (published lists, the cut-off of unpublished lists, retired topics). The app runs it at start, on the browser's `online` event, when the page becomes visible, and on a backoff timer (8 seconds, doubling, at most 5 minutes) while anything is pending. A list with `linkPending` is shown as not shared yet and its link is not offered.
 
-A giver's open list retries its own unsent claims every 15 seconds while any is pending, besides reconnecting when the relays come back.
+A giver's open list retries its own claims that no relay has accepted for as long as any is pending: 2, 4 and 8 seconds after a failed send, then every 15 seconds, and at once on the browser's `online` event, besides reconnecting when the relays come back. Every resend (a retry, a repair, a new nickname) takes the claim as it is when its turn comes, so it never sends a copy from before a change made in the meantime. A version that was replaced, here or by another device with the same key, is no longer pending and is never sent again.
 
 ## 9. Rotation, unpublish and delete
 

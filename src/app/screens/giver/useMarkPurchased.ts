@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef } from 'react'
 import type { ClaimRow, GiverListSession } from '../../../core/index.ts'
 import { useNotify } from '../../core/notify.ts'
 import { haptic } from '../../native/index.ts'
@@ -6,24 +6,29 @@ import { claimFeedback, type SentWatch } from './claimFeedback.ts'
 import { actionErrorMessage } from './giverText.ts'
 
 /**
- * "Mark bought" and "Not bought yet" on one of my gifts. `marking` is the claim being marked: a
- * second press waits until the first is saved here (it is told then, and sending goes on behind it).
+ * "Mark bought" and "Not bought yet" on one of my gifts. A press made before the one before it
+ * is saved here does nothing (a double press is one action); once it is saved and told, the next
+ * press is taken, and sending goes on behind it.
  */
-export function useMarkPurchased(session: GiverListSession, sent: SentWatch): { marking: string | null; mark: (row: ClaimRow, purchased: boolean) => Promise<void> } {
+export function useMarkPurchased(session: GiverListSession, sent: SentWatch): (row: ClaimRow, purchased: boolean) => Promise<void> {
   const notify = useNotify()
-  const [marking, setMarking] = useState<string | null>(null)
-  // Only this call's busy state is cleared: a later call may own it by then.
-  const done = (claimId: string) => setMarking((m) => (m === claimId ? null : m))
+  /** The call that is not saved yet, if any. */
+  const saving = useRef<symbol | null>(null)
 
-  const mark = async (row: ClaimRow, purchased: boolean) => {
-    if (marking) return
-    setMarking(row.claimId)
+  return async (row: ClaimRow, purchased: boolean) => {
+    if (saving.current) return
+    const call = Symbol('mark')
+    saving.current = call
+    // Only this call's turn is ended: by the time its send is answered, a later call may be saving.
+    const done = () => {
+      if (saving.current === call) saving.current = null
+    }
     const fb = claimFeedback({
       ok: purchased ? 'Marked as bought.' : 'Marked as not bought yet.',
       notify,
       sent,
       first: (message, counted) => {
-        done(row.claimId)
+        done()
         notify(message)
         if (purchased && counted) haptic('confirm')
       },
@@ -33,9 +38,7 @@ export function useMarkPurchased(session: GiverListSession, sent: SentWatch): { 
     } catch (e) {
       if (!fb.failed(e)) notify(actionErrorMessage(e))
     } finally {
-      done(row.claimId)
+      done()
     }
   }
-
-  return { marking, mark }
 }

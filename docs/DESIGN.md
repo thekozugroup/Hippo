@@ -125,7 +125,7 @@ Feedback is immediate. Anything a press starts shows its result within 400ms: ei
 
 One confirmation per action. Where the control itself shows that the action worked (a copy button that turns into a check, the banner that opens after a list is sent), no toast repeats it; the words are still said to screen readers (`notify(message, { quiet: true })`). A toast is for a result that has no place of its own on the screen.
 
-What a message says is true when it is said. A gift is confirmed from what this device knows ("You are getting Wool socks."); if sending then fails, no second toast takes that back or repeats it: the card says "Not sent yet" at once, and a quiet line on the giver view ("Your gifts are not sent yet. Hippo keeps trying.") shows once a gift has waited 2 seconds for the sync servers and stays until it is sent. When it does go out that is said once ("Sent."). Offline, the first message already says so, and a gift that could not be sent is tried again after 2, 4 and 8 seconds and at once when the browser is back online.
+What a message says is true when it is said. A gift is confirmed from what this device knows ("You are getting Wool socks."); if sending then fails, no second toast takes that back or repeats it: the card says "Not sent yet" at once, and a quiet line on the giver view ("Your gifts are not sent yet. Hippo keeps trying.") shows once a gift has waited 2 seconds for the sync servers and stays until it is sent. When it does go out that is said once ("Sent."). Offline, the first message already says so, and a gift that could not be sent is tried again after 2, 4 and 8 seconds, then every 15 seconds, and at once when the browser is back online.
 
 | Token | Value | Use |
 |---|---|---|

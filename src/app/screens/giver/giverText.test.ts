@@ -1,5 +1,5 @@
 import { resolveItemState, type ClaimPayload, type ItemPayload, type ResolveClaim } from '../../../core/index.ts'
-import { claimResultMessage, coveredPercent, fundingProgress, localResultMessage, offlineSavedMessage, orderHighlights, unavailableMessage, todayIso } from './giverText.ts'
+import { claimResultMessage, coveredPercent, fundingProgress, offlineSavedMessage, orderHighlights, outcomeProblem, unavailableMessage, todayIso } from './giverText.ts'
 
 const T = Date.UTC(2026, 10, 1)
 const OTHER = 'b'.repeat(64)
@@ -108,28 +108,26 @@ describe('claimResultMessage', () => {
   })
 })
 
-describe('localResultMessage', () => {
-  it('returns the success text for a counted outcome', () => {
-    expect(localResultMessage({ kind: 'counted' }, 'Thank you!', true)).toBe('Thank you!')
-    expect(localResultMessage({ kind: 'counted' }, 'Thank you!')).toBe('Thank you!')
+describe('outcomeProblem', () => {
+  it('has nothing to say about a counted outcome', () => {
+    expect(outcomeProblem({ kind: 'counted' })).toBeUndefined()
   })
 
   it('explains a rejected outcome, with a clock hint for a future date', () => {
-    expect(localResultMessage({ kind: 'rejected', reason: 'future' }, 'Thank you!', true)).toBe("Others cannot see this: fix this device's clock and try again.")
-    expect(localResultMessage({ kind: 'rejected', reason: 'invalid' }, 'Thank you!', true)).toBe('Others cannot see this. Please try again.')
+    expect(outcomeProblem({ kind: 'rejected', reason: 'future' })).toBe("Others cannot see this: fix this device's clock and try again.")
+    expect(outcomeProblem({ kind: 'rejected', reason: 'invalid' })).toBe('Others cannot see this. Please try again.')
   })
 
   it('explains each not-counted reason', () => {
-    expect(localResultMessage({ kind: 'not-counted', reason: 'taken' }, 'Thank you!', true)).toBe('Someone else got there first, so yours does not count. You can take it back.')
-    expect(localResultMessage({ kind: 'not-counted', reason: 'currency' }, 'Thank you!', true)).toBe('Your amount is in another currency, so it does not count.')
-    expect(localResultMessage({ kind: 'not-counted', reason: 'unavailable' }, 'Thank you!', true)).toBe('This wish is no longer on the list, so it does not count.')
+    expect(outcomeProblem({ kind: 'not-counted', reason: 'taken' })).toBe('Someone else got there first, so yours does not count. You can take it back.')
+    expect(outcomeProblem({ kind: 'not-counted', reason: 'currency' })).toBe('Your amount is in another currency, so it does not count.')
+    expect(outcomeProblem({ kind: 'not-counted', reason: 'unavailable' })).toBe('This wish is no longer on the list, so it does not count.')
   })
+})
 
-  it('offline: success says it is saved here and sent later; a problem is still said as it is', () => {
-    expect(localResultMessage({ kind: 'counted' }, 'You are getting Socks.', false)).toBe('You are getting Socks. Saved on this device and sent when you are back online.')
+describe('offlineSavedMessage', () => {
+  it('says the gift is saved here and sent later', () => {
     expect(offlineSavedMessage('You are getting Socks.')).toBe('You are getting Socks. Saved on this device and sent when you are back online.')
-    expect(localResultMessage({ kind: 'rejected', reason: 'future' }, 'Thank you!', false)).toBe("Others cannot see this: fix this device's clock and try again.")
-    expect(localResultMessage({ kind: 'not-counted', reason: 'taken' }, 'Thank you!', false)).toBe('Someone else got there first, so yours does not count. You can take it back.')
   })
 })
 
