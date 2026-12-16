@@ -929,13 +929,10 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
 
       {item && lists.length > 0 ? <ItemLists item={item} lists={lists} /> : null}
 
-      {/* The main action stays in reach at the bottom of the window while the form scrolls (phones). */}
-      <div className="item-form__save">
+      <div className="item-form__actions">
         <Button type="submit" variant="primary" fullWidth loading={saving}>
           {item ? 'Save changes' : 'Add to wishlist'}
         </Button>
-      </div>
-      <div className="item-form__actions">
         {item ? (
           <div className="app-row app-row--fill">
             <Button

@@ -146,6 +146,7 @@ export function HomeScreen() {
           tasks={checklist}
           wishes={count}
           lists={lists ?? []}
+          settled={account !== undefined}
           install={{ guide, installed: installedHere, ...(here?.androidApp ? { openHref: openInAppLink(HOME_ROUTE) } : {}) }}
         /> : empty ? <HowItWorks /> : null}
 
