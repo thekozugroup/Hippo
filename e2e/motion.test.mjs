@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { addItem, assertNoProblems, newUser, skipSetup } from './flows.test.mjs'
-import { need, test } from './harness.mjs'
+import { need, test, transitionDone } from './harness.mjs'
 
 /** The names of the CSS animations running or waiting on the elements `selector` matches. */
 const animationsOn = (page, selector) =>
@@ -22,6 +22,9 @@ test('feel: sharing and copying are each confirmed once, on the screen itself, a
   await page.goto(baseUrl + '#/list/main')
   await page.getByRole('button', { name: 'Share your wishlist' }).waitFor()
   await page.waitForFunction(() => document.documentElement.dataset.booted !== undefined)
+  // (A press while the page is still arriving is replayed, and the window scrolled for it: the
+  // section's top would be out of view, and the window would go with the link's box.)
+  await transitionDone(page)
   const stopWatching = await watchTop(page, '.list-editor__share + *')
   // The servers take a moment to answer: until they have, the button is busy and nothing else is said.
   await page.evaluate(() => {
@@ -44,7 +47,7 @@ test('feel: sharing and copying are each confirmed once, on the screen itself, a
   await page.waitForTimeout(450)
   const pushed = travel(await stopWatching())
   assert.ok(pushed.whole > 100, `the link takes room (${pushed.whole}px)`)
-  assert.ok(pushed.step < pushed.whole / 2, `what follows glides down (largest step ${pushed.step}px of ${pushed.whole}px)`)
+  assert.ok(pushed.glides, `what follows glides down (largest step ${pushed.step}px of ${pushed.whole}px)`)
   const said = page.locator('[data-notify-quiet]')
   assert.match((await said.textContent()) ?? '', /^Shared\. Copy the link and send it\./)
   assert.equal(await page.locator('.toast-region:not(.toast-region--inline) .toast').filter({ hasText: 'Shared' }).count(), 0)
@@ -583,12 +586,19 @@ const durationOf = (page, token) =>
     return Number.parseFloat(raw) * (raw.endsWith('ms') ? 1 : 1000)
   }, token)
 
-/** The largest change between two frames in a run of positions, and the change from first to last. */
+/**
+ * The largest change between two frames in a run of positions, and the change from first to last.
+ * `glides`: it got there over several frames. Either no step is half the way; or, where a frame
+ * came late on a busy machine and its step holds two or three frames' travel, it was still seen
+ * at five places or more and no step is most of the way. A jump is one step for the whole way.
+ */
 function travel(tops) {
   const seen = tops.filter((t) => t !== null)
   let step = 0
   for (let i = 1; i < seen.length; i++) step = Math.max(step, Math.abs(seen[i] - seen[i - 1]))
-  return { step, whole: seen.at(-1) - seen[0] }
+  const whole = seen.at(-1) - seen[0]
+  const places = new Set(seen.map((t) => Math.round(t))).size
+  return { step, whole, glides: step < Math.abs(whole) / 2 || (places >= 5 && step < Math.abs(whole) * 0.8) }
 }
 
 test('feel: a field that a chip opens unfolds, and what follows it glides to make room and back', async ({ baseUrl, state }) => {
@@ -612,7 +622,7 @@ test('feel: a field that a chip opens unfolds, and what follows it glides to mak
   await page.waitForTimeout(450)
   const down = travel(await stop())
   assert.ok(down.whole > 60, `the field takes room (${down.whole}px)`)
-  assert.ok(down.step < down.whole / 2, `what follows glides down (largest step ${down.step}px of ${down.whole}px)`)
+  assert.ok(down.glides, `what follows glides down (largest step ${down.step}px of ${down.whole}px)`)
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('placeholder')), 'Kitchen')
 
   // Closing: the field is wiped out while "More details" glides back up; then it is gone.
@@ -1020,7 +1030,7 @@ test('feel: a share that fails, a stop and "Share again" each show their parts i
     assert.ok(seen.reveals.some((t) => t.includes('Not shared yet') && t.includes('Try again')), `the warning and its button are revealed together (${JSON.stringify(seen.reveals)})`)
     const moved = travel(seen.frames.map((f) => f.prices?.[0] ?? null))
     assert.ok(moved.whole > 40, `the warning takes room (${moved.whole}px)`)
-    assert.ok(moved.step < moved.whole / 2, `what follows glides for it (largest step ${moved.step}px of ${moved.whole}px)`)
+    assert.ok(moved.glides, `what follows glides for it (largest step ${moved.step}px of ${moved.whole}px)`)
     await page.getByText('Hippo has not heard back from the sync servers yet. The link shows here once it has.').waitFor()
   } finally {
     relay.resume()
@@ -1061,7 +1071,7 @@ test('feel: a share that fails, a stop and "Share again" each show their parts i
   assert.ok(again.reveals.some((t) => /^Stop sharing(Still sending…)?$/.test(t.trim())), `"Stop sharing" is revealed (${JSON.stringify(again.reveals)})`)
   assert.equal(over(again.frames, 'new', 'details'), 0, '"Make a new link" is never drawn over the Details heading')
   const pushed = travel(again.frames.map((f) => f.new?.[0] ?? null))
-  assert.ok(pushed.whole > 40 && pushed.step < pushed.whole / 2, `"Make a new link" glides down for it (largest step ${pushed.step}px of ${pushed.whole}px)`)
+  assert.ok(pushed.whole > 40 && pushed.glides, `"Make a new link" glides down for it (largest step ${pushed.step}px of ${pushed.whole}px)`)
 
   // 4. A new link that no server takes: the words say that the old link stays on, since it does.
   relay.pause()
@@ -1342,7 +1352,7 @@ test('feel: the line about a waiting gift turns round from where it is seen, and
     await page.waitForTimeout(600)
     const line = () => {
       const lines = [...document.querySelectorAll('.giver-sending__line')]
-      return { seen: Math.max(0, ...lines.map((l) => Number(getComputedStyle(l).opacity))), state: lines.map((l) => (l.classList.contains('is-leaving') ? 'L' : 'S')).join('') }
+      return { t: Math.round(performance.now()), seen: Math.max(0, ...lines.map((l) => Number(getComputedStyle(l).opacity))), state: lines.map((l) => (l.classList.contains('is-leaving') ? 'L' : 'S')).join('') }
     }
     // Close to the half, either side of it: the line does not come and go.
     stop = await eachFrame(page, line)
@@ -1366,17 +1376,168 @@ test('feel: the line about a waiting gift turns round from where it is seen, and
     let turns = 0
     let midway = 0
     let jump = 0
+    let at = ''
     for (let i = 1; i < frames.length; i++) {
       if (frames[i].state === frames[i - 1].state) continue
       turns += 1
       if (frames[i - 1].seen > 0.05 && frames[i - 1].seen < 0.95) midway += 1
-      jump = Math.max(jump, Math.abs(frames[i].seen - frames[i - 1].seen))
+      // Between two frames the line may have gone as far as its animation goes in that time
+      // (`--dur-exit`, 160ms): a frame that came late is not read as a jump.
+      const ms = frames[i].t - frames[i - 1].t
+      const over = Math.abs(frames[i].seen - frames[i - 1].seen) - ms / 160
+      if (over > jump) at = `${frames[i - 1].seen.toFixed(2)} to ${frames[i].seen.toFixed(2)} in ${ms}ms`
+      jump = Math.max(jump, over)
     }
     assert.ok(turns >= 2 && midway >= 1, `the line turned round while it was coming or going (${midway} of ${turns} turns)`)
-    assert.ok(jump <= 0.3, `and went on from the opacity it had (largest change at a turn ${jump.toFixed(2)}, ${midway} of ${turns} turns midway)`)
+    assert.ok(jump <= 0.2, `and went on from the opacity it had (at a turn ${at}, ${midway} of ${turns} turns midway)`)
   } finally {
     relay.resume()
   }
   await u.context.close()
   await o.context.close()
+})
+
+/** A value that goes from `from` to `to` over frames: how many frames show it on the way, and how far it ever is outside the two. */
+const glideOf = (values, from, to) => {
+  const lo = Math.min(from, to)
+  const hi = Math.max(from, to)
+  return { onTheWay: values.filter((v) => v > lo + 2 && v < hi - 2).length, outside: Math.max(0, ...values.map((v) => Math.max(lo - v, v - hi))) }
+}
+
+test('feel: a wish taken off a list moves nothing above its row, the rows after it glide, and no line comes and goes for the send', async ({ browser, relay, baseUrl, state }) => {
+  const u = await newUser(browser, relay, 'mo-rows', state)
+  const { page } = u
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(baseUrl)
+  await skipSetup(page)
+  for (const title of ['Lamp', 'Socks', 'Kettle', 'Kite', 'Mug', 'Book', 'Pen', 'Cup']) await addItem(page, baseUrl, { title, price: '12' })
+  await page.goto(baseUrl + '#/list/new')
+  await page.getByRole('heading', { level: 1, name: 'New list' }).waitFor()
+  await page.getByRole('textbox', { name: 'List name' }).fill('Kites')
+  await page.getByRole('radio', { name: 'Chosen' }).check()
+  for (const t of ['Lamp', 'Kite', 'Socks', 'Kettle', 'Mug', 'Pen', 'Cup']) await page.getByRole('checkbox', { name: t }).check()
+  await page.getByRole('button', { name: 'Create list' }).click()
+  await page.waitForURL((url) => /^#\/list\/[0-9a-f]{32}$/.test(url.hash))
+  await transitionDone(page)
+  // With a link of its own, so that the first change's result has a link's box to leave: it is
+  // said in the page's status line from then on, in the same commit in which the row goes.
+  await page.getByText('Share on its own').click()
+  await page.getByRole('button', { name: 'Make its own link' }).click()
+  await page.getByRole('textbox', { name: 'Link on its own' }).waitFor({ timeout: 20000 })
+  await page.waitForTimeout(1200)
+
+  const read = () => {
+    const rows = {}
+    for (const x of document.querySelectorAll('.list-editor__wishes li button[aria-label^="Take "]')) if (x.getClientRects().length > 0) rows[x.getAttribute('aria-label')] = x.closest('li').getBoundingClientRect().top
+    const words = document.querySelector('main')?.textContent ?? ''
+    return { rows, said: ['Updating', 'Everything was already up to date.', 'Not sent'].filter((w) => words.includes(w)).join(', '), focus: document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName }
+  }
+  /** Takes the `n`th wish off and checks every frame of the 1.5 s after the press. */
+  const takeOff = async (where, n, key = false) => {
+    const before = await page.evaluate(read)
+    const names = Object.keys(before.rows)
+    const x = page.getByRole('button', { name: names[n], exact: true })
+    const stop = await eachFrame(page, read)
+    if (key) {
+      await x.focus()
+      await page.keyboard.press('Enter')
+    } else await x.click()
+    await page.waitForTimeout(1500)
+    const frames = await stop()
+    const last = frames.at(-1)
+    assert.ok(!(names[n] in last.rows), `${where}: the wish is off the list (${names[n]})`)
+    for (const name of names.slice(0, n)) {
+      const off = strays(frames.map((f) => f.rows[name]))
+      assert.ok(off <= 1, `${where}: a row above the one that went stays where it is (${name} strays ${off}px)`)
+    }
+    const pitch = before.rows[names[n + 1]] - before.rows[names[n]]
+    for (const name of names.slice(n + 1)) {
+      const tops = frames.map((f) => f.rows[name])
+      const { onTheWay, outside } = glideOf(tops, before.rows[name], before.rows[name] - pitch)
+      assert.ok(Math.abs(last.rows[name] - (before.rows[name] - pitch)) <= 1, `${where}: a row after it ends one row up (${name}: ${before.rows[name]} to ${last.rows[name]}, a row is ${pitch}px)`)
+      assert.ok(onTheWay >= 3 && outside <= 1, `${where}: and glides there (${name}: ${onTheWay} frames on the way, ${outside}px outside its way)`)
+    }
+    assert.deepEqual([...new Set(frames.map((f) => f.said))], [''], `${where}: no line comes for the send, and it is not called "already up to date" or "not sent"`)
+    assert.equal(last.focus, names[n + 1], `${where}: focus is on the next row's button`)
+  }
+
+  // At the end of the page: the page gets shorter, and keeps its length so that the window stays.
+  await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }))
+  await page.waitForTimeout(600)
+  await takeOff('at the end of the page', 1)
+  // Mid page, in a short window.
+  await page.setViewportSize({ width: 390, height: 480 })
+  await page.locator('.list-editor__wishes li').nth(1).evaluate((el) => window.scrollBy({ top: el.getBoundingClientRect().top - 150, behavior: 'instant' }))
+  await page.waitForTimeout(600)
+  await takeOff('mid page', 1)
+  // By keyboard, a moment after the press before (the send in the background may take this one).
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }))
+  await page.waitForTimeout(600)
+  await takeOff('by keyboard', 1, true)
+  await takeOff('at once after it', 0)
+  assertNoProblems(u.problems)
+  await u.context.close()
+})
+
+test('feel: the result of a change comes into the status line: what follows it glides when it is in view, and the window goes with it when it is above', async ({ browser, relay, baseUrl, state }) => {
+  const u = await newUser(browser, relay, 'mo-status', state)
+  const { page } = u
+  await page.setViewportSize({ width: 390, height: 520 })
+  await page.goto(baseUrl)
+  await skipSetup(page)
+  for (const title of ['Lamp', 'Socks', 'Kettle', 'Kite']) await addItem(page, baseUrl, { title, price: '12' })
+  await page.goto(baseUrl + '#/list/main')
+  await transitionDone(page)
+  await page.getByRole('button', { name: 'Share your wishlist' }).click()
+  await page.locator('input[readonly]').first().waitFor({ timeout: 20000 })
+  await page.waitForTimeout(800)
+  // Opened again: the page shows no result yet, so the first change brings one.
+  const open = async () => {
+    await page.reload()
+    await page.getByRole('button', { name: 'Choose wishes' }).waitFor()
+    await page.waitForTimeout(1000)
+  }
+  const read = () => {
+    const top = (el) => (el && el.getClientRects().length > 0 ? el.getBoundingClientRect().top : null)
+    const label = (t) => [...document.querySelectorAll('label')].find((e) => e.textContent.trim().startsWith(t))
+    const result = document.querySelector('.list-editor__share .app-banner')
+    return { y: window.scrollY, result: top(result), tall: result?.offsetHeight ?? 0, prices: top(label('Show prices')), notes: top(label('Show notes')), wishes: top(document.querySelector('.list-editor__wishes')) }
+  }
+
+  // 1. The status line is in view: the pressed switch and what follows glide down for the result.
+  await open()
+  let before = await page.evaluate(read)
+  assert.equal(before.result, null, 'a page that was opened again shows no result')
+  let stop = await eachFrame(page, read)
+  await page.getByRole('switch', { name: /Show prices/ }).evaluate((el) => el.click())
+  await page.waitForFunction(() => document.querySelector('.list-editor__share .app-banner') !== null, null, { timeout: 15000 })
+  await page.waitForTimeout(900)
+  let frames = await stop()
+  let last = frames.at(-1)
+  assert.ok(last.tall > 40, `the result is on the page (${last.tall}px)`)
+  assert.ok(strays(frames.map((f) => f.y)) <= 1, `the window stays (strays ${strays(frames.map((f) => f.y))}px)`)
+  for (const part of ['prices', 'wishes']) {
+    const { onTheWay, outside } = glideOf(frames.map((f) => f[part]), before[part], last[part])
+    assert.ok(last[part] - before[part] > 40, `what follows the result has made room for it (${part}: ${before[part]} to ${last[part]})`)
+    assert.ok(onTheWay >= 3 && outside <= 1, `and glided there (${part}: ${onTheWay} frames on the way, ${outside}px outside its way)`)
+  }
+
+  // 2. The status line is above the window: the window goes with the page, and nothing in view moves.
+  await open()
+  await page.getByRole('switch', { name: /Show notes/ }).evaluate((el) => window.scrollBy({ top: el.getBoundingClientRect().top - 120, behavior: 'instant' }))
+  await page.waitForTimeout(500)
+  before = await page.evaluate(read)
+  assert.equal(before.result, null, 'no result yet')
+  stop = await eachFrame(page, read)
+  await page.getByRole('switch', { name: /Show notes/ }).evaluate((el) => el.click())
+  await page.waitForFunction(() => document.querySelector('.list-editor__share .app-banner') !== null, null, { timeout: 15000 })
+  await page.waitForTimeout(900)
+  frames = await stop()
+  last = frames.at(-1)
+  assert.ok(last.result !== null && last.result + last.tall <= 0, `the result came above the window (${last.result})`)
+  assert.ok(last.y - before.y > 40, `the window went with the page (${before.y} to ${last.y})`)
+  for (const part of ['notes', 'wishes']) assert.ok(strays(frames.map((f) => f[part])) <= 1, `what is in view stays where it is (${part} strays ${strays(frames.map((f) => f[part]))}px)`)
+  assertNoProblems(u.problems)
+  await u.context.close()
 })

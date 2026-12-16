@@ -196,6 +196,42 @@ describe('NostrTransport against the mock relay', () => {
     unsub()
   })
 
+  it('a relay whose answer comes after the wait for it is over is reported then, once, on the subscription that stayed open', async () => {
+    const t = new NostrTransport([relay.url], { publishTimeoutMs: 2000, fetchTimeoutMs: 2000, eoseTimeoutMs: 300 })
+    try {
+      await t.publish(event('slow-1', 3000, 'hello', 'topic-slow'))
+      relay.setLatency(700)
+      const got: string[] = []
+      let eose: { relaysReached: number; relaysAnswered: number } | undefined
+      let late = 0
+      let stored = 0
+      const began = Date.now()
+      let lateAt = 0
+      t.subscribe(
+        { kinds: [30078], '#t': ['topic-slow'] },
+        (e) => got.push(e.id),
+        (info) => (eose = info),
+        () => stored++,
+        () => {
+          late++
+          lateAt = Date.now() - began
+        },
+      )
+      await waitFor(() => eose !== undefined, 2000)
+      // Reached, and silent so far.
+      expect(eose).toMatchObject({ relaysReached: 1, relaysAnswered: 0 })
+      expect(late).toBe(0)
+      await waitFor(() => late === 1, 3000)
+      expect(lateAt).toBeGreaterThan(500)
+      expect(got).toHaveLength(1)
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(late).toBe(1)
+    } finally {
+      relay.setLatency(0)
+      t.close()
+    }
+  })
+
   it('does not count a relay that accepts the connection but never answers', async () => {
     const t = transport([relay.url])
     relay.silence()
@@ -262,6 +298,7 @@ describe('NostrTransport against the mock relay', () => {
       expect(again.relays.map((r) => r.ok)).toEqual([true])
     } finally {
       relay.setLatency(0)
+      relay.speak()
       relay.resume()
       t.close()
       pool.destroy()
@@ -350,6 +387,45 @@ describe('NostrTransport against the mock relay', () => {
       offline = false
       relay.setLatency(600)
       expect((await t.publish(event('slot', 1006))).ok).toBe(true)
+    } finally {
+      relay.setLatency(0)
+      t.close()
+      pool.destroy()
+    }
+  })
+
+  it('after one send has waited out the offline limit, the next ones give up at once for a while', async () => {
+    const pool = new SimplePool({ enableReconnect: true })
+    let offline = false
+    const t = new NostrTransport([relay.url], { pool, publishTimeoutMs: 4000, lateAnswerMs: 8000, offline: () => offline, offlineTimeoutMs: 300, offlineKnownMs: 1000 })
+    try {
+      expect((await t.publish(event('warm', 2000))).ok).toBe(true)
+      offline = true
+      relay.setLatency(700)
+      // An action that makes four sends in a row: one wait, not four.
+      const began = Date.now()
+      expect((await t.publish(event('a', 2001))).relays[0]?.message).toBe('offline')
+      expect(Date.now() - began).toBeGreaterThan(250)
+      const row = Date.now()
+      for (const d of ['b', 'c', 'd']) expect((await t.publish(event(d, 2002))).relays[0]?.message).toBe('offline')
+      expect(Date.now() - row).toBeLessThan(200)
+      // They went out all the same.
+      await waitFor(() => ['b', 'c', 'd'].every((d) => relay.events.some((x) => x.tags.some((tag) => tag[0] === 'd' && tag[1] === d))), 3000)
+      // Later, a send is given its time again (the device's word may have become wrong), and the
+      // ones after it are again answered at once.
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+      const later = Date.now()
+      expect((await t.publish(event('e', 2003))).relays[0]?.message).toBe('offline')
+      expect(Date.now() - later).toBeGreaterThan(250)
+      const next = Date.now()
+      expect((await t.publish(event('e2', 2003))).relays[0]?.message).toBe('offline')
+      expect(Date.now() - next).toBeLessThan(150)
+      // A relay that answers within the limit is heard, whatever the device says.
+      relay.setLatency(0)
+      await new Promise((resolve) => setTimeout(resolve, 1100))
+      expect((await t.publish(event('f', 2004))).ok).toBe(true)
+      relay.setLatency(150)
+      expect((await t.publish(event('g', 2005))).ok).toBe(true)
     } finally {
       relay.setLatency(0)
       t.close()

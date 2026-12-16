@@ -687,6 +687,250 @@ describe('useFollowMotion', () => {
     expect(read.at(-1)).toBe('none')
   })
 
+  describe('two parts that change in one commit', () => {
+    // The window goes where the app scrolls it, so the second part reads where the first left it.
+    beforeEach(() => {
+      vi.spyOn(window, 'scrollBy').mockImplementation(((to: ScrollToOptions) => {
+        scrolls.push(to.top ?? 0)
+        scrolled += to.top ?? 0
+      }) as never)
+    })
+
+    // A link's own part inside the sharing section: its result goes, and the same commit puts
+    // one in the section's status line above it. What follows the section has not moved.
+    function Own({ stage, result }: { stage: string; result: boolean }) {
+      const own = useRef<HTMLDivElement>(null)
+      useFollowMotion(own, stage)
+      return (
+        <div id="own" ref={own}>
+          <p id="box" />
+          {result ? <p id="result" /> : null}
+          <button id="stop" />
+        </div>
+      )
+    }
+    function Section({ status }: { status: boolean }) {
+      const section = useRef<HTMLElement>(null)
+      useFollowMotion(section, status)
+      return (
+        <div className="sheet">
+          <section id="section" ref={section}>
+            <h2 id="title" />
+            {status ? <p id="status" /> : null}
+            <Own stage={status ? 'none' : 'result'} result={!status} />
+          </section>
+          <form id="form" />
+          <section id="wishes" />
+        </div>
+      )
+    }
+    const before = () => {
+      tops.set('section', 0).set('title', 0).set('own', 100).set('box', 100).set('result', 200).set('stop', 360).set('form', 500).set('wishes', 700)
+      heights.set('title', 50).set('own', 360).set('box', 100).set('result', 140).set('stop', 100).set('form', 200).set('wishes', 300)
+    }
+    const after = () => {
+      tops.set('status', 100).set('own', 260).set('box', 260).set('stop', 360)
+      heights.set('status', 140).set('own', 200)
+    }
+
+    it('one inside the other: a window further down the page is left where it is', () => {
+      before()
+      scrolled = 600
+      const { rerender } = render(<Section status={false} />)
+      after()
+      rerender(<Section status />)
+      // The inner part saw what follows move up, the outer one saw it stay: together, nothing.
+      expect(scrolls.reduce((sum, by) => sum + by, 0)).toBe(0)
+      expect(moves).toEqual([])
+    })
+
+    it('one inside the other: in view, each glides for its own share', () => {
+      before()
+      const { rerender } = render(<Section status={false} />)
+      after()
+      rerender(<Section status />)
+      expect(scrolls).toEqual([])
+      expect(moves).toEqual([
+        // The inner part: what is after its result moved up by the result's room.
+        { id: 'stop', from: 'translateY(160px)' },
+        { id: 'form', from: 'translateY(160px)' },
+        { id: 'wishes', from: 'translateY(160px)' },
+        // The outer part: the inner one went down by the status line's room, and takes what is
+        // in it along. What follows carries on from the glide above, and the two cancel out.
+        { id: 'own', from: 'translateY(-160px)' },
+        { id: 'form', from: 'translateY(-160px)' },
+        { id: 'wishes', from: 'translateY(-160px)' },
+      ])
+    })
+
+    it('one after the other: what follows both glides once, for the whole change', () => {
+      function Both({ line, rows }: { line: boolean; rows: string[] }) {
+        const area = useRef<HTMLDivElement>(null)
+        const list = useRef<HTMLUListElement>(null)
+        useFollowMotion(area, line)
+        useFollowMotion(list, rows.join(' '))
+        return (
+          <div className="sheet">
+            <div id="area" ref={area}>
+              {line ? <p id="line" /> : null}
+              <button id="act" />
+            </div>
+            <ul id="rows" ref={list}>
+              {rows.map((id) => (
+                <li key={id} id={id} />
+              ))}
+            </ul>
+            <section id="footer" />
+          </div>
+        )
+      }
+      tops.set('area', 0).set('act', 0).set('rows', 100).set('a', 100).set('b', 150).set('c', 200).set('footer', 250)
+      heights.set('act', 100).set('rows', 150).set('a', 50).set('b', 50).set('c', 50).set('footer', 100)
+      const { rerender } = render(<Both line={false} rows={['a', 'b', 'c']} />)
+      // A line comes in the first part (44) as a row is taken off the list after it (50).
+      tops.set('line', 0).set('act', 44).set('rows', 144).set('a', 144).set('c', 194).set('footer', 244)
+      rerender(<Both line rows={['a', 'c']} />)
+      expect(scrolls).toEqual([])
+      expect(moves).toEqual([
+        { id: 'act', from: 'translateY(-44px)' },
+        { id: 'rows', from: 'translateY(-44px)' },
+        // Down by the line and up by the row, as the first part saw it.
+        { id: 'footer', from: 'translateY(6px)' },
+        // The row after the one that went moves in its list; the list's part adds nothing for
+        // what follows it, which the first part has moved for both changes.
+        { id: 'c', from: 'translateY(50px)' },
+      ])
+    })
+
+    it('two changes of the same part are one move', () => {
+      function Twice({ stage }: { stage: string }) {
+        const area = useRef<HTMLDivElement>(null)
+        useFollowMotion(area, stage)
+        useFollowMotion(area, `also ${stage}`)
+        return (
+          <div className="sheet">
+            <div id="area" ref={area}>
+              <button id="act" />
+            </div>
+            <section id="wishes" />
+          </div>
+        )
+      }
+      tops.set('act', 0).set('wishes', 200)
+      const { rerender } = render(<Twice stage="draft" />)
+      tops.set('wishes', 320)
+      rerender(<Twice stage="published" />)
+      expect(moves).toEqual([{ id: 'wishes', from: 'translateY(-120px)' }])
+      // The next commit starts anew: the same change back is one move again.
+      tops.set('wishes', 200)
+      rerender(<Twice stage="draft" />)
+      expect(moves.slice(1)).toEqual([{ id: 'wishes', from: 'translateY(120px)' }])
+    })
+
+    it('a stage that is not there yet (undefined) moves nothing when it comes', () => {
+      function Rows({ rows }: { rows: string[] | undefined }) {
+        const area = useRef<HTMLDivElement>(null)
+        useFollowMotion(area, rows === undefined ? undefined : rows.length === 0)
+        return (
+          <div className="sheet">
+            <div id="area" ref={area}>
+              {rows?.map((id) => (
+                <p key={id} id={id} />
+              ))}
+            </div>
+            <section id="wishes" />
+          </div>
+        )
+      }
+      tops.set('wishes', 48)
+      const { rerender } = render(<Rows rows={undefined} />)
+      tops.set('a', 0).set('wishes', 100)
+      rerender(<Rows rows={['a']} />)
+      expect(moves).toEqual([])
+      tops.set('wishes', 30)
+      rerender(<Rows rows={[]} />)
+      expect(moves).toEqual([{ id: 'wishes', from: 'translateY(70px)' }])
+    })
+  })
+
+  describe('a layout that changed with no render of the part', () => {
+    const observers: { run: () => void; watched: Element[]; on: boolean }[] = []
+    beforeEach(() => {
+      observers.length = 0
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          private readonly me: { run: () => void; watched: Element[]; on: boolean }
+          constructor(run: () => void) {
+            this.me = { run, watched: [], on: true }
+            observers.push(this.me)
+          }
+          observe(el: Element) {
+            this.me.watched.push(el)
+          }
+          disconnect() {
+            this.me.on = false
+          }
+        },
+      )
+    })
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+    function Shared({ stage }: { stage: string }) {
+      const area = useRef<HTMLDivElement>(null)
+      useFollowMotion(area, stage)
+      return (
+        <div className="sheet" id="sheet">
+          <div id="area" ref={area}>
+            <button id="act" />
+            <details id="more" />
+          </div>
+          <section id="wishes" />
+        </div>
+      )
+    }
+
+    it('is read again, so the next change glides only for what it moved itself', () => {
+      tops.set('act', 0).set('more', 40).set('wishes', 200)
+      const { rerender } = render(<Shared stage="sent 1" />)
+      // The reader opens "Details": what follows is 150px further down, and nothing rendered.
+      tops.set('wishes', 350)
+      for (const o of observers) o.run()
+      // The next result takes the place of the last one, and is as tall: nothing moves.
+      rerender(<Shared stage="sent 2" />)
+      expect(moves).toEqual([])
+      expect(scrolls).toEqual([])
+      // A change that does move what follows glides by that much, from the places read last.
+      tops.set('wishes', 300)
+      rerender(<Shared stage="sent 3" />)
+      expect(moves).toEqual([{ id: 'wishes', from: 'translateY(50px)' }])
+    })
+
+    it('watches the part and the sheet it is on, and stops when the part is gone', () => {
+      const { unmount } = render(<Shared stage="sent 1" />)
+      expect(observers.map((o) => o.watched.map((el) => el.id))).toEqual([['area', 'sheet']])
+      unmount()
+      expect(observers.map((o) => o.on)).toEqual([false])
+    })
+
+    it('a part that only moves its own children watches itself alone', () => {
+      function Own({ stage }: { stage: string }) {
+        const own = useRef<HTMLDivElement>(null)
+        useFollowMotion(own, stage, { tail: false })
+        return (
+          <div className="sheet" id="sheet">
+            <div id="own" ref={own}>
+              <button id="act" />
+            </div>
+          </div>
+        )
+      }
+      render(<Own stage="a" />)
+      expect(observers.map((o) => o.watched.map((el) => el.id))).toEqual([['own']])
+    })
+  })
+
   it('with `tail: false` only the children glide, and the window is left to the part this one is in', () => {
     function Inner({ stage, stop = true }: { stage: string; stop?: boolean }) {
       const own = useRef<HTMLDivElement>(null)

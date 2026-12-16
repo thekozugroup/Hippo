@@ -443,7 +443,8 @@ describe('owner list editor sharing state', () => {
     // The link's result is shown with the link; the change's result is not put in its place.
     const sent = await screen.findByText('Sent. Friends with the link can see it.')
     expect(sent.closest('[data-link-result="own"]')).not.toBeNull()
-    await waitFor(() => expect(screen.queryByText('Updating…')).toBeNull())
+    await waitFor(async () => expect((await core.db.sharedLists.get(list.id))?.syncPending).toBeUndefined())
+    await new Promise((resolve) => setTimeout(resolve, 50))
     expect(screen.getAllByText('Sent. Friends with the link can see it.')).toHaveLength(1)
     // Nor is the change's toast put over what was said of the link: its words are only said.
     expect(toasts()).toEqual([])
@@ -557,10 +558,13 @@ describe('owner list editor sharing state', () => {
       render(<App core={core} />)
       expect(await screen.findByText('You are offline. Hippo shares the list when you are back online.')).toBeInTheDocument()
       expect(screen.queryByText('Hippo has not heard back', { exact: false })).toBeNull()
-      // Back online, with the servers still not heard from: the words say that.
+      // Back online: what waits is sent at once, and the words do not change for that moment.
       onLine.mockReturnValue(true)
       fireEvent(window, new Event('online'))
-      expect(await screen.findByText('Hippo has not heard back from the sync servers yet. The link shows here once it has.')).toBeInTheDocument()
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(screen.getByText('You are offline. Hippo shares the list when you are back online.')).toBeInTheDocument()
+      // The servers are still not heard from after it: the words say that.
+      expect(await screen.findByText('Hippo has not heard back from the sync servers yet. The link shows here once it has.', {}, { timeout: 3000 })).toBeInTheDocument()
     } finally {
       onLine.mockRestore()
     }
@@ -627,7 +631,8 @@ describe('owner list editor sharing state', () => {
     await waitFor(async () => expect((await core.db.sharedLists.get(list.id))?.linkPending).toBe(true))
     // The box shows the new link, which no server has yet.
     fireEvent.click(await screen.findByRole('button', { name: /^Cop/ }))
-    await waitFor(() => expect(said()).toBe('Link copied. It works once Hippo has sent it.'))
+    // (Words that come within a moment of the last ones are said with them.)
+    await waitFor(() => expect(said()).toMatch(/(^| )Link copied\. It works once Hippo has sent it\.$/))
     await slow.flow()
     await screen.findByText('New link sent. The old link no longer shows the list.')
   })
@@ -649,6 +654,38 @@ describe('owner list editor sharing state', () => {
     await waitFor(() => expect(screen.queryByText('Sending the new link…')).toBeNull())
     await slow.flow()
     await waitFor(() => expect(toasts()).toEqual(['Kites: New link ready. The old link no longer works.']))
+  })
+
+  it('a press that was answered while its result was not drawn yet is answered on the next screen when the page is left then', async () => {
+    const core = testCore()
+    const item = await createItem(core.db, { title: 'Kite' })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [item.id] })
+    await publishList(core, list.id)
+    window.location.hash = `#/list/${list.id}`
+    render(<App core={core} />)
+    const stop = await screen.findByRole('button', { name: 'Stop sharing' })
+    // The page does not get to draw the result: the answer waits for it.
+    let asked = 0
+    const find = Element.prototype.querySelector
+    const hidden = vi.spyOn(Element.prototype, 'querySelector').mockImplementation(function (this: Element, selector: string) {
+      if (!selector.includes('data-link-result')) return find.call(this, selector)
+      asked++
+      return null
+    })
+    try {
+      fireEvent.click(stop)
+      const sheet = await screen.findByRole('dialog', { name: 'Stop sharing this link?' })
+      fireEvent.click(within(sheet).getByRole('button', { name: 'Stop sharing' }))
+      await waitFor(() => expect(asked).toBeGreaterThan(0))
+      expect(toasts()).toEqual([])
+      window.location.hash = '#/lists'
+      await waitFor(() => expect(toasts()).toEqual(['Kites: Sharing stopped.']))
+      // Once: the wait that was under way on the page says nothing more.
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      expect(toasts()).toEqual(['Kites: Sharing stopped.'])
+    } finally {
+      hidden.mockRestore()
+    }
   })
 
   it('a new send of a link takes away the toast about the last one as it starts', async () => {

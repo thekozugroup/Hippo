@@ -63,7 +63,7 @@ test('fixes: when the sync servers accept the connection but never answer, a giv
   relay.silence()
   try {
     await g.page.goto(need(state, 'fx.link', 'fixes: after "Share list" with the keyboard'))
-    await g.page.getByText('Hippo cannot reach its sync servers').waitFor({ timeout: 20_000 })
+    await g.page.getByText('Hippo has not heard back from its sync servers yet').waitFor({ timeout: 20_000 })
     assert.equal(await g.page.getByText('This list was not found.').count(), 0)
     assert.equal(await g.page.getByText('You are offline').count(), 0)
   } finally {

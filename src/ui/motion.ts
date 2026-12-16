@@ -117,7 +117,20 @@ export function browserAnchoring(): void {
  */
 export function holdView(by: number): void {
   appScrolls()
+  const from = window.scrollY
+  const to = from + by
   window.scrollBy({ top: by, behavior: 'instant' })
+  // The page ends before the window is there: a part further down got shorter in the same
+  // change (a link that is stopped takes a button away under "Manage"). The length that is
+  // missing is kept as room at the page's end (`pageHold`), as for a page that only got shorter.
+  const short = to - window.scrollY
+  if (short > 0.5 && shared) {
+    shared.hold.keep(short)
+    window.scrollTo({ top: to, behavior: 'instant' })
+  }
+  // (Where the window was before this commit, as the page is now: a part that measures after
+  // this one does not take the move for the browser's.)
+  if (scrollAtRender !== null) scrollAtRender += window.scrollY - from
   for (const told of viewHeld) told()
 }
 
@@ -127,9 +140,22 @@ export function holdView(by: number): void {
  * (`browserAnchoring`) when it finds that nothing moved.
  */
 export function useOwnAnchoring(on: () => boolean = () => true): void {
+  // Read as the part renders, which is before React changes the page. (Not in the effect below:
+  // a part's insertion effect runs once what is inside it has been taken away already.)
+  noteScroll()
   useInsertionEffect(() => {
     if (on()) ownAnchoring()
   })
+}
+
+/**
+ * Where the window was before React changed the page for the commit under way (noted by every
+ * part that measures, `useOwnAnchoring`). A window that is further up when the parts measure
+ * was moved by the browser in between, for a page that was shorter half-way through.
+ */
+let scrollAtRender: number | null = null
+function noteScroll(): void {
+  scrollAtRender = typeof window === 'undefined' ? null : window.scrollY
 }
 
 /**
@@ -265,7 +291,17 @@ function pageHold() {
           window.scrollTo({ top: scrolled, behavior: 'instant' })
         }
       }
+      // The page can be shorter for a moment within one change, and longer at its end (the
+      // browser lays the page out as a focused control is taken away, with half of the change
+      // made): a window at the page's end was moved up to that shorter end then, and is put back
+      // where it was before the change. (Not where the last scroll event left it: the app
+      // may have moved the window since, to bring the focus into view.)
+      if (before !== null && keep && scrollAtRender !== null && window.scrollY < scrollAtRender - 0.5) window.scrollTo({ top: scrollAtRender, behavior: 'instant' })
       scrolled = window.scrollY
+    },
+    /** Keeps `px` more room at the page's end, for a window that has to be further down than the page reaches (`holdView`). */
+    keep(px: number) {
+      set(room + px)
     },
     /**
      * Notes the page's length once this commit is over, for a render that is not a change to

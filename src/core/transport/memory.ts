@@ -65,7 +65,7 @@ export class MemoryTransport implements Transport {
     return { ok, relays: [{ relay: this.name, ok, message: outcome }] }
   }
 
-  subscribe(filter: Filter, onEvent: (e: NostrEvent) => void, onEose?: (info: EoseInfo) => void, onStored?: () => void): Unsubscribe {
+  subscribe(filter: Filter, onEvent: (e: NostrEvent) => void, onEose?: (info: EoseInfo) => void, onStored?: () => void, _onLate?: () => void): Unsubscribe {
     this.filterLog.push(structuredClone(filter))
     let active = true
     // Deliver asynchronously, like a socket would, so callers never re-enter.

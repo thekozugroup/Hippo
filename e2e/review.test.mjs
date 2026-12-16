@@ -73,7 +73,9 @@ test('keyboard-only: claim a wish and land on its card', async ({ state }) => {
   await page.keyboard.press('Enter')
   await card(page, 'Kite').getByText("You're getting this").waitFor()
   await page.waitForFunction(() => document.activeElement?.textContent === 'Kite' && document.activeElement.tagName === 'H3')
-  await page.waitForFunction(() => document.querySelector('[data-notify-quiet]')?.textContent?.startsWith('You are getting Kite.'))
+  // (Words that are only said and come within half a second of others are said with them: the
+  // copy in the test before this one may still be in the region, ahead of these.)
+  await page.waitForFunction(() => document.querySelector('[data-notify-quiet]')?.textContent?.includes('You are getting Kite.'))
   assert.equal(await page.locator('dialog[open]').count(), 0)
   assert.equal(await page.locator('.toast').filter({ hasText: 'You are getting Kite.' }).count(), 0)
   assertNoProblems(problems)

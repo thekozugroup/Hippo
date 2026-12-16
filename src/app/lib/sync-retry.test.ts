@@ -94,6 +94,32 @@ describe('background sync retry', () => {
     r.stop()
   })
 
+  it('a wait that has less left than the short delay is not made longer by someone starting to watch', async () => {
+    const { target, doc } = fakeEnv()
+    const run = vi.fn(async () => ({ pending: true }))
+    const r = startSyncRetry(run, { baseMs: 8000, maxMs: 300_000, quickMs: 5000, target, doc })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(run).toHaveBeenCalledTimes(1)
+    // The next pass is 8 s away. The page is opened 7 s into that: 1 s is left, and stays.
+    await vi.advanceTimersByTimeAsync(7000)
+    const done = r.hurry()
+    await vi.advanceTimersByTimeAsync(999)
+    expect(run).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(run).toHaveBeenCalledTimes(2)
+    // From then on at the short delay.
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(run).toHaveBeenCalledTimes(3)
+    // A second page that opens 4 s into a 5 s wait changes nothing either.
+    await vi.advanceTimersByTimeAsync(4000)
+    const other = r.hurry()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(run).toHaveBeenCalledTimes(4)
+    done()
+    other()
+    r.stop()
+  })
+
   it('never runs two passes at once, and a nudge waits for the base delay', async () => {
     const { target, doc } = fakeEnv()
     let release: () => void = () => undefined

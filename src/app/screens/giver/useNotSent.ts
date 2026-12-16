@@ -2,8 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { useBrowserOnline } from '../../lib/useBrowserOnline.ts'
 import { LATE_SEND_MS } from './giverText.ts'
 
-export { useBrowserOnline }
-
 /** What the giver screen says of my gifts that have not been sent, in both places that say it. */
 export interface NotSent {
   /**

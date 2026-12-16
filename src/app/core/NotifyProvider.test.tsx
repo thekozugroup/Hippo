@@ -55,6 +55,31 @@ describe('NotifyProvider', () => {
     expect(quiet.textContent).toBe('')
   })
 
+  it('quiet messages that come within a moment of each other are said together; later ones are said in their place', () => {
+    vi.useFakeTimers()
+    let notify: Notify = () => undefined
+    const { container } = render(
+      <NotifyProvider>
+        <Grab onReady={(n) => (notify = n)} />
+      </NotifyProvider>,
+    )
+    const quiet = container.ownerDocument.querySelector('[data-notify-quiet]')!
+    const said = () => quiet.textContent?.replace('\u00a0', '')
+    act(() => notify('Prices are hidden. Friends will see the update.', { quiet: true }))
+    act(() => vi.advanceTimersByTime(26))
+    act(() => notify('Kite taken off the list.', { quiet: true }))
+    expect(said()).toBe('Prices are hidden. Friends will see the update. Kite taken off the list.')
+    // The moment counts from the first: words that come after it stand alone.
+    act(() => vi.advanceTimersByTime(480))
+    act(() => notify('Link copied.', { quiet: true }))
+    expect(said()).toBe('Link copied.')
+    // Never more than three at once (the oldest goes), and the whole goes after its time.
+    for (const words of ['One.', 'Two.', 'Three.']) act(() => notify(words, { quiet: true }))
+    expect(said()).toBe('One. Two. Three.')
+    act(() => vi.advanceTimersByTime(3000))
+    expect(said()).toBe('')
+  })
+
   it('a quiet message that answers a press takes away a toast about what was there before', () => {
     let notify: Notify = () => undefined
     const { container } = render(

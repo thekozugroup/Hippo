@@ -89,9 +89,17 @@ export interface GiverListView {
   /**
    * Set while a list this device held no copy of is read for the first time and no sync server
    * has sent all it holds yet: what is here so far (`meta`, `items`) may be part of the list.
-   * A page shows its placeholder until this is gone, so the list is first drawn whole.
+   * A page shows its placeholder until this is gone, so the list is first drawn whole. Never set
+   * again once the list was shown: a list that was shown as not reached stays while "Try again"
+   * (or the browser coming back online) asks the sync servers once more.
    */
   reading?: true
+  /**
+   * With status `offline`: the sync servers were reached and have not answered (they are slow, or
+   * busy), as opposed to not reached at all. The question stays asked, and their answer is taken
+   * when it comes.
+   */
+  silent?: true
 }
 
 /**
@@ -202,8 +210,14 @@ export class GiverListSession {
   private readonly retryMs: number
   private readonly firstRetryMs: number
   private connection: 'loading' | 'live' | 'offline' = 'loading'
-  /** The list is here whole: this device held a copy, or a relay has sent all it holds. */
+  /**
+   * The list is here whole, or has been shown as it is: this device held a copy, a relay has sent
+   * all it holds, or what had arrived was shown as not reached (a page that shows wishes never
+   * goes back to its placeholder for a later try).
+   */
   private whole = false
+  /** The last attempt reached the relays and got no answer in its time (`GiverListView.silent`). */
+  private silent = false
   private unsubscribe: Unsubscribe | null = null
   private timers = new Set<ReturnType<typeof setTimeout>>()
   private snapshot: GiverListView
@@ -333,6 +347,8 @@ export class GiverListSession {
     const began = Date.now()
     const remote: NostrEvent[] = []
     let eosed = false
+    // What the relays send is noted until they have said that it is all (`repairFrom`).
+    let noting = true
     // An attempt that another one has replaced ("Try again", a changed clock) says nothing more.
     const failed = () => {
       if (attempt === this.attempt) this.notReached(Date.now() - began)
@@ -343,17 +359,19 @@ export class GiverListSession {
     this.unsubscribe = this.transport.subscribe(
       giverFilter(this.topic),
       (e) => {
-        if (!eosed && remote.length < LIMITS.eventsPerFetch) remote.push(e)
+        if (noting && remote.length < LIMITS.eventsPerFetch) remote.push(e)
         this.receive(e)
       },
       (info: EoseInfo) => {
         if (eosed) return
         eosed = true
-        // A socket that opened but never answered is no answer: the list may well exist.
+        // A socket that opened but never answered is no answer: the list may well exist. It is
+        // not asked again at once: the answer may only be late (`notReached`).
         if (info.relaysAnswered === 0) {
-          failed()
+          if (attempt === this.attempt) this.notReached(Date.now() - began, info.relaysReached > 0)
           return
         }
+        noting = false
         this.connection = 'live'
         this.reconnects = 0
         this.emit()
@@ -363,6 +381,16 @@ export class GiverListSession {
         if (attempt !== this.attempt || this.whole) return
         this.whole = true
         this.emit()
+      },
+      () => {
+        // A relay that was silent has sent all it holds after all: the list is read.
+        if (attempt !== this.attempt || this.stopped) return
+        noting = false
+        this.whole = true
+        this.connection = 'live'
+        this.reconnects = 0
+        this.emit()
+        void this.repairFrom(remote).catch(() => undefined)
       },
     )
   }
@@ -426,6 +454,9 @@ export class GiverListSession {
   /** "Try again": asks the relays again now instead of waiting for the next retry. */
   retryNow(): void {
     if (this.stopped || !this.startPromise || this.connection === 'live') return
+    // What the page shows while not reached stays on it while this try runs.
+    if (this.connection === 'offline' && this.state.meta) this.whole = true
+    this.silent = false
     this.connection = 'loading'
     this.reconnects = 0
     this.emit()
@@ -442,20 +473,43 @@ export class GiverListSession {
    * Such a late failure says little about now (the relays may have come back while it waited),
    * so the first one is not yet called "not reached": the attempt that follows at once gets
    * `firstRetryMs` to answer before the list says so. A failure that comes quickly is said at once.
+   *
+   * `silent`: the relays were reached and have not answered. Where their time is used up they are
+   * not asked again at once, which would throw away the answer they may be about to give: the
+   * question stays asked for as long again, and an answer that comes then is taken (`onLate` in
+   * `connect`). The list says "not heard back" after `firstRetryMs`, as above.
    */
-  private notReached(spentMs: number): void {
+  private notReached(spentMs: number, silent = false): void {
     if (this.connection === 'live') return
     const wait = Math.max(0, reconnectDelay(this.reconnects, this.firstRetryMs, this.retryMs, this.pending.size > 0) - spentMs)
     this.reconnects++
-    if (wait > 0 || this.connection === 'offline') {
-      this.goOffline()
-      const failed = this.attempt
-      this.later(wait, () => {
+    const asked = this.attempt
+    const setSilent = (now: boolean) => {
+      if (this.silent === now) return
+      this.silent = now
+      if (this.connection === 'offline') this.emit()
+    }
+    const askAgain = (after: number) =>
+      this.later(after, () => {
         // Unless "Try again" (or the browser coming back online) has asked meanwhile.
-        if (this.connection !== 'live' && failed === this.attempt) this.connect()
+        if (this.connection !== 'live' && asked === this.attempt) this.connect()
       })
+    if (wait > 0 || this.connection === 'offline') {
+      setSilent(silent)
+      this.goOffline()
+      askAgain(silent && wait === 0 ? this.eoseTimeoutMs : wait)
       return
     }
+    if (silent) {
+      this.later(this.firstRetryMs, () => {
+        if (asked !== this.attempt || this.connection === 'live') return
+        setSilent(true)
+        this.goOffline()
+      })
+      askAgain(this.eoseTimeoutMs)
+      return
+    }
+    this.silent = false
     this.connect()
     const attempt = this.attempt
     this.later(this.firstRetryMs, () => {
@@ -592,6 +646,7 @@ export class GiverListSession {
     }
     if (this.guest.nickname) view.nickname = this.guest.nickname
     if (this.connection === 'loading' && !this.whole) view.reading = true
+    if (this.connection === 'offline' && this.silent) view.silent = true
     return view
   }
 

@@ -50,7 +50,8 @@ export interface SyncRetry {
   /**
    * Someone is looking at something that waits (a link's page is open): until the returned
    * function is called, a pass that leaves something pending is followed by the next one after
-   * `quickMs`, with no backoff. A longer wait that is under way is cut to that.
+   * `quickMs`, with no backoff. A longer wait that is under way is cut to that; one with less
+   * left is kept as it is.
    */
   hurry(): () => void
   stop(): void
@@ -68,6 +69,8 @@ export function startSyncRetry(run: () => Promise<RetryPass>, options: SyncRetry
 
   let attempt = 0
   let timer: ReturnType<typeof setTimeout> | null = null
+  /** When the pass that `timer` waits for is due. */
+  let due = 0
   let changeTimer: ReturnType<typeof setTimeout> | null = null
   let running = false
   let again = false
@@ -84,6 +87,7 @@ export function startSyncRetry(run: () => Promise<RetryPass>, options: SyncRetry
     if (stopped || timer !== null) return
     const delay = hurried > 0 ? Math.min(quickMs, maxMs) : Math.min(maxMs, baseMs * 2 ** attempt)
     if (hurried === 0) attempt++
+    due = now() + delay
     timer = setTimeout(() => {
       timer = null
       void pass()
@@ -148,8 +152,9 @@ export function startSyncRetry(run: () => Promise<RetryPass>, options: SyncRetry
     hurry: () => {
       let over = false
       hurried++
-      // What is waiting out a longer delay is tried sooner; a pass under way schedules by itself.
-      if (!stopped && !running && timer !== null) {
+      // What is waiting out a longer delay is tried sooner (a wait with less left is kept: it is
+      // never made longer); a pass under way schedules by itself.
+      if (!stopped && !running && timer !== null && due - now() > quickMs) {
         clearTimer()
         schedule()
       }

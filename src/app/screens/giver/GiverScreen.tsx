@@ -36,7 +36,7 @@ import { GiverItemCard, MyGiftLine } from './GiverItemCard.tsx'
 import { describeRow, itemHeadingId, orderHighlights, sentNote, SENT_SHOWN_MS, OWNER_HIDDEN_NOTE, requestItemId, todayIso } from './giverText.ts'
 import { useMarkPurchased } from './useMarkPurchased.ts'
 import { useClaimNow } from './useClaimNow.ts'
-import { useBrowserOnline } from './useNotSent.ts'
+import { useBrowserOnline } from '../../lib/useBrowserOnline.ts'
 import { Unfold } from '../../../ui/components/Unfold.tsx'
 import { useLineForBanner, useSending, type Sending } from './useSending.ts'
 import { useInWindow } from '../../lib/useInWindow.ts'
@@ -64,12 +64,16 @@ function Banner({ icon, title, children, ref }: { icon: ReactNode; title: string
 /**
  * No sync server answered. "Offline" only when the browser says so; otherwise the device is online
  * and the sync servers are not answering, which says nothing about whether the list exists.
+ * `silent`: they were reached and have not answered yet (a slow connection): that is not called
+ * "cannot reach", and what shows of the list came from them, not from what this device saved.
  */
-function ConnectionBanner({ hasList, onRetry, ref }: { hasList: boolean; onRetry: () => void; ref?: Ref<HTMLDivElement> }) {
+function ConnectionBanner({ hasList, silent, onRetry, ref }: { hasList: boolean; silent: boolean; onRetry: () => void; ref?: Ref<HTMLDivElement> }) {
   const online = useBrowserOnline()
-  const title = online ? 'Hippo cannot reach its sync servers' : 'You are offline'
+  const title = !online ? 'You are offline' : silent ? 'Hippo has not heard back from its sync servers yet' : 'Hippo cannot reach its sync servers'
   const body = hasList
-    ? 'Showing what this device saved. Hippo keeps trying.'
+    ? online && silent
+      ? 'Showing what this device has so far. Hippo keeps trying.'
+      : 'Showing what this device saved. Hippo keeps trying.'
     : online
       ? 'So this list cannot open yet. Hippo keeps trying.'
       : 'Connect to the internet to open this list.'
@@ -514,6 +518,10 @@ function GiverList({
   // that to the line, which is always in view.
   const [bannerRef, bannerSeen] = useInWindow()
   const lineSays = useLineForBanner(bannerSpoke, view.status === 'offline', bannerSeen)
+  // (The banner keeps its words while it folds away, when the list is no longer "not reached":
+  // the reason it gave, and whether there was a list to show under it.)
+  const [bannerSays, setBannerSays] = useState({ silent: false, hasList: false })
+  if (view.status === 'offline' && (bannerSays.silent !== (view.silent === true) || bannerSays.hasList !== (view.meta !== null))) setBannerSays({ silent: view.silent === true, hasList: view.meta !== null })
   const waits = notSent.claimIds.length > 0
   const markPurchased = useMarkPurchased(session, sent)
   // The button pressed is gone once the gift is mine (or someone else's), so focus goes to the wish.
@@ -661,7 +669,7 @@ function GiverList({
       {/* It comes and goes while the list is on the page: unfolded, so the cards glide and never
           jump under a finger. */}
       <Unfold open={view.status === 'offline'}>
-        <ConnectionBanner hasList={meta !== null} onRetry={() => session.retryNow()} ref={bannerRef} />
+        <ConnectionBanner hasList={bannerSays.hasList} silent={bannerSays.silent} onRetry={() => session.retryNow()} ref={bannerRef} />
       </Unfold>
       {/* While the sync servers are not reached at all, the banner above says it already, where
           it is in the window; and for the moment after, while the gifts go out (`useSending`).
