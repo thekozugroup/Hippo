@@ -96,7 +96,7 @@ test('two givers claim the same wish at once; the later one sees the conflict', 
   } finally {
     relay.resume()
   }
-  const conflictText = 'Someone else marked this first'
+  const conflictText = 'Someone else got this first, so yours does not count.'
   const seen = () => Promise.all([b, c].map((u) => card(u.page, 'Mug').getByText(conflictText).count()))
   let counts = [0, 0]
   for (let i = 0; i < 90 && counts[0] + counts[1] === 0; i++) {
@@ -107,6 +107,9 @@ test('two givers claim the same wish at once; the later one sees the conflict', 
   const loser = counts[0] === 1 ? b : c
   await card(loser.page, 'Mug').getByText('Not counted', { exact: true }).waitFor()
   await card(loser.page, 'Mug').getByRole('button', { name: 'Take back' }).waitFor()
+  // Said once on the card, and the one thing left to do is to take it back.
+  assert.equal(await card(loser.page, 'Mug').getByText(conflictText).count(), 1)
+  assert.deepEqual(await card(loser.page, 'Mug').getByRole('button').allTextContents(), ['Take back'])
   assertNoProblems(b.problems.filter(relayNoise))
   assertNoProblems(c.problems.filter(relayNoise))
 })

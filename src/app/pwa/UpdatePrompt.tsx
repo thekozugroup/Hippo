@@ -41,8 +41,9 @@ export default function UpdatePrompt() {
 
   useEffect(() => {
     if (!offlineReady) return
-    // Never over a message someone may be reading (an import's result): after it.
-    notify('Hippo is ready to work offline.', { whenFree: true })
+    // News nobody acted for, on what is often a first screen: said, and never shown over the
+    // screen's first button. "Your data" says the same where someone looks for it.
+    notify('Hippo is ready to work offline.', { quiet: true })
     setOfflineReady(false)
   }, [offlineReady, notify, setOfflineReady])
 

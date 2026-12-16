@@ -48,8 +48,6 @@
 .bottom-nav__item.is-active {
   flex-grow: 1;
   color: var(--ink-on-white);
-  /* Lets the label know how much room it has (below). */
-  container-type: inline-size;
 }
 
 /* The circle: a quiet disc, with a white one fading in behind the icon when active. It never
@@ -129,13 +127,31 @@
   text-overflow: clip;
 }
 
-/* Large text on a narrow screen: the room after the icon no longer holds a word. A cut label
-   ("Wis…") says less than none, so the active destination shows by its white circle alone; the
-   label stays its accessible name, and the page title says where you are. */
-@container (max-width: calc(48px + 4.5em)) {
-  .bottom-nav:not([data-switching]) .bottom-nav__item.is-active .bottom-nav__label {
-    opacity: 0;
-  }
+/* Compact (BottomNav.tsx sets it when a label does not fit after its icon: large text on a
+   phone). A cut label ("Wis…") says less than none, so the bar shows icons only, the same on
+   every destination: four circles at even steps, and the active one on a disc filled with the
+   accent, which stands out from the bar and from the other discs by more than 3:1 without a
+   word beside it. No item changes size, so nothing moves during a switch. The labels stay the
+   items' accessible names, and the page title says where you are. */
+.bottom-nav[data-compact] .bottom-nav__item {
+  position: relative;
+  flex: 1 1 0;
+  justify-content: center;
+}
+.bottom-nav[data-compact] .bottom-nav__label {
+  position: absolute;
+  flex: none;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  opacity: 0;
+}
+.bottom-nav[data-compact] .bottom-nav__disc {
+  background: var(--accent);
+  box-shadow: none;
+}
+.bottom-nav[data-compact] .bottom-nav__item.is-active .bottom-nav__icon {
+  color: var(--on-accent);
 }
 
 /* Narrow phones: tighter spacing, so all four destinations and the label fit in 320px. */

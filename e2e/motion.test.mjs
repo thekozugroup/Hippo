@@ -47,7 +47,8 @@ test('feel: sharing and copying are each confirmed once, on the screen itself, a
   assert.deepEqual(await place(), before)
   assert.match((await said.textContent()) ?? '', /^Link copied\./)
   assert.equal(await page.locator('.toast-region:not(.toast-region--inline) .toast').filter({ hasText: 'copied' }).count(), 0)
-  assert.equal((await page.evaluate(() => navigator.clipboard.readText())).includes('#/l/'), true)
+  state.mo.link = await page.evaluate(() => navigator.clipboard.readText())
+  assert.equal(state.mo.link.includes('#/l/'), true)
   // Two seconds later it is a copy button again.
   await page.getByRole('button', { name: 'Copy link' }).first().waitFor()
   assertNoProblems(u.problems)
@@ -203,4 +204,89 @@ test('feel: the floating Add a wish button is at the thumb side, steps aside whi
   assert.equal(await fab.evaluate((el) => el === document.activeElement), true)
   assert.equal(focused.opacity, 1)
   assertNoProblems(problems)
+})
+
+test('feel: a first visit shows nothing over the first button', async ({ browser, relay, baseUrl, state }) => {
+  const u = await newUser(browser, relay, 'mo-new', state)
+  const { page } = u
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(baseUrl)
+  const start = page.getByRole('button', { name: 'Get started' })
+  await start.waitFor()
+  // "Ready to work offline" arrives once the service worker has the app: said, never shown.
+  await page.waitForFunction(() => document.querySelector('[data-notify-quiet]')?.textContent?.includes('ready to work offline'), null, { timeout: 15000 })
+  assert.equal(await page.locator('.toast').count(), 0)
+  assert.equal(
+    await start.evaluate((b) => {
+      const r = b.getBoundingClientRect()
+      return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+    }),
+    true,
+  )
+  assertNoProblems(u.problems)
+  await u.context.close()
+})
+
+test('feel: a one-press claim moves the cards below into place, and the waiting line leaves the end of the page clear', async ({ browser, relay, baseUrl, state }) => {
+  const { link } = need(state, 'mo', 'feel: sharing and copying are each confirmed once')
+  const u = await newUser(browser, relay, 'mo-giver', state)
+  const { page } = u
+  await page.goto(baseUrl)
+  await skipSetup(page)
+  await page.goto(link)
+  await page.getByRole('heading', { level: 2, name: 'Wishes' }).waitFor()
+  await page.waitForTimeout(600)
+  const tops = () =>
+    page.evaluate(() => [...document.querySelectorAll('.giver-items > article, .giver-footer')].map((el) => Math.round(el.getBoundingClientRect().top + scrollY)))
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Animation.enable')
+  await cdp.send('Animation.setPlaybackRate', { playbackRate: 0.1 })
+  const before = await tops()
+  const first = page.locator('.giver-items > article').first()
+  await first.getByRole('button', { name: "I'll get this" }).click()
+  await first.getByText("You're getting this").waitFor()
+  const frames = []
+  for (let i = 0; i < 6; i++) {
+    frames.push(await tops())
+    await page.waitForTimeout(200)
+  }
+  await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 })
+  await page.waitForTimeout(600)
+  const after = await tops()
+  const grew = after[1] - before[1]
+  assert.ok(grew > 20, `the card grew by its gift line (${grew})`)
+  // Every part after the card (the other cards and what follows them) moves by the same amount, and
+  // is seen on the way there: not at its new place in one frame.
+  assert.deepEqual(after.slice(1).map((t, i) => t - before[i + 1]), after.slice(1).map(() => grew))
+  for (const i of [1, after.length - 1]) {
+    assert.ok(frames[0][i] - before[i] < grew / 2, `part ${i} starts from its old place: ${frames[0][i]} from ${before[i]} to ${after[i]}`)
+    assert.ok(frames.some((f) => f[i] > before[i] + 1 && f[i] < after[i] - 1), `part ${i} is seen between its places`)
+  }
+  // One of one: nothing to change, so the card offers no "Change".
+  assert.deepEqual(await first.getByRole('button').allTextContents(), ['Mark bought', 'Take back'])
+
+  // A gift that cannot be sent: the fixed line comes, and the page keeps room for it at its end.
+  relay.pause()
+  try {
+    await page.locator('.giver-items > article').nth(1).getByRole('button', { name: "I'll get this" }).click()
+    const line = page.locator('.giver-sending__line')
+    await line.waitFor({ timeout: 8000 })
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await page.waitForTimeout(400)
+    const under = await page.evaluate(() => {
+      const p = document.querySelector('.giver-sending__line').getBoundingClientRect()
+      return [...document.querySelectorAll('.screen__sheet button, .screen__sheet a, .screen__sheet p')]
+        .filter((el) => {
+          const r = el.getBoundingClientRect()
+          return r.width > 0 && r.bottom > p.top && r.top < p.bottom && r.right > p.left && r.left < p.right
+        })
+        .map((el) => el.textContent.trim().slice(0, 40))
+    })
+    assert.deepEqual(under, [], 'nothing of the page is under the line at the end of the page')
+  } finally {
+    relay.resume()
+  }
+  await page.locator('.giver-sending__line').waitFor({ state: 'detached', timeout: 20000 })
+  assertNoProblems(u.problems.filter((p) => !/WebSocket|ERR_CONNECTION|connection/i.test(p)))
+  await u.context.close()
 })

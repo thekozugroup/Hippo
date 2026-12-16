@@ -64,10 +64,29 @@ const FOCUSABLE =
 const TEXT_ENTRY = 'textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"])'
 
 /**
- * Whether the control that opened the sheet was pressed and not used from the keyboard: it holds
- * focus without a focus ring. With no such control (or no way to tell) the keyboard is assumed.
+ * The last way the person acted on the page: with a pointer (a finger, a mouse, a pen) or with
+ * the keyboard. Nothing until the first input.
+ */
+let lastInput: 'pointer' | 'keyboard' | null = null
+if (typeof document !== 'undefined') {
+  document.addEventListener('pointerdown', () => (lastInput = 'pointer'), true)
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      // A shortcut held for something else is not a way of using the page.
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) lastInput = 'keyboard'
+    },
+    true,
+  )
+}
+
+/**
+ * Whether the control that opened the sheet was pressed and not used from the keyboard. The last
+ * input says so. Before any input (a sheet opened by the app itself), a control that holds focus
+ * without a focus ring was pressed; with no such control, or no way to tell, the keyboard is assumed.
  */
 function openedByPress(opener: HTMLElement | null): boolean {
+  if (lastInput !== null) return lastInput === 'pointer'
   if (!opener || opener === document.body) return false
   try {
     return !opener.matches(':focus-visible')
@@ -127,6 +146,8 @@ export function BottomSheet({ open, onClose, title, description, media, children
     if (!dialog) return
     if (open && !dialog.open) {
       returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      // Read before the dialog opens: opening moves focus into it, and the opener then says nothing.
+      const pressed = openedByPress(returnTo.current)
       if (typeof dialog.showModal === 'function') dialog.showModal()
       else dialog.setAttribute('open', '')
       // Land on the first control in the body, falling back to the close button. Opened by a
@@ -136,7 +157,7 @@ export function BottomSheet({ open, onClose, title, description, media, children
       const body = dialog.querySelector<HTMLElement>('.bottom-sheet__body')
       const first = body?.querySelector<HTMLElement>(FOCUSABLE) ?? dialog.querySelector<HTMLElement>(FOCUSABLE)
       const title = dialog.querySelector<HTMLElement>('.bottom-sheet__title')
-      const target = openedByPress(returnTo.current) && title && !first?.matches(TEXT_ENTRY) ? title : first
+      const target = pressed && title && !first?.matches(TEXT_ENTRY) ? title : first
       target?.focus()
     } else if (!open && dialog.open) {
       closedByProp.current = true

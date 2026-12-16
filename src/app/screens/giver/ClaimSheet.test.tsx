@@ -127,9 +127,10 @@ describe('ClaimSheet: what the giver is told', () => {
     const h = renderSheet(session)
     await h.submit()
     await waitFor(() => expect(h.messages()).toHaveLength(2))
-    expect(h.messages()).toEqual([OK, 'Someone else got there first, so yours does not count. You can take it back.'])
+    // It can arrive late, with another card in view, so it names the wish.
+    expect(h.messages()).toEqual([OK, 'Someone else got Desk lamp first, so yours does not count.'])
     // What the card cannot say is shown.
-    expect(h.shown()).toEqual(['Someone else got there first, so yours does not count. You can take it back.'])
+    expect(h.shown()).toEqual(['Someone else got Desk lamp first, so yours does not count.'])
   })
 
   it('someone else got it first: the sheet closes and says so, with no error left in a form', async () => {
@@ -184,8 +185,8 @@ describe('ClaimSheet: what the giver is told', () => {
     await waitFor(() => expect(h.onClose).toHaveBeenCalledWith(true))
     await new Promise((r) => setTimeout(r, 0))
     expect(h.messages()).toEqual([`${OK} Saved on this device and sent when you are back online.`])
-    // It says more than the card does, so it is shown.
-    expect(h.shown()).toEqual(h.messages())
+    // The card ("Not sent yet") and the screen's waiting line say it, so no toast repeats them.
+    expect(h.shown()).toEqual([])
     // No tap for a gift other devices cannot count yet.
     expect(haptic).not.toHaveBeenCalled()
     fake.setPending([])

@@ -21,6 +21,7 @@ export function useClaimNow(session: GiverListSession, sent: SentWatch, onSettle
     const { id, title } = view.item
     const fb = claimFeedback({
       ok: `You are getting ${title}.`,
+      title,
       notify,
       sent,
       first: (message, counted, plain) => {

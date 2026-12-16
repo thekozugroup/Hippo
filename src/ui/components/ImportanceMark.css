@@ -26,8 +26,12 @@
 }
 
 @media (forced-colors: active) {
+  /* An empty dot is a ring and a full one is filled, both in the text colour: the count reads
+     from the shapes, whatever the theme makes of a grey. */
   .importance__dot {
-    background: GrayText;
+    box-sizing: border-box;
+    border: 1px solid CanvasText;
+    background: Canvas;
   }
   .importance__dot.is-on {
     background: CanvasText;

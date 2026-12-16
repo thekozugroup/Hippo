@@ -2,7 +2,7 @@ export { cx } from './cx.ts'
 export { wearFor, type Wear } from './occasion.ts'
 export { EXPANDED_QUERY, MEDIUM_QUERY, layoutSize, useLayoutSize } from './layout.ts'
 export type { LayoutSize } from './layout.ts'
-export { durationToken, easingToken, motionOff, useListMotion } from './motion.ts'
+export { durationToken, easingToken, motionOff, useListMotion, useShiftMotion } from './motion.ts'
 
 export { BigValue } from './components/BigValue.tsx'
 export type { BigValueProps } from './components/BigValue.tsx'

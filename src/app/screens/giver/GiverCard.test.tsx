@@ -1,6 +1,6 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import { resolveItemState, type ClaimPayload, type GiverListView, type ItemPayload, type ResolveClaim } from '../../../core/index.ts'
-import { GiverItemCard } from './GiverItemCard.tsx'
+import { GiverItemCard, MyGiftLine } from './GiverItemCard.tsx'
 import { GiverRemovedSection } from './GiverScreen.tsx'
 
 const ME = 'a'.repeat(64)
@@ -67,8 +67,15 @@ describe('giver wish card states', () => {
     // The pill already says it, so the line of my actions does not repeat it.
     expect(within(card).queryByText('You are getting this')).toBeNull()
     expect(within(card).queryAllByRole('button', { name: /I'll get this|Chip in|Cover/ })).toHaveLength(0)
-    for (const name of ['Mark bought', 'Change', 'Take back']) expect(within(card).getByRole('button', { name })).toBeInTheDocument()
+    for (const name of ['Mark bought', 'Take back']) expect(within(card).getByRole('button', { name })).toBeInTheDocument()
+    // One of one: there is nothing to change, so no sheet that could only say "Up to 1."
+    expect(within(card).queryByRole('button', { name: 'Change' })).toBeNull()
     expect(within(card).queryByRole('button', { name: "I'll get this" })).toBeNull()
+  })
+
+  it('claimed by me, a wish wanted several times: how many can be changed', () => {
+    const card = renderCard(item({ quantity: 3 }), [claim(ME, { quantity: 1 })])
+    for (const name of ['Mark bought', 'Change', 'Take back']) expect(within(card).getByRole('button', { name })).toBeInTheDocument()
   })
 
   it('claimed by someone else: no actions', () => {
@@ -81,10 +88,11 @@ describe('giver wish card states', () => {
   it('conflict: my later claim is not counted and I can take it back', () => {
     const card = renderCard(item(), [claim(OTHER, { quantity: 1 }, T), claim(ME, { quantity: 1 }, T + 5000)])
     expect(within(card).getByText('Not counted')).toBeInTheDocument()
-    expect(within(card).getByRole('note')).toHaveTextContent('Someone else marked this first')
-    expect(within(card).getByRole('button', { name: 'Take back' })).toBeInTheDocument()
-    expect(within(card).queryByRole('button', { name: 'Mark bought' })).toBeNull()
-    expect(within(card).getByText('You are getting this (not counted)')).toBeInTheDocument()
+    expect(within(card).getByRole('note')).toHaveTextContent('Someone else got this first, so yours does not count.')
+    // Said once: the pill and that line. My gift keeps only its way out.
+    expect(within(card).queryByText(/You are getting this/)).toBeNull()
+    expect(within(card).getAllByText(/not count/i)).toHaveLength(2)
+    expect(within(card).getAllByRole('button').map((b) => b.textContent)).toEqual(['Take back'])
   })
 
   it('contributions closed after a pledge: no "Cover the rest" or "Chip in", my pledge can still change', () => {
@@ -118,6 +126,39 @@ describe('giver wish card: my own gift', () => {
   it('one of several wanted: the line says "1 of these", the same form as any other number', () => {
     const card = renderCard(item({ quantity: 3 }), [claim(ME, { quantity: 1 })])
     expect(within(card).getByText('You are getting 1 of these')).toBeInTheDocument()
+  })
+
+  it('a gift made a moment ago says "Not sent yet" only once the send has taken a while, and at once when offline', () => {
+    vi.useFakeTimers()
+    const line = (pending: boolean) => (
+      <ul>
+        <MyGiftLine text={null} pending={pending} entering>
+          <button type="button">Take back</button>
+        </MyGiftLine>
+      </ul>
+    )
+    const view = render(line(true))
+    // On its way: nothing flashes, and the card does not grow by a line for a send that is answered.
+    expect(screen.queryByText('Not sent yet')).toBeNull()
+    act(() => vi.advanceTimersByTime(399))
+    expect(screen.queryByText('Not sent yet')).toBeNull()
+    act(() => vi.advanceTimersByTime(1))
+    expect(screen.getByText('Not sent yet')).toBeInTheDocument()
+    // Sent. A later change to the same gift gets the same moment to go out.
+    view.rerender(line(false))
+    expect(screen.queryByText('Not sent yet')).toBeNull()
+    view.rerender(line(true))
+    expect(screen.queryByText('Not sent yet')).toBeNull()
+    act(() => vi.advanceTimersByTime(400))
+    expect(screen.getByText('Not sent yet')).toBeInTheDocument()
+    view.unmount()
+
+    // Offline nothing is on its way.
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    render(line(true))
+    expect(screen.getByText('Not sent yet')).toBeInTheDocument()
+    vi.restoreAllMocks()
+    vi.useRealTimers()
   })
 
   it('a gift not sent yet says so in one place and one form, with or without a line of words', () => {

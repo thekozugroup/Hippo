@@ -51,10 +51,54 @@ function growOf(item: HTMLElement): number {
   return Number.isFinite(g) ? Math.min(1, Math.max(0, g)) : 0
 }
 
-function inkAt(g: number): string {
+function inkAt(g: number, ink: string): string {
   if (g <= 0) return 'var(--text)'
-  if (g >= 1) return 'var(--ink-on-white)'
-  return `color-mix(in srgb, var(--ink-on-white) ${Math.round(g * 1000) / 10}%, var(--text))`
+  if (g >= 1) return ink
+  return `color-mix(in srgb, ${ink} ${Math.round(g * 1000) / 10}%, var(--text))`
+}
+
+/**
+ * Whether the bar has room for its labels: the room the active item has after its icon, against
+ * the widest label. With large text on a phone a label does not fit, and a cut one ("Wis…") says
+ * less than none. The bar is then `data-compact` (BottomNav.css): four icons at even steps, the
+ * active one on a filled disc, the same on every destination. Both sides of the comparison come
+ * from the bar's width and the words, never from how the items are laid out at the moment, so
+ * the answer does not change during a switch or with the mode itself.
+ */
+function useCompact(nav: RefObject<HTMLElement | null>, labels: string): void {
+  useLayoutEffect(() => {
+    const el = nav.current
+    if (!el) return
+    const measure = () => {
+      const items = Array.from(el.querySelectorAll<HTMLElement>('[data-nav-id]'))
+      const icon = el.querySelector<HTMLElement>('.bottom-nav__icon')
+      if (!icon || items.length === 0) return
+      const bar = getComputedStyle(el)
+      const px = (value: string) => Number.parseFloat(value) || 0
+      const room = el.clientWidth - px(bar.paddingLeft) - px(bar.paddingRight) - (items.length - 1) * px(bar.columnGap) - items.length * icon.offsetWidth
+      let need = 0
+      for (const item of items) {
+        const text = item.querySelector<HTMLElement>('.bottom-nav__text')
+        if (!text) continue
+        const words = document.createRange()
+        words.selectNodeContents(text)
+        // jsdom has no layout: nothing is measured there, and the bar keeps its labels.
+        if (typeof words.getBoundingClientRect !== 'function') return
+        const style = getComputedStyle(text)
+        need = Math.max(need, words.getBoundingClientRect().width + px(style.paddingLeft) + px(style.paddingRight))
+      }
+      el.toggleAttribute('data-compact', need > room + 0.5)
+    }
+    measure()
+    // The words are measured again once the web font is in, and whenever the bar changes width.
+    void document.fonts?.ready.then(measure).catch(() => undefined)
+    if (typeof ResizeObserver !== 'function') return
+    const watch = new ResizeObserver(measure)
+    watch.observe(el)
+    // A label's own box changes height with the text size, also where the bar keeps its width.
+    for (const text of el.querySelectorAll('.bottom-nav__text')) watch.observe(text)
+    return () => watch.disconnect()
+  }, [nav, labels])
 }
 
 /**
@@ -75,6 +119,9 @@ function playSwitch(nav: HTMLElement, activeId: string, prev: NavMemory): Animat
   })
   const moving = targets.filter((t) => Math.abs(t.from - t.to) > 0.01)
   if (moving.length === 0) return []
+  // Compact (icons only): no item changes size, so only the disc and the ink change.
+  const compact = nav.hasAttribute('data-compact')
+  const ink = compact ? 'var(--on-accent)' : 'var(--ink-on-white)'
   const share = Math.max(...moving.map((t) => Math.abs(t.from - t.to)))
   const opts: KeyframeAnimationOptions = {
     duration: durationToken('--dur-page', 280) * Math.max(0.5, share),
@@ -82,13 +129,15 @@ function playSwitch(nav: HTMLElement, activeId: string, prev: NavMemory): Animat
   }
   const out: Animation[] = []
   for (const { item, from, to } of moving) {
-    out.push(item.animate([{ flexGrow: from }, { flexGrow: to }], opts))
     const label = item.querySelector<HTMLElement>('.bottom-nav__label')
     const disc = item.querySelector<HTMLElement>('.bottom-nav__disc')
     const icon = item.querySelector<HTMLElement>('.bottom-nav__icon')
-    if (label) out.push(label.animate([{ opacity: from }, { opacity: to }], opts))
+    if (!compact) {
+      out.push(item.animate([{ flexGrow: from }, { flexGrow: to }], opts))
+      if (label) out.push(label.animate([{ opacity: from }, { opacity: to }], opts))
+    }
     if (disc) out.push(disc.animate([{ opacity: from }, { opacity: to }], opts))
-    if (icon) out.push(icon.animate([{ color: inkAt(from) }, { color: inkAt(to) }], opts))
+    if (icon) out.push(icon.animate([{ color: inkAt(from, ink) }, { color: inkAt(to, ink) }], opts))
   }
   return out
 }
@@ -126,10 +175,13 @@ function useSwitchMotion(nav: RefObject<HTMLElement | null>, key: string | undef
 
 /**
  * Floating pill navigation: the active item is a pill (icon in a white disc, then its label), the
- * others are circles. The bar has one width whichever destination is active.
+ * others are circles. The bar has one width whichever destination is active. Where the labels do
+ * not fit (large text on a phone) it shows icons only, the active one on a filled disc.
  */
 export function BottomNav({ items, activeId, label = 'Main', remember, className, ref, ...rest }: BottomNavProps) {
   const own = useRef<HTMLElement>(null)
+  // Before the switch motion: it plays differently on a compact bar.
+  useCompact(own, items.map((item) => item.label).join('\n'))
   useSwitchMotion(own, remember, activeId)
   return (
     <nav {...rest} ref={mergeRefs(own, ref)} aria-label={label} className={cx('bottom-nav', 'frost', 'frost--bar', 'frost--bleed', className)}>

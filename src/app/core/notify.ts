@@ -2,13 +2,9 @@ import { createContext, useContext } from 'react'
 
 export interface NotifyOptions {
   /**
-   * Low priority: never replaces a message that is showing (a person may be reading it); it waits
-   * until that one has gone. For news nobody acted for, such as "ready to work offline".
-   */
-  whenFree?: boolean
-  /**
    * Said to screen readers, not shown: for an action whose own control already shows that it
-   * worked (a copy button that turns into a check), so sighted people are not told twice.
+   * worked (a copy button that turns into a check), so sighted people are not told twice, and
+   * for news nobody acted for ("ready to work offline"), which must never sit over a control.
    */
   quiet?: boolean
 }

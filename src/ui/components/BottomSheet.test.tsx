@@ -75,9 +75,22 @@ describe('BottomSheet', () => {
       render(<Sheet />)
       const opener = screen.getByRole('button', { name: 'Open' })
       const matches = opener.matches.bind(opener)
-      // A pressed control holds focus without a focus ring; one reached by keyboard has the ring.
-      vi.spyOn(opener, 'matches').mockImplementation((selector: string) => (selector === ':focus-visible' ? how === 'keyboard' : matches(selector)))
+      // A pressed control holds focus without a focus ring; one reached by keyboard has the ring,
+      // for as long as it has focus.
+      vi.spyOn(opener, 'matches').mockImplementation((selector: string) =>
+        selector === ':focus-visible' ? how === 'keyboard' && document.activeElement === opener : matches(selector),
+      )
+      // A browser moves focus into the dialog as it opens (to the title, the first thing that can take it).
+      const showModal = HTMLDialogElement.prototype.showModal
+      HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+        HTMLDialogElement.prototype.showModal = showModal
+        showModal.call(this)
+        this.querySelector<HTMLElement>('[tabindex="-1"]')?.focus()
+      }
       opener.focus()
+      // The last input before the click says how the control was used.
+      if (how === 'press') fireEvent.pointerDown(opener)
+      else fireEvent.keyDown(opener, { key: 'Enter' })
       fireEvent.click(opener)
     }
 

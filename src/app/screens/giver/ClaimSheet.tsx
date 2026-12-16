@@ -78,6 +78,7 @@ function Body({ request, session, sent, onDone }: { request: SheetRequest; sessi
   const feedback = (ok: string, more: Partial<Pick<ClaimFeedbackOptions, 'offline' | 'afterError'>> = {}, news = false): ClaimFeedback =>
     claimFeedback({
       ok,
+      ...(view ? { title: view.item.title } : {}),
       ...more,
       notify,
       sent,

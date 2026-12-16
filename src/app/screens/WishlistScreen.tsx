@@ -14,6 +14,7 @@ import {
   Skeleton,
   Thumb,
   TwoTone,
+  useShiftMotion,
 } from '../../ui/index.ts'
 import { filterAndSortItems, type Importance, type ItemSort } from '../../core/index.ts'
 import { useCategories, useItems } from '../core/data.ts'
@@ -45,6 +46,9 @@ export function WishlistScreen() {
   const [manage, setManage] = useState<boolean | null>(null)
   const [viewSheet, setViewSheet] = useState<boolean | null>(null)
   const viewButton = useRef<HTMLButtonElement>(null)
+  // The line of choices under the bar comes and goes; the wishes glide to their new place.
+  const wishes = useRef<HTMLElement>(null)
+  useShiftMotion(wishes, allItems !== undefined)
   // Categories opened from inside "Sort and filter": that sheet is gone when they close, so focus goes to its control.
   const manageFromView = useRef(false)
   useEffect(() => {
@@ -106,65 +110,68 @@ export function WishlistScreen() {
       fab={activeCount > 0 ? <IconLink href="#/item/new" variant="primary" size="xl" aria-label="Add a wish" icon={<Plus />} /> : undefined}
     >
       {(allItems?.length ?? 0) > 0 ? (
-      <section className="wishlist-bar" aria-label="Filter and sort">
-        <div className="wishlist-bar__row">
-        <div className="app-chips">
-          <div className="wishlist-bar__group" role="group" aria-label="Category">
-            <Chip selected={validCategory === undefined} onClick={() => view(() => setCategoryId(undefined))}>
-              All categories
-            </Chip>
-            {(categories ?? []).map((c) => (
-              <Chip key={c.id} selected={validCategory === c.id} onClick={() => view(() => setCategoryId(validCategory === c.id ? undefined : c.id))}>
-                {catName.get(c.id)}
-              </Chip>
-            ))}
-            {/* With no categories yet, the way to add some is in the row. Once there are some, the row
-                holds only choices, and "Edit categories" is in the sheet beside it. */}
-            {categories && categories.length === 0 ? (
-              <Chip onClick={() => setManage(true)} avatar={<Tags size={16} />}>
-                Add categories
-              </Chip>
-            ) : null}
+        <section className="wishlist-bar" aria-label="Filter and sort">
+          <div className="wishlist-bar__row">
+            <div className="app-chips">
+              <div className="wishlist-bar__group" role="group" aria-label="Category">
+                {/* With no categories there is nothing to choose between: the row is the way to add some. */}
+                {categories && categories.length === 0 ? null : (
+                  <Chip selected={validCategory === undefined} onClick={() => view(() => setCategoryId(undefined))}>
+                    All categories
+                  </Chip>
+                )}
+                {(categories ?? []).map((c) => (
+                  <Chip key={c.id} selected={validCategory === c.id} onClick={() => view(() => setCategoryId(validCategory === c.id ? undefined : c.id))}>
+                    {catName.get(c.id)}
+                  </Chip>
+                ))}
+                {/* With no categories yet, the way to add some is in the row. Once there are some, the row
+                    holds only choices, and "Edit categories" is in the sheet beside it. */}
+                {categories && categories.length === 0 ? (
+                  <Chip onClick={() => setManage(true)} avatar={<Tags size={16} />}>
+                    Add categories
+                  </Chip>
+                ) : null}
+              </div>
+            </div>
+            <span className="wishlist-view" data-on={viewChanges > 0 || undefined}>
+              <IconButton
+                ref={viewButton}
+                aria-label={viewChanges > 0 ? `Sort and filter, ${plural(viewChanges, 'choice', 'choices')} on` : 'Sort and filter'}
+                aria-haspopup="dialog"
+                icon={<SlidersHorizontal />}
+                onClick={() => setViewSheet(true)}
+              />
+            </span>
           </div>
-        </div>
-        <span className="wishlist-view" data-on={viewChanges > 0 || undefined}>
-          <IconButton
-            ref={viewButton}
-            aria-label={viewChanges > 0 ? `Sort and filter, ${plural(viewChanges, 'choice', 'choices')} on` : 'Sort and filter'}
-            aria-haspopup="dialog"
-            icon={<SlidersHorizontal />}
-            onClick={() => setViewSheet(true)}
-          />
-        </span>
-        </div>
-        {/* A view choice made in the sheet shows here, whole (the chips wrap), and one tap takes it
-            off again. The line is there only while a choice is on. */}
-        {choices.length > 0 ? (
-          <div className="wishlist-bar__choices" role="group" aria-label="Sort and filters on">
-            {choices.map((c) => (
-              <Chip
-                key={c.key}
-                className="wishlist-choice motion-enter"
-                trailing={<X size={16} />}
-                aria-label={c.off}
-                onClick={() => {
-                  view(c.clear)
-                  // The chip is gone after this; focus stays on the control that holds the choice.
-                  viewButton.current?.focus()
-                }}
-              >
-                {c.label}
-              </Chip>
-            ))}
-          </div>
-        ) : null}
-      </section>
+          {/* A view choice made in the sheet shows here, whole (the chips wrap), and one tap takes it
+              off again. The line is there only while a choice is on. */}
+          {choices.length > 0 ? (
+            <div className="wishlist-bar__choices" role="group" aria-label="Sort and filters on">
+              {choices.map((c) => (
+                <Chip
+                  key={c.key}
+                  className="wishlist-choice motion-enter"
+                  trailing={<X size={16} />}
+                  aria-label={c.off}
+                  onClick={() => {
+                    view(c.clear)
+                    // The chip is gone after this; focus stays on the control that holds the choice.
+                    viewButton.current?.focus()
+                  }}
+                >
+                  {c.label}
+                </Chip>
+              ))}
+            </div>
+          ) : null}
+        </section>
       ) : null}
 
       <p className="sr-only" role="status">
         {changes > 0 && allItems !== undefined ? `${plural(shown.length, 'wish', 'wishes')} shown${changes % 2 === 0 ? '\u00a0' : ''}` : ''}
       </p>
-      <section aria-label={showArchived ? 'Archived wishes' : 'Wishes'}>
+      <section ref={wishes} aria-label={showArchived ? 'Archived wishes' : 'Wishes'}>
         {allItems === undefined ? (
           <div className="app-stack">
             <Skeleton height={56} shape="tile" />
@@ -173,6 +180,8 @@ export function WishlistScreen() {
         ) : shown.length === 0 ? (
           filtered ? (
             <EmptyState
+              // It takes the place of the rows a filter took away: it fades in, as they would.
+              className="motion-reveal"
               title={<TwoTone muted="No matches." bright="Try another filter." />}
               description={noMatch}
               action={

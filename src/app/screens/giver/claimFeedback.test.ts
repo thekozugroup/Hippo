@@ -16,6 +16,7 @@ function result(ok: boolean, outcome: ClaimOutcome = counted, c: ClaimPayload = 
 function harness(options: { online?: boolean; afterError?: string } = {}) {
   const shown: string[] = []
   const firsts: { message: string; counted: boolean }[] = []
+  const plains: boolean[] = []
   let pending: string[] = []
   const watch = createSentWatch(
     () => pending,
@@ -27,8 +28,9 @@ function harness(options: { online?: boolean; afterError?: string } = {}) {
     online: () => options.online ?? true,
     sent: watch,
     notify: (m) => shown.push(m),
-    first: (message, c) => {
+    first: (message, c, plain) => {
       firsts.push({ message, counted: c })
+      plains.push(plain)
       shown.push(message)
     },
   })
@@ -36,6 +38,7 @@ function harness(options: { online?: boolean; afterError?: string } = {}) {
     fb,
     shown,
     firsts,
+    plains,
     watch,
     setPending: (ids: string[]) => {
       pending = ids
@@ -87,6 +90,8 @@ describe('claimFeedback: sending', () => {
     h.setPending(['c1'])
     h.fb.local({ claim, outcome: counted })
     expect(h.shown).toEqual([`${OK} Saved on this device and sent when you are back online.`])
+    // Plain: the card and the waiting line show it, so a caller with a card only says it.
+    expect(h.plains).toEqual([true])
     // The send fails: nothing new to say, it was already said.
     h.fb.finish([result(false)])
     expect(h.shown).toHaveLength(1)

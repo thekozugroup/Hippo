@@ -49,7 +49,7 @@ describe('useClaimNow: the press is the claim', () => {
     await act(async () => {
       await hook.result.current(view)
     })
-    expect(notify.mock.calls).toEqual([['Someone else got there first, so yours does not count. You can take it back.', { quiet: false }]])
+    expect(notify.mock.calls).toEqual([['Someone else got Kite first, so yours does not count.', { quiet: false }]])
     expect(haptic).not.toHaveBeenCalled()
   })
 

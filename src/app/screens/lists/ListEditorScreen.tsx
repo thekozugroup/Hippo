@@ -253,7 +253,8 @@ function NewListForm() {
         // New lists are on the wishlist; the list's page has the switch.
         inWishlist: true,
       })
-      notify(`Created ${list.name}.`)
+      // The list's own page opens with its name as the title: the words are for screen readers.
+      notify(`Created ${list.name}.`, { quiet: true })
       navigate(`/list/${list.id}`, { replace: true })
     } catch (err) {
       setSaving(false)
@@ -451,8 +452,9 @@ function useEditorActions(list: SharedList, ensure?: () => Promise<SharedList>) 
       const reports = await syncAfterChange(core, id)
       if (reports.length > 0) setSummary(summariseSync(reports))
       if (reports.some((r) => !r.ok)) nudgeSyncRetry()
-      if (isMainList(list)) notify(on ? `${item.title} is back on your wishlist.` : `${item.title} left out of your wishlist.`)
-      else notify(on ? `${item.title} added to the list.` : `${item.title} taken off the list.`)
+      // The wish's own control shows the change; the words are for screen readers.
+      if (isMainList(list)) notify(on ? `${item.title} is back on your wishlist.` : `${item.title} left out of your wishlist.`, { quiet: true })
+      else notify(on ? `${item.title} added to the list.` : `${item.title} taken off the list.`, { quiet: true })
     })
 
   const sharedNotice = (r: SyncReport, before = '') => {

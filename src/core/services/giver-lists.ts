@@ -12,6 +12,7 @@ import { LIMITS } from '../model/limits.ts'
 import type { ClaimPayload, GuestList, ItemPayload, ListMetaPayload } from '../model/types.ts'
 import { buildClaimEvent, expiresSoon, isExpired, nextCreatedAt } from '../protocol/build.ts'
 import type { AcceptedClaim } from '../protocol/list-state.ts'
+import type { AcceptedEvent } from '../protocol/receive.ts'
 import { ListState } from '../protocol/list-state.ts'
 import { receiveEvent } from '../protocol/receive.ts'
 import { resolveItemState, type ItemState, type ResolveClaim } from '../protocol/resolve.ts'
@@ -151,6 +152,13 @@ export function giverFilter(topic: string): Filter {
 
 type Listener = () => void
 
+/**
+ * My claim versions that are being sent right now, by database and event id; each is answered
+ * by its own send. Kept outside the session: a send outlives a list that is closed and opened
+ * again within the same seconds, and the new session must not date that claim again either.
+ */
+const inFlight = new Set<string>()
+
 export class GiverListSession {
   readonly topic: string
   private guest: GuestList
@@ -164,8 +172,6 @@ export class GiverListSession {
   private readonly pending = new Set<string>()
   /** Event ids of my claims whose slot no relay has ever accepted (re-stamped before sending). */
   private readonly unsent = new Set<string>()
-  /** Event ids of my claim versions that are being sent right now; each is answered by its own send. */
-  private readonly sending = new Set<string>()
   private readonly eoseTimeoutMs: number
   private readonly retryMs: number
   private readonly firstRetryMs: number
@@ -232,10 +238,15 @@ export class GiverListSession {
           continue
         }
         rows.push(r)
+      }
+      this.state.ingestBatch(rows.map((r) => r.event))
+      // Only a version the list holds can wait to be sent: one it refused is never sent, and
+      // counted as waiting it would keep the retries going for as long as the list is open.
+      for (const r of rows) {
+        if (this.state.get(r.d)?.event.id !== r.event.id) continue
         if (r.pending) this.pending.add(r.event.id)
         if (r.unsent) this.unsent.add(r.event.id)
       }
-      this.state.ingestBatch(rows.map((r) => r.event))
       this.rememberTitles()
       this.emit()
       if (!this.stopped) this.connect()
@@ -314,12 +325,15 @@ export class GiverListSession {
   /**
    * While some of my claims have not reached a relay, retries them for as long as the list is
    * open (in addition to the retry on reconnecting): soon at first, since a sync server that
-   * blinked is usually back within seconds, then every `CLAIM_RETRY_MAX_MS`.
+   * blinked is usually back within seconds, then every `CLAIM_RETRY_MAX_MS`. The wait counts from
+   * when the attempt before began (`spentMs` is how long it took): an attempt that waited seconds
+   * for an answer that never came is followed at once, so the pace stays what the giver was told.
    */
-  private scheduleRetry(): void {
-    if (this.retryScheduled || this.stopped) return
+  private scheduleRetry(spentMs = 0): void {
+    // An attempt that is under way schedules the next one itself when it ends, from its own start.
+    if (this.retryScheduled || this.retrying || this.stopped) return
     this.retryScheduled = true
-    const delay = claimRetryDelay(this.retryAttempt, this.firstRetryMs, this.retryMs)
+    const delay = Math.max(0, claimRetryDelay(this.retryAttempt, this.firstRetryMs, this.retryMs) - spentMs)
     this.retryAttempt++
     this.later(delay, () => {
       this.retryScheduled = false
@@ -335,12 +349,13 @@ export class GiverListSession {
   private retryPending(): void {
     if (this.retrying || this.stopped) return
     this.retrying = true
+    const began = Date.now()
     void this.repair()
       .catch(() => undefined)
       .finally(() => {
         this.retrying = false
         if (this.pending.size === 0) this.retryAttempt = 0
-        else this.scheduleRetry()
+        else this.scheduleRetry(Date.now() - began)
       })
   }
 
@@ -384,7 +399,10 @@ export class GiverListSession {
     const slot = e.pubkey === this.myPubkey ? e.tags.find((t) => t[0] === 'd')?.[1] : undefined
     const before = slot === undefined ? undefined : this.state.get(slot)
     const r = this.state.ingest(e)
-    if (!r.accepted) return
+    if (!r.accepted) {
+      if (slot !== undefined && before && (r.outcome === 'duplicate' || r.outcome === 'stale')) this.reached(slot, before, r.outcome === 'duplicate')
+      return
+    }
     const a = r.accepted
     // A version of mine from another device took the place of one that waited here: the relays
     // have the slot, and the older version is never sent.
@@ -392,6 +410,26 @@ export class GiverListSession {
     void cacheIfNewer(this.deps.db, this.topic, a.d, a.event).catch(() => undefined)
     if (a.type === 'item' || (a.type === 'claim' && a.event.pubkey === this.myPubkey)) this.rememberTitles()
     this.emit()
+  }
+
+  /**
+   * A relay holds a version of this claim of mine, whatever my device was told when it sent it
+   * (the answer to a send can be lost on the way back). The same version as here: nothing waits
+   * for it any more. An earlier one: the claim has its place in line, so the version here is an
+   * edit, sent as it is and never dated again.
+   */
+  private reached(d: string, current: AcceptedEvent, same: boolean): void {
+    const id = current.event.id
+    const wasUnsent = this.unsent.delete(id)
+    const waited = same && this.pending.delete(id)
+    if (!wasUnsent && !waited) return
+    void cacheIfNewer(this.deps.db, this.topic, d, current.event, { pending: this.pending.has(id) }).catch(() => undefined)
+    if (waited) this.emit()
+  }
+
+  /** Whether this version of a claim of mine is being sent right now (by this session or one before it). */
+  private isSending(eventId: string): boolean {
+    return inFlight.has(`${this.deps.db.name}:${eventId}`)
   }
 
   /**
@@ -543,7 +581,7 @@ export class GiverListSession {
     if (current) this.forget(current.event.id)
     this.pending.add(event.id)
     if (unsent) this.unsent.add(event.id)
-    this.sending.add(event.id)
+    inFlight.add(`${this.deps.db.name}:${event.id}`)
     this.state.ingest(event)
     this.rememberTitles()
     this.emit()
@@ -562,7 +600,7 @@ export class GiverListSession {
     try {
       result = await this.transport.publish(event)
     } finally {
-      this.sending.delete(event.id)
+      inFlight.delete(`${this.deps.db.name}:${event.id}`)
     }
     const current = this.state.get(d)
     if (current?.event.id !== event.id) {
@@ -571,6 +609,12 @@ export class GiverListSession {
       // would read as out of date, which says nothing about the action, so what held when it was
       // saved stands.
       this.forget(event.id)
+      if (!current) {
+        // The list never took this version (it is full): nothing is kept of it, so it does not
+        // come back as a claim that waits to be sent.
+        const kept = await getCachedEvent(this.deps.db, this.topic, d)
+        if (kept?.event.id === event.id) await deleteCachedEvent(this.deps.db, this.topic, d)
+      }
       if (result.ok && current && this.unsent.delete(current.event.id)) {
         // The slot has reached a relay with its first date, so the later version is an edit and
         // not a first send: a retry sends it as it is, without a new date.
@@ -797,7 +841,7 @@ export class GiverListSession {
       const sent = await this.resend(claimId, ({ event, payload }) => {
         // A version on its way is answered by its own send. Dated again here, a claim that a
         // relay is about to accept would move later in line.
-        if (this.sending.has(event.id)) return null
+        if (this.isSending(event.id)) return null
         if (this.unsent.has(event.id)) {
           const at = this.deps.now()
           return { ...payload, createdAt: at, updatedAt: Math.max(at, payload.updatedAt) }
@@ -818,7 +862,7 @@ export class GiverListSession {
       if (!cur || e.created_at > cur.created_at) remoteBySlot.set(`${e.pubkey}:${d}`, e)
     }
     const missing = this.state.all().filter((a) => {
-      if (isExpired(a.event, now) || resent.has(a.d) || this.sending.has(a.event.id)) return false
+      if (isExpired(a.event, now) || resent.has(a.d) || this.isSending(a.event.id)) return false
       const r = remoteBySlot.get(`${a.event.pubkey}:${a.d}`)
       return this.pending.has(a.event.id) || !r || (r.id !== a.event.id && r.created_at <= a.event.created_at)
     })

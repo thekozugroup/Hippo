@@ -28,10 +28,9 @@ describe('SendingNote: gifts waiting for the sync servers', () => {
     expect(region).toBeEmptyDOMElement()
   })
 
-  it('says when the browser is offline', () => {
+  it('says when the browser is offline, at once: nothing is on its way that could still arrive', () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
     render(<SendingNote waiting />)
-    act(() => vi.advanceTimersByTime(2000))
     expect(screen.getByRole('status')).toHaveTextContent('You are offline. Your gifts are sent when you are back online.')
     vi.restoreAllMocks()
   })
@@ -76,5 +75,24 @@ describe('SendingNote: gifts waiting for the sync servers', () => {
     )
     expect(container.querySelector('[role="status"]')).toBeNull()
     expect(screen.getByRole('status').parentElement).toBe(document.body)
+  })
+
+  it('gives the page room for it, keeps that room when it goes, and takes it away with the list', () => {
+    const root = document.documentElement
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ height: 55.5 } as DOMRect)
+    const { rerender, unmount } = render(<SendingNote waiting />)
+    expect(root.dataset.waiting).toBeUndefined()
+    act(() => vi.advanceTimersByTime(2000))
+    // The line's height, rounded up: the end of the page and a focused control stay clear of it.
+    expect(root.dataset.waiting).toBe('')
+    expect(root.style.getPropertyValue('--waiting-room')).toBe('56px')
+    // The gifts went out. The room stays, so the page does not move under someone at its end.
+    rerender(<SendingNote waiting={false} />)
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    expect(root.style.getPropertyValue('--waiting-room')).toBe('56px')
+    unmount()
+    expect(root.dataset.waiting).toBeUndefined()
+    expect(root.style.getPropertyValue('--waiting-room')).toBe('')
+    vi.restoreAllMocks()
   })
 })

@@ -20,9 +20,13 @@
   letter-spacing: -0.04em;
   font-variant-numeric: tabular-nums;
 }
+/* A headline follows the user's text size up to what a phone's width can hold: past that, a word
+   of nine letters ("encrypted") would be broken in the middle. The cap is above the token at
+   every width at the default text size, so nothing changes there, and what it leaves at 200% is
+   still well over the size at which text counts as large. */
 .t-headline {
-  font-size: var(--fs-headline);
-  line-height: var(--lh-headline);
+  font-size: min(var(--fs-headline), 11.5vw);
+  line-height: min(var(--lh-headline), 12.65vw);
   font-weight: 500;
   letter-spacing: -0.03em;
 }

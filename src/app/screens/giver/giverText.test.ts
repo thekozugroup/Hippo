@@ -122,6 +122,10 @@ describe('outcomeProblem', () => {
     expect(outcomeProblem({ kind: 'not-counted', reason: 'taken' })).toBe('Someone else got there first, so yours does not count. You can take it back.')
     expect(outcomeProblem({ kind: 'not-counted', reason: 'currency' })).toBe('Your amount is in another currency, so it does not count.')
     expect(outcomeProblem({ kind: 'not-counted', reason: 'unavailable' })).toBe('This wish is no longer on the list, so it does not count.')
+    // With the wish's name, for a message that can arrive while another card is in view.
+    expect(outcomeProblem({ kind: 'not-counted', reason: 'taken' }, 'Tea set')).toBe('Someone else got Tea set first, so yours does not count.')
+    expect(outcomeProblem({ kind: 'not-counted', reason: 'currency' }, 'Bike')).toBe('Your amount for Bike is in another currency, so it does not count.')
+    expect(outcomeProblem({ kind: 'not-counted', reason: 'unavailable' }, 'Kite')).toBe('Kite is no longer on the list, so yours does not count.')
   })
 })
 

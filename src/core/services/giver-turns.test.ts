@@ -12,6 +12,7 @@ import { createItem } from './wishlist.ts'
 
 const BASE = 'https://hippo.example/app/'
 const DOWN: PublishResult = { ok: false, relays: [{ relay: 'r', ok: false, message: 'down' }] }
+const LOST: PublishResult = { ok: false, relays: [{ relay: 'r', ok: false, message: 'publish timed out' }] }
 /** Long enough that no retry runs by itself during a test. */
 const NEVER = 600_000
 
@@ -21,16 +22,17 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function setup(wishes: number, retryMs = NEVER) {
+async function setup(wishes: number, retryMs = NEVER, quantity = 1) {
   const network = new MemoryNetwork()
   const clock = testClock()
   const owner = testDevice(network, clock, 'owner')
   const ids: string[] = []
-  for (let i = 0; i < wishes; i++) ids.push((await createItem(owner.db, { title: `Wish ${i + 1}` }, clock.now())).id)
+  for (let i = 0; i < wishes; i++) ids.push((await createItem(owner.db, { title: `Wish ${i + 1}`, quantity }, clock.now())).id)
   const list = await createSharedList(owner, { name: 'Birthday', itemIds: ids })
   expect((await publishList(owner, list.id)).ok).toBe(true)
   const device = testDevice(network, clock, 'giver')
-  const guest = await addGuestListFromLink(device, buildShareLink(list, BASE))
+  const link = buildShareLink(list, BASE)
+  const guest = await addGuestListFromLink(device, link)
   const open = async (on: TestDevice) => {
     const session = await openGuestList(on, guest.topic, { eoseTimeoutMs: 200, retryMs, firstRetryMs: retryMs })
     sessions.push(session)
@@ -39,13 +41,16 @@ async function setup(wishes: number, retryMs = NEVER) {
     return session
   }
   const session = await open(device)
-  return { network, clock, device, guest, open, session, itemIds: session.getSnapshot().items.map((v) => v.item.id) }
+  return { network, clock, device, guest, link, open, session, itemIds: session.getSnapshot().items.map((v) => v.item.id) }
 }
 
-/** What the relays do with my claims: refuse them, hold the first one sent until `release()`, or take them. */
-function relays(device: TestDevice, start: 'down' | 'hold' | 'up') {
+/**
+ * What the relays do with my claims: refuse them, hold the first one sent until `release()`, take
+ * them, or take them while the answer never arrives (`lost`).
+ */
+function relays(device: TestDevice, start: 'down' | 'hold' | 'up' | 'lost') {
   const original = device.transport.publish.bind(device.transport)
-  let mode = start
+  let mode: 'down' | 'hold' | 'up' | 'lost' = start
   let release!: () => void
   let gate = Promise.resolve()
   let held: NostrEvent | undefined
@@ -57,19 +62,30 @@ function relays(device: TestDevice, start: 'down' | 'hold' | 'up') {
   if (start === 'hold') hold()
   const publish = vi.spyOn(device.transport, 'publish').mockImplementation(async (event: NostrEvent) => {
     if (mode === 'down') return DOWN
+    if (mode === 'lost') {
+      await original(event)
+      return LOST
+    }
     if (mode === 'hold' && !held) {
       held = event
       await gate
     }
     return original(event)
   })
-  return { publish, hold, held: () => held, release: () => release(), up: () => (mode = 'up') }
+  return { publish, hold, held: () => held, release: () => release(), up: () => (mode = 'up'), down: () => (mode = 'down') }
 }
 
 const rows = (session: GiverListSession) => session.getSnapshot().items.flatMap((v) => v.state.rows)
 const row = (session: GiverListSession, claimId: string) => rows(session).find((r) => r.claimId === claimId)
 /** What the session still counts as waiting to be sent (its retries run for as long as `pending` is not empty). */
 const waiting = (session: GiverListSession) => session as unknown as { pending: Set<string>; unsent: Set<string> }
+/** Stops what the relays show this session from reaching it (a screen that has not heard yet), until the returned function is called. */
+function deaf(session: GiverListSession): () => void {
+  const inner = session as unknown as { receive: (e: NostrEvent) => void }
+  const receive = inner.receive
+  inner.receive = () => undefined
+  return () => (inner.receive = receive)
+}
 
 describe('GiverListSession: a claim that could not be sent and was then changed', () => {
   it('leaves nothing waiting once the change is sent, and no retry follows', async () => {
@@ -155,6 +171,27 @@ describe('GiverListSession: a repair that is under way', () => {
     expect(lastForLater.id).toBe(row(session, later)!.eventId)
   })
 
+  it('sends a claim close to its end again as it is then, with a gift marked as bought in the meantime', async () => {
+    const { clock, device, session, itemIds } = await setup(2)
+    const a = await session.claim(itemIds[0]!, 1)
+    const b = await session.claim(itemIds[1]!, 1)
+    expect(a.result.ok && b.result.ok).toBe(true)
+
+    // Both claims are close to their end, so the repair signs each again. The first send takes a while.
+    clock.advance(395 * 86_400_000)
+    const net = relays(device, 'hold')
+    const repair = session.repair()
+    await waitFor(() => net.held() !== undefined)
+    const sentFirst = rows(session).find((r) => r.eventId === net.held()!.id)!.claimId
+    const later = [a, b].find((c) => c.claim.id !== sentFirst)!.claim.id
+    expect((await session.markPurchased(later)).result.ok).toBe(true)
+
+    net.release()
+    await repair
+    expect(row(session, later)?.status).toBe('purchased')
+    expect(waiting(session).pending.size).toBe(0)
+  })
+
   it('does not give a new date to a claim whose first send is still on its way', async () => {
     const { clock, device, session, itemIds } = await setup(1)
     const net = relays(device, 'hold')
@@ -173,6 +210,127 @@ describe('GiverListSession: a repair that is under way', () => {
     expect((await claiming).result.ok).toBe(true)
     expect(row(session, claimId)).toMatchObject({ eventId: before.eventId, createdAt: before.createdAt })
     expect(waiting(session).pending.size).toBe(0)
+  })
+})
+
+describe('GiverListSession: a claim a relay took while its answer was lost', () => {
+  it('keeps its place in line: a later repair does not date it again', async () => {
+    const { network, clock, device, link, open, session, itemIds } = await setup(1)
+    // Someone else has the list open; their screen does not hear of my claim in time.
+    const theirs = testDevice(network, clock, 'rival')
+    await addGuestListFromLink(theirs, link)
+    const rival = await open(theirs)
+    deaf(rival)
+
+    const net = relays(device, 'lost')
+    const hear = deaf(session)
+    const mine = await session.claim(itemIds[0]!, 1)
+    expect(mine.result.ok).toBe(false)
+    const before = row(session, mine.claim.id)!
+    expect(waiting(session).unsent.size).toBe(1)
+    hear()
+    net.up()
+
+    // A minute later they press: too late, my claim is first.
+    clock.advance(60_000)
+    await rival.claim(itemIds[0]!, 1)
+    await waitFor(() => rows(session).length === 2)
+    expect(row(session, mine.claim.id)?.conflict).toBe(false)
+
+    // Another minute later my device repairs (a retry, or reconnecting).
+    clock.advance(60_000)
+    await session.repair()
+    expect(row(session, mine.claim.id)).toMatchObject({ eventId: before.eventId, createdAt: before.createdAt, conflict: false })
+    expect(rows(session).find((r) => r.claimId !== mine.claim.id)?.conflict).toBe(true)
+    expect(waiting(session).pending.size).toBe(0)
+    expect(waiting(session).unsent.size).toBe(0)
+    // Nothing was sent again: the relay had it.
+    expect(net.publish).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops waiting as soon as the relay shows the claim, without a repair', async () => {
+    const { device, session, itemIds } = await setup(1)
+    relays(device, 'lost')
+    const mine = await session.claim(itemIds[0]!, 1)
+    expect(mine.result.ok).toBe(false)
+    await waitFor(() => waiting(session).pending.size === 0)
+    expect(waiting(session).unsent.size).toBe(0)
+    expect(session.getSnapshot().pendingClaimIds).toEqual([])
+    // What is saved says so too: the list opened again has nothing to send.
+    const kept = await device.db.events.toArray()
+    expect(kept.filter((r) => r.pending || r.unsent)).toEqual([])
+  })
+
+  it('sends a change made before the relay showed it as a change, with the first date', async () => {
+    const { clock, device, session, itemIds } = await setup(1)
+    const net = relays(device, 'lost')
+    const hear = deaf(session)
+    const mine = await session.claim(itemIds[0]!, 1)
+    const before = row(session, mine.claim.id)!
+
+    // Still without an answer, the gift is marked as bought while the relays cannot be reached.
+    net.down()
+    clock.advance(30_000)
+    expect((await session.markPurchased(mine.claim.id)).result.ok).toBe(false)
+    expect(waiting(session).unsent.size).toBe(1)
+
+    hear()
+    net.up()
+    clock.advance(60_000)
+    await session.repair()
+    expect(row(session, mine.claim.id)).toMatchObject({ status: 'purchased', createdAt: before.createdAt })
+    expect(waiting(session).pending.size).toBe(0)
+    expect(waiting(session).unsent.size).toBe(0)
+  })
+})
+
+describe('GiverListSession: a list closed and opened again while a claim is on its way', () => {
+  it('does not give the claim a new date from the new session', async () => {
+    const { clock, device, open, session, itemIds } = await setup(1)
+    const net = relays(device, 'hold')
+    let claimId = ''
+    const claiming = session.claim(itemIds[0]!, 1, ({ claim }) => (claimId = claim.id))
+    await waitFor(() => net.held() !== undefined)
+    const before = row(session, claimId)!
+
+    // The list is opened again; the first send has not been answered.
+    clock.advance(60_000)
+    const again = await open(device)
+    await again.repair()
+    expect(row(again, claimId)).toMatchObject({ eventId: before.eventId, createdAt: before.createdAt })
+    expect(net.publish).toHaveBeenCalledTimes(1)
+
+    net.release()
+    expect((await claiming).result.ok).toBe(true)
+    await waitFor(() => waiting(again).pending.size === 0)
+    expect(waiting(again).unsent.size).toBe(0)
+    expect(row(again, claimId)).toMatchObject({ eventId: before.eventId, createdAt: before.createdAt })
+  })
+})
+
+describe('GiverListSession: two changes to one claim made at the same moment', () => {
+  it('keeps both: the second is built from the first', async () => {
+    const { session, itemIds } = await setup(1, NEVER, 3)
+    const claimed = await session.claim(itemIds[0]!, 1)
+    const [bought, more] = await Promise.all([session.markPurchased(claimed.claim.id), session.updateClaim(claimed.claim.id, { quantity: 2 })])
+    expect(bought.result.ok && more.result.ok).toBe(true)
+    expect(row(session, claimed.claim.id)).toMatchObject({ status: 'purchased', quantity: 2 })
+    expect(waiting(session).pending.size).toBe(0)
+  })
+})
+
+describe('GiverListSession: a saved version the list does not accept', () => {
+  it('does not count as waiting to be sent when the list is opened', async () => {
+    const { device, guest, open, session, itemIds } = await setup(1)
+    const claimed = await session.claim(itemIds[0]!, 1)
+    expect(claimed.result.ok).toBe(true)
+    session.stop()
+    const kept = (await device.db.events.where('topic').equals(guest.topic).toArray()).find((r) => r.event.id === row(session, claimed.claim.id)!.eventId)!
+    await device.db.events.put({ ...kept, pending: true, unsent: true, event: { ...kept.event, sig: '00'.repeat(64) } })
+
+    const again = await open(device)
+    expect(waiting(again).pending.size).toBe(0)
+    expect(waiting(again).unsent.size).toBe(0)
   })
 })
 

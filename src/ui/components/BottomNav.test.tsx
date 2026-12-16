@@ -76,6 +76,42 @@ describe('BottomNav switch motion', () => {
   /** A new screen's nav replacing the old one in the same commit (as the router does). */
   const switchTo = (view: ReturnType<typeof render>, activeId: string, key: string, remember = 'm') => view.rerender(nav(activeId, { key, remember }))
 
+  describe('where the labels do not fit (large text on a phone)', () => {
+    /** The bar is `width` wide with 48px icons, and every label is `words` wide. */
+    const layout = (width: number, words: number) => {
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width)
+      vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(48)
+      Range.prototype.getBoundingClientRect = () => ({ width: words }) as DOMRect
+    }
+    afterEach(() => {
+      delete (Range.prototype as { getBoundingClientRect?: unknown }).getBoundingClientRect
+    })
+
+    it('keeps the labels while the widest one fits after its icon', () => {
+      // 358 wide, four icons: 166 left for a label.
+      layout(358, 120)
+      render(nav('home'))
+      expect(document.querySelector('.bottom-nav')).not.toHaveAttribute('data-compact')
+    })
+
+    it('shows icons only when one does not fit, and still names every destination', () => {
+      layout(358, 180)
+      render(nav('home'))
+      expect(document.querySelector('.bottom-nav')).toHaveAttribute('data-compact')
+      for (const name of ['Home', 'Wishlist', 'Lists', 'Settings']) expect(screen.getByRole('link', { name })).toBeInTheDocument()
+    })
+
+    it('a switch then changes the disc and the ink only: no item changes size, no label fades', () => {
+      layout(358, 180)
+      const view = render(nav('home', { key: 'a', remember: 'compact' }))
+      switchTo(view, 'lists', 'b', 'compact')
+      expect(growCalls()).toHaveLength(0)
+      // The disc of each of the two fades; nothing else has an opacity to change.
+      expect(calls.filter((c) => c.frames.some((f) => 'opacity' in f)).map((c) => c.el.className)).toEqual(['bottom-nav__disc', 'bottom-nav__disc'])
+      expect(calls.filter((c) => c.frames.some((f) => 'color' in f))).toHaveLength(2)
+    })
+  })
+
   it('does not animate on first render, nor when the destination is unchanged', () => {
     const view = render(nav('home', { key: 'a', remember: 'first' }))
     switchTo(view, 'home', 'b', 'first')

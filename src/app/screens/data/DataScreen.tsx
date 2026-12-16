@@ -201,6 +201,10 @@ export default function DataScreen() {
                 : `In this browser’s storage for this site${storage.usage !== undefined ? `, about ${megabytes(storage.usage)} with the app itself` : ''}.`,
             },
             {
+              term: 'Offline',
+              text: 'Hippo opens and works without a connection. What you share or sync is sent when you are back online.',
+            },
+            {
               term: 'Who can read it',
               text: native ? 'Anyone who can unlock this phone and open Hippo.' : 'Anyone who can use this browser and open Hippo.',
             },

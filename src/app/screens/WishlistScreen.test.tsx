@@ -18,6 +18,19 @@ async function openWishlist() {
 
 const countLine = () => screen.getAllByRole('status').find((n) => n.classList.contains('sr-only') && n.closest('main'))
 
+describe('the category row with no categories yet', () => {
+  it('offers the way to add some, and no "All categories" with nothing to choose between', async () => {
+    const core = createCore({ dbName: `wishlist-${Math.random()}`, transport: new MemoryTransport() })
+    await setOnboarding(core.db, { status: 'completed', step: 0, answers: {}, updatedAt: core.now() })
+    await createItem(core.db, { title: 'Kite' })
+    window.location.hash = '#/wishlist'
+    render(<App core={core} />)
+    await screen.findByText('Kite')
+    const row = screen.getByRole('group', { name: 'Category' })
+    await waitFor(() => expect(within(row).getAllByRole('button').map((b) => b.textContent)).toEqual(['Add categories']))
+  })
+})
+
 describe('wishlist count for screen readers', () => {
   it('is silent when the screen opens, and says how many wishes are shown after a filter or sort change', async () => {
     const user = userEvent.setup()

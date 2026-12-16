@@ -1,6 +1,7 @@
 // Plain-English descriptions of claim rows, states and errors for the giver
 // view. Vocabulary: "wish" (an entry on a list), "I'll get this" / "getting
-// this" (a full claim), "chip in" (a partial contribution), "bought".
+// this" (a full claim), "chip in" (a partial contribution), "bought" (a gift someone got),
+// "paid" (an amount chipped in that has been handed over).
 
 import { isHippoError, type ClaimActionResult, type ClaimOutcome, type ClaimRow, type GiverHighlight, type GiverItemView, type ItemPayload, type ItemState, type Money } from '../../../core/index.ts'
 import type { Status } from '../../../ui/index.ts'
@@ -49,17 +50,23 @@ export function isCounted(results: readonly ClaimActionResult[]): boolean {
   return results.length > 0 && results.every((r) => r.result.ok && r.outcome.kind === 'counted')
 }
 
-/** What went wrong with one action as other devices will see it, or nothing when it counts. */
-export function outcomeProblem(outcome: ClaimOutcome): string | undefined {
+/**
+ * What went wrong with one action as other devices will see it, or nothing when it counts. With
+ * the wish's `title` the message names it: it can arrive late (back online), while the giver is
+ * looking at another card.
+ */
+export function outcomeProblem(outcome: ClaimOutcome, title?: string): string | undefined {
   if (outcome.kind === 'rejected') {
     return outcome.reason === 'future'
       ? "Others cannot see this: fix this device's clock and try again."
       : 'Others cannot see this. Please try again.'
   }
   if (outcome.kind === 'not-counted') {
-    if (outcome.reason === 'taken') return 'Someone else got there first, so yours does not count. You can take it back.'
-    if (outcome.reason === 'currency') return 'Your amount is in another currency, so it does not count.'
-    return 'This wish is no longer on the list, so it does not count.'
+    if (outcome.reason === 'taken') {
+      return title ? `Someone else got ${title} first, so yours does not count.` : 'Someone else got there first, so yours does not count. You can take it back.'
+    }
+    if (outcome.reason === 'currency') return title ? `Your amount for ${title} is in another currency, so it does not count.` : 'Your amount is in another currency, so it does not count.'
+    return title ? `${title} is no longer on the list, so yours does not count.` : 'This wish is no longer on the list, so it does not count.'
   }
   return undefined
 }
@@ -69,9 +76,9 @@ export function outcomeProblem(outcome: ClaimOutcome): string | undefined {
  * `success`. Whether it was sent is said separately (`NOT_SENT_NOTE`, `SENT_NOTE`), so a late
  * answer from the sync servers never takes back what the giver was told.
  */
-export function claimResultMessage(results: readonly ClaimActionResult[], success: string): string {
+export function claimResultMessage(results: readonly ClaimActionResult[], success: string, title?: string): string {
   for (const { outcome } of results) {
-    const problem = outcomeProblem(outcome)
+    const problem = outcomeProblem(outcome, title)
     if (problem) return problem
   }
   return success

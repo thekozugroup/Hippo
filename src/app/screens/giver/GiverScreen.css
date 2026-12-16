@@ -157,6 +157,11 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* Nothing to read (the pill says whose gift it is): the actions start at the card's edge on
+   their own line, whether there is one of them or three. */
+.giver-line__text--none {
+  flex: 0 0 100%;
+}
 /* A gift of mine that has not reached the sync servers: said under its line, quietly. */
 .giver-line__pending {
   display: block;
@@ -271,6 +276,17 @@
   .giver-sending__line {
     border: 1px solid CanvasText;
   }
+}
+/* The page keeps room for the line (SendingNote sets its height): the end of the page scrolls
+   clear of it, and a control that takes focus is brought into view above it (WCAG 2.4.11). The
+   room is added at the very end of the page, so nothing above it moves. */
+html[data-waiting] {
+  scroll-padding-block-end: calc(var(--waiting-room, 3.5rem) + 2 * var(--sp-4) + var(--inset-bottom));
+}
+html[data-waiting] .screen__sheet::after {
+  content: '';
+  display: block;
+  height: var(--waiting-room, 3.5rem);
 }
 
 /* Footer: one fact and one quiet action. */

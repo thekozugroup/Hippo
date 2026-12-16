@@ -32,12 +32,15 @@ async function setup(options: GiverSessionOptions) {
   return { device, session, itemId: session.getSnapshot().items[0]!.item.id }
 }
 
-/** The relays refuse my claims until `back()` is called (the session stays live). */
-function relaysDown(device: TestDevice) {
+/** The relays refuse my claims until `back()` is called (the session stays live); each refusal takes `slowMs`. */
+function relaysDown(device: TestDevice, slowMs = 0) {
   const original = device.transport.publish.bind(device.transport)
   let down = true
   const publish = vi.spyOn(device.transport, 'publish').mockImplementation(async (event: NostrEvent) => {
-    if (down) return { ok: false, relays: [{ relay: 'r', ok: false, message: 'down' }] }
+    if (down) {
+      if (slowMs > 0) await new Promise((r) => setTimeout(r, slowMs))
+      return { ok: false, relays: [{ relay: 'r', ok: false, message: 'down' }] }
+    }
     return original(event)
   })
   return {
@@ -84,6 +87,17 @@ describe('GiverListSession: retrying unsent claims', () => {
     // Retries after 30 ms, then every 60 ms: about ten in 600 ms. Doubling without a limit would give four.
     await new Promise((r) => setTimeout(r, 600))
     expect(publish.mock.calls.length).toBeGreaterThanOrEqual(7)
+  })
+
+  it('counts the wait from when the attempt before began: slow failures do not stretch the pace', async () => {
+    // Every send takes 250 ms to fail, and the wait is 250 ms.
+    const { device, session, itemId } = await setup({ retryMs: 250, firstRetryMs: 250 })
+    const { publish } = relaysDown(device, 250)
+    await session.claim(itemId, 1)
+    // After the first send (250 ms) and the first wait (250 ms), an attempt begins every 250 ms:
+    // six sends in 1600 ms. Waiting 250 ms after each failure would give four.
+    await new Promise((r) => setTimeout(r, 1350))
+    expect(publish.mock.calls.length).toBeGreaterThanOrEqual(5)
   })
 
   it('sends what waits at once when the browser is back online', async () => {

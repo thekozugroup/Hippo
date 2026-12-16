@@ -14,16 +14,39 @@ export interface GiverItemCardProps {
 }
 
 /**
- * One of my gifts on a wish: a plain line with its quiet actions, never a box. `text` is null
- * when the status pill already says the same thing.
+ * How long a gift made a moment ago may be on its way before its line says "Not sent yet". A send
+ * is usually answered sooner, and then nothing is shown: no words that flash, and no card that
+ * grows by a line and shrinks again. A gift that was already waiting when the card appeared, and
+ * any gift while the browser is offline, says so at once.
  */
-export function MyGiftLine({ text, pending, entering, children }: { text: string | null; pending?: boolean; entering?: boolean; children: ReactNode }) {
+const NOT_SENT_AFTER_MS = 400
+
+function useNotSent(pending: boolean, fresh: boolean): boolean {
+  const [late, setLate] = useState(pending && !fresh)
+  // Sent: the next change to this gift gets the same moment to go out.
+  if (!pending && late) setLate(false)
+  useEffect(() => {
+    if (!pending || late) return
+    const t = setTimeout(() => setLate(true), NOT_SENT_AFTER_MS)
+    return () => clearTimeout(t)
+  }, [pending, late])
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+  return pending && (late || offline)
+}
+
+/**
+ * One of my gifts on a wish: a plain line with its quiet actions, never a box. `text` is null
+ * when the status pill already says the same thing. `entering`: the gift was made while this card
+ * was on screen.
+ */
+export function MyGiftLine({ text, pending = false, entering = false, children }: { text: string | null; pending?: boolean; entering?: boolean; children: ReactNode }) {
+  const notSent = useNotSent(pending, entering)
   return (
     <li className={entering ? 'giver-line giver-line--mine motion-enter' : 'giver-line giver-line--mine'}>
-      <span className="giver-line__text">
+      <span className={text === null && !notSent ? 'giver-line__text giver-line__text--none' : 'giver-line__text'}>
         {text ?? <span className="sr-only">Your gift</span>}
         {/* The same words in the same place for every gift that waits, with or without a line of its own. */}
-        {pending ? <span className="giver-line__pending">Not sent yet</span> : null}
+        {notSent ? <span className="giver-line__pending">Not sent yet</span> : null}
       </span>
       <span className="giver-line__actions">{children}</span>
     </li>
@@ -133,7 +156,7 @@ export function GiverItemCard({ view, pendingClaimIds, onRequest, onMarkPurchase
       {myConflict ? (
         <p className="giver-item__warn" role="note">
           <TriangleAlert aria-hidden="true" size={18} />
-          <span>Someone else marked this first, so yours does not count. Take it back and choose another.</span>
+          <span>Someone else got this first, so yours does not count.</span>
         </p>
       ) : null}
 
@@ -142,7 +165,8 @@ export function GiverItemCard({ view, pendingClaimIds, onRequest, onMarkPurchase
           {myRows.map((row) => (
             <MyGiftLine
               key={row.claimId}
-              text={rowNeedsText(row, item, state) ? `${describeRow(row, item.quantity)}${row.conflict ? ' (not counted)' : ''}` : null}
+              // A gift that does not count is said once, by the line above; here it only keeps "Take back".
+              text={!row.conflict && rowNeedsText(row, item, state) ? describeRow(row, item.quantity) : null}
               pending={pendingClaimIds.includes(row.claimId)}
               entering={!initial.mine.has(row.claimId)}
             >
@@ -152,7 +176,8 @@ export function GiverItemCard({ view, pendingClaimIds, onRequest, onMarkPurchase
                   {row.kind === 'pledge' ? (row.status === 'purchased' ? 'Not paid yet' : 'Mark paid') : row.status === 'purchased' ? 'Not bought yet' : 'Mark bought'}
                 </Button>
               ) : null}
-              {!row.conflict ? (
+              {/* A gift for a wish wanted once has nothing to change (one of one): "Take back" undoes it. */}
+              {!row.conflict && (row.kind === 'pledge' || item.quantity > 1 || row.quantity > 1) ? (
                 <Button variant="ghost" size="md" aria-describedby={titleId} onClick={() => onRequest({ mode: 'edit', view, row })}>
                   Change
                 </Button>

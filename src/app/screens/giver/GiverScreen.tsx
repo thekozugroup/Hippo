@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { CalendarPlus, CloudOff, Copy, LockKeyhole, RefreshCw, Share2, UserRound, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { useLocation } from 'wouter'
-import { BottomSheet, Button, Chip, EmptyState, IconButton, IconSwap, LabelSwap, LinkButton, SectionHeader, Skeleton, StatusPill, SuccessCheck, TwoTone } from '../../../ui/index.ts'
+import { BottomSheet, Button, Chip, EmptyState, IconButton, IconSwap, LabelSwap, LinkButton, SectionHeader, Skeleton, StatusPill, SuccessCheck, TwoTone, useListMotion } from '../../../ui/index.ts'
 import {
   buildGuestShareLink,
   extractSharePayload,
@@ -100,8 +100,14 @@ const LATE_SEND_MS = 2000
  * which, "Not sent yet"). It is one polite live region that stays in place, so it is announced
  * when it appears, once, and not for every gift. It floats above the bottom edge of the window
  * (outside the page, so nothing on the page moves when it comes or goes), under the toast.
+ *
+ * The page keeps room for it: its height goes to the root as `--waiting-room` with `data-waiting`
+ * (GiverScreen.css), so the last control scrolls clear of it and a control that takes focus is
+ * never brought into view under it. Room once given stays for as long as the list is open, so
+ * nothing moves when the line goes either.
  */
 export function SendingNote({ waiting }: { waiting: boolean }) {
+  const line = useRef<HTMLSpanElement>(null)
   const browserOnline = useBrowserOnline()
   const [late, setLate] = useState(false)
   if (!waiting && late) setLate(false)
@@ -119,10 +125,34 @@ export function SendingNote({ waiting }: { waiting: boolean }) {
     const t = setTimeout(() => setOnline(true), LATE_SEND_MS)
     return () => clearTimeout(t)
   }, [browserOnline, online])
+  // Offline nothing is on its way, so there is no quick send to wait out: the line is there at once.
+  const shown = waiting && (late || !online)
+  useLayoutEffect(() => {
+    const el = line.current
+    if (!shown || !el) return
+    const root = document.documentElement
+    const measure = () => {
+      const now = Number.parseFloat(root.style.getPropertyValue('--waiting-room')) || 0
+      root.style.setProperty('--waiting-room', `${Math.max(now, Math.ceil(el.getBoundingClientRect().height))}px`)
+      root.dataset.waiting = ''
+    }
+    measure()
+    if (typeof ResizeObserver !== 'function') return
+    const watch = new ResizeObserver(measure)
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [shown])
+  useEffect(
+    () => () => {
+      document.documentElement.style.removeProperty('--waiting-room')
+      delete document.documentElement.dataset.waiting
+    },
+    [],
+  )
   return createPortal(
     <p className="giver-sending" role="status">
-      {waiting && late ? (
-        <span className="giver-sending__line motion-enter">
+      {shown ? (
+        <span ref={line} className="giver-sending__line motion-enter">
           <CloudOff aria-hidden="true" size={16} />
           <span>{online ? 'Your gifts are not sent yet. Hippo keeps trying.' : 'You are offline. Your gifts are sent when you are back online.'}</span>
         </span>
@@ -395,6 +425,10 @@ function GiverList({
   const [cardsView, setCardsView] = useState(view)
   if (!request && cardsView !== view) setCardsView(view)
   const cards = request ? cardsView : view
+  // A card that grows by a line (a gift of mine, with its actions) moves everything under it: the
+  // cards below and the rest of the page glide to their new place and do not jump.
+  const cardList = useRef<HTMLDivElement>(null)
+  useListMotion(cardList, true, { enter: false, tail: true })
   const meta = view.meta
   // A list inside a shared wishlist, opened from its link: only its wishes, under its name, date
   // and message. An id the wishlist does not carry (taken off it, or with no wish) shows a short
@@ -545,7 +579,7 @@ function GiverList({
           {visible(view.items).length === 0 ? (
             <p className="app-note">Nothing on this list yet. Check back later.</p>
           ) : (
-            <div className="giver-items motion-reveal">
+            <div ref={cardList} className="giver-items motion-reveal">
               {visible(cards.items).map((v) => (
                 <GiverItemCard
                   key={v.item.id}

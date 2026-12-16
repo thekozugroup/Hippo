@@ -3,6 +3,7 @@
 // message is only added when it says something new, and never takes back what was said:
 //   online:  "You are getting Wool socks."
 //   offline: "You are getting Wool socks. Saved on this device and sent when you are back online."
+//            (said to screen readers; on screen the card and the waiting line say it)
 // A gift that could not be sent says so where it is (its card, and the screen's line for gifts
 // that are still waiting), so no message repeats it; once every such gift has gone out, "Sent." once.
 
@@ -62,14 +63,17 @@ export function useSentWatch(session: GiverListSession): SentWatch {
 export interface ClaimFeedbackOptions {
   /** What is true once the action counts: "You are getting Wool socks." */
   ok: string
+  /** The wish the action is about, when it is about one: a problem then names it. */
+  title?: string
   /** The first message when the browser is offline; by default `ok` and that it is sent later. */
   offline?: string
   /** Said when an error comes after the first message, if there is something true to say (else nothing). */
   afterError?: string
   /**
    * Shows the first message; the caller closes its sheet or ends its busy state here. `counted`:
-   * other devices count it. `plain`: the message is the success and nothing else, so a caller
-   * whose card already shows the result only says it to screen readers.
+   * other devices count it. `plain`: the message is the success and nothing else (or the success
+   * saved while offline, which the card and the screen's waiting line say too), so a caller whose
+   * card already shows the result only says it to screen readers.
    */
   first: (message: string, counted: boolean, plain: boolean) => void
   /** Every later message. */
@@ -92,27 +96,29 @@ export interface ClaimFeedback {
 
 const browserOnline = () => typeof navigator === 'undefined' || navigator.onLine !== false
 
-export function claimFeedback({ ok, offline, afterError, first, notify, sent, online = browserOnline }: ClaimFeedbackOptions): ClaimFeedback {
+export function claimFeedback({ ok, title, offline, afterError, first, notify, sent, online = browserOnline }: ClaimFeedbackOptions): ClaimFeedback {
   // What the giver was told the action means (the success or a problem), and whether they were told it is not sent yet.
   let told: string | null = null
   let unsent = false
   // Whether the sent watch holds this action's gifts (it then says "Sent." when they go out).
   let watching = false
   const ids: string[] = []
-  const say = (message: string, meaning: string, counted: boolean) => {
+  const say = (message: string, meaning: string, counted: boolean, plain = message === ok) => {
     told = meaning
-    first(message, counted, message === ok)
+    first(message, counted, plain)
   }
   return {
     local: ({ claim, outcome }) => {
       if (told !== null) return
       ids.push(claim.id)
-      const problem = outcomeProblem(outcome)
+      const problem = outcomeProblem(outcome, title)
       if (problem) say(problem, problem, false)
       else if (!online()) {
         unsent = true
         watching = sent.watch([claim.id])
-        say(offline ?? offlineSavedMessage(ok), ok, false)
+        // Saved while offline with nothing else to say: the gift's card ("Not sent yet") and the
+        // screen's line for gifts that wait say the same, so this too is plain.
+        say(offline ?? offlineSavedMessage(ok), ok, false, offline === undefined)
       } else say(ok, ok, outcome.kind === 'counted')
     },
     saved: () => {
@@ -120,7 +126,7 @@ export function claimFeedback({ ok, offline, afterError, first, notify, sent, on
     },
     finish: (results) => {
       for (const r of results) if (!ids.includes(r.claim.id)) ids.push(r.claim.id)
-      const meaning = claimResultMessage(results, ok)
+      const meaning = claimResultMessage(results, ok, title)
       const sentAll = results.every((r) => r.result.ok)
       if (told === null) {
         // Nothing was said yet (no local judgement came): say it all at once.

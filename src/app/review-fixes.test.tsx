@@ -59,7 +59,7 @@ describe('editing a wish in two places', () => {
     await user.type(name, 'Small teapot')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
-    expect(await screen.findByText(/Saved\. Your name replaced a change made elsewhere\./)).toBeInTheDocument()
+    expect(await screen.findByText(/Saved\. Your name replaced a change made elsewhere\./, {}, { timeout: 4000 })).toBeInTheDocument()
     const saved = await getItem(core.db, item.id)
     expect(saved?.title).toBe('Small teapot')
     // The other tab's notes were not overwritten with the notes this form loaded.

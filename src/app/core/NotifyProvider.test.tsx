@@ -12,7 +12,7 @@ function Grab({ onReady }: { onReady: (notify: Notify) => void }) {
 describe('NotifyProvider', () => {
   afterEach(() => vi.useRealTimers())
 
-  it('a newer message replaces the one showing; a low-priority one waits until the toast is free', () => {
+  it('a newer message replaces the one showing, and the toast empties when it has had its time', () => {
     vi.useFakeTimers()
     let notify: Notify = () => undefined
     render(
@@ -22,18 +22,11 @@ describe('NotifyProvider', () => {
     )
     act(() => notify('Imported 3 wishes.'))
     expect(screen.getByRole('status')).toHaveTextContent('Imported 3 wishes.')
-    act(() => notify('Hippo is ready to work offline.', { whenFree: true }))
-    expect(screen.getByRole('status')).toHaveTextContent('Imported 3 wishes.')
-    act(() => vi.advanceTimersByTime(8000))
-    expect(screen.getByRole('status')).toHaveTextContent('Hippo is ready to work offline.')
     act(() => notify('Link copied.'))
     expect(screen.getByRole('status')).toHaveTextContent('Link copied.')
     act(() => vi.advanceTimersByTime(8000))
     act(() => vi.advanceTimersByTime(1000))
     expect(screen.getByRole('status')).toHaveTextContent('')
-    // With nothing showing, it shows at once.
-    act(() => notify('Hippo is ready to work offline.', { whenFree: true }))
-    expect(screen.getByRole('status')).toHaveTextContent('Hippo is ready to work offline.')
   })
 
   it('a quiet message is said in its own live region and never shown in the toast', () => {
