@@ -104,6 +104,18 @@ function lineShare(el: HTMLElement): number {
   return size > 0 && height > 0 ? height / size : 0
 }
 
+/** How wide an element's text is for its letter height: the width of what it holds over its font size. Zero: not known. */
+function textShare(el: HTMLElement): number {
+  const size = parseFloat(getComputedStyle(el).fontSize)
+  const range = document.createRange()
+  range.selectNodeContents(el)
+  const width = typeof range.getBoundingClientRect === 'function' ? range.getBoundingClientRect().width : 0
+  return size > 0 && width > 0 ? width / size : 0
+}
+
+/** The most the row's letters are widened or narrowed to lie on the title's (`--object-old-stretch`). */
+const STRETCH_MOST = 0.1
+
 /**
  * The share of the move's time after which the name's middle has left the sheet (its edge is at
  * `edge`) on the way from `from` to `to`, read off the move's own curve (`--ease-move`). Until
@@ -211,6 +223,7 @@ function commit(): void {
 /** No transition is on its way any more: the direction it was styled by goes too. */
 function clearDirection(): void {
   document.documentElement.style.removeProperty('--object-old-scale')
+  document.documentElement.style.removeProperty('--object-old-stretch')
   document.documentElement.style.removeProperty('--object-clear')
   delete document.documentElement.dataset.navObject
   delete document.documentElement.dataset.navDir
@@ -254,8 +267,10 @@ function render(shownBefore: string, to: string, dir: NavDirection): void {
   let objectTo: HTMLElement | null = null
   // Measured while the row is still on screen, for the size of its image (below).
   const fromShare = objectFrom ? lineShare(objectFrom) : 0
+  const fromText = objectFrom ? textShare(objectFrom) : 0
   const fromBox = objectFrom?.getBoundingClientRect()
   root.style.removeProperty('--object-old-scale')
+  root.style.removeProperty('--object-old-stretch')
   root.style.removeProperty('--object-clear')
   if (objectFrom) giveName(objectFrom)
 
@@ -279,6 +294,12 @@ function render(shownBefore: string, to: string, dir: NavDirection): void {
         // the title's, so its image is enlarged by that ratio and the letters match (motion.css).
         const toShare = lineShare(title)
         if (fromShare > 0 && toShare > 0) root.style.setProperty('--object-old-scale', String(Math.round((fromShare / toShare) * 1000) / 1000))
+        // The same letters at one height are not one width in the two places (the title is
+        // heavier and set tighter): the row's image is widened or narrowed by that little, so
+        // the two names lie on each other to the last letter while they cross-fade. A name that
+        // wraps differently in the two places differs by more, and is left alone.
+        const stretch = fromText > 0 ? textShare(title) / fromText : 0
+        if (stretch > 0 && Math.abs(stretch - 1) <= STRETCH_MOST) root.style.setProperty('--object-old-stretch', String(Math.round(stretch * 1000) / 1000))
         // How long the name is over the sheet depends on how far down its row was and how tall
         // the hero is (a wide window's is short): the letters change, and the page comes, once
         // it has left the sheet. Never before the first 30% of the move, and in time to finish.

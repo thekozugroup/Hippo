@@ -1,7 +1,7 @@
 // The install guidance in a sheet, opened from the Home "Get set up" checklist.
 // Loaded on first use.
 
-import { BottomSheet } from '../../ui/index.ts'
+import { BottomSheet } from '../../ui/components/BottomSheet.tsx'
 import { installTaskName, moveWishesNote, whyInstall, type InstallGuide as Guide } from './guide.ts'
 import { InstallGuide } from './InstallGuide.tsx'
 

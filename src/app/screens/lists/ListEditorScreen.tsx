@@ -1,28 +1,17 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { CloudOff, Copy, Link2Off, ListPlus, RefreshCw, Send, Share2, Trash2, X } from 'lucide-react'
 import { useLocation } from 'wouter'
+import { useLiveQuery } from 'dexie-react-hooks'
 import { rememberedTitle } from '../../layout/motionLocation.ts'
-import {
-  BottomSheet,
-  Button,
-  Checkbox,
-  Chip,
-  EmptyState,
-  IconButton,
-  IconSwap,
-  LabelSwap,
-  LinkButton,
-  SectionHeader,
-  Skeleton,
-  SuccessCheck,
-  Switch,
-  TextArea,
-  TextField,
-  TwoTone,
-  cx,
-  lastInput,
-} from '../../../ui/index.ts'
+import { Button, Chip, EmptyState, IconButton, LinkButton, SectionHeader, Skeleton, SuccessCheck, TextField, TwoTone, cx } from '../../../ui/index.ts'
+import { BottomSheet } from '../../../ui/components/BottomSheet.tsx'
+import { IconSwap } from '../../../ui/components/IconSwap.tsx'
+import { LabelSwap } from '../../../ui/components/LabelSwap.tsx'
+import { Switch } from '../../../ui/components/Switch.tsx'
+import { TextArea } from '../../../ui/components/TextArea.tsx'
+import { Checkbox } from '../../../ui/components/Checkbox.tsx'
 import { SegmentedControl } from '../../../ui/components/SegmentedControl.tsx'
+import { focusReplacement } from '../../../ui/focusReplacement.ts'
 import { useFollowMotion } from '../../../ui/followMotion.ts'
 import {
   addWishToList,
@@ -35,6 +24,7 @@ import {
   isHippoError,
   isMainList,
   LIMITS,
+  oldLinkStaysOn,
   publishList,
   removeWishFromList,
   repairOwnerList,
@@ -381,24 +371,10 @@ function useFocusAfterShare(area: RefObject<HTMLElement | null>, busy: string | 
   useEffect(() => {
     if (!armed.current || busy !== null || !published) return
     const id = window.requestAnimationFrame(() => {
-      const active = document.activeElement
-      // The heading holds focus only when the app parked it there (it is not in the Tab order),
-      // as it does when the pressed share button goes away: still free to move.
-      const free =
-        !active || active === document.body || active.tagName === 'H1' || active.hasAttribute('data-share-retry') || active.hasAttribute('data-share-copy')
-      if (!free) {
-        armed.current = false
-        return
-      }
+      // Focus on "Try again" or on the link's "Copy" was put there by this hook: it may move on.
       const target = area.current?.querySelector<HTMLElement>(pending ? '[data-share-retry]' : '[data-share-copy]')
-      // Focus never moves the page by itself (the link's box is unfolding where the button was).
-      // For someone using the keyboard, a target outside the window is brought in the shortest way.
-      target?.focus({ preventScroll: true })
-      if (target && lastInput() !== 'pointer') {
-        const box = target.getBoundingClientRect()
-        if (box.top < 0 || box.bottom > window.innerHeight) target.scrollIntoView({ block: 'nearest' })
-      }
-      if (!pending) armed.current = false
+      const free = focusReplacement(target, (el) => el.hasAttribute('data-share-retry') || el.hasAttribute('data-share-copy'))
+      if (!free || !pending) armed.current = false
     })
     return () => window.cancelAnimationFrame(id)
   }, [area, busy, published, pending])
@@ -428,14 +404,7 @@ function useFocusOnReplaced(area: RefObject<HTMLElement | null>, gone: boolean, 
         if (performance.now() < until) id = window.requestAnimationFrame(tick)
         return
       }
-      const active = document.activeElement
-      if (active && active !== document.body && active.tagName !== 'H1' && active.isConnected) return
-      const target = area.current?.querySelector<HTMLElement>(selector)
-      target?.focus({ preventScroll: true })
-      if (target && lastInput() !== 'pointer') {
-        const box = target.getBoundingClientRect()
-        if (box.top < 0 || box.bottom > window.innerHeight) target.scrollIntoView({ block: 'nearest' })
-      }
+      focusReplacement(area.current?.querySelector<HTMLElement>(selector))
     }
     id = window.requestAnimationFrame(tick)
     return () => window.cancelAnimationFrame(id)
@@ -470,6 +439,7 @@ type GuideFor = 'own' | 'wishlist' | null
 function useEditorActions(list: SharedList, ensure?: () => Promise<SharedList>) {
   const core = useCore()
   const notify = useNotify()
+  // The action on a link that is under way (or deleting the list), by its label.
   const [busy, setBusy] = useState<string | null>(null)
   const [summary, setSummaryState] = useState<SyncSummary | null>(null)
   const [feedbackKind, setFeedbackKind] = useState<FeedbackKind>('sent')
@@ -496,43 +466,63 @@ function useEditorActions(list: SharedList, ensure?: () => Promise<SharedList>) 
     setAbout(part)
   }
 
-  // Each action's turn. A change to the list ('update') does not keep a link's action from
-  // starting, so two can be under way: the page is busy with the one that began last.
-  const turn = useRef(0)
-  /** `fn` is told whether its action is still the last one begun: only that one's result is shown. */
-  const run = async (label: string, fn: (latest: () => boolean) => Promise<void>, part: LinkPart | null = null) => {
-    if (busy !== null && busy !== 'update') {
-      // One send of a link at a time. Only the pressed button is busy, so a press on another
-      // one meanwhile is answered in words.
+  const failed = (e: unknown) => {
+    const capped = isHippoError(e, 'too-many-added') ? `You can add up to ${LIMITS.ruleIds} wishes by hand.` : isHippoError(e, 'too-many-left-out') ? `You can leave out up to ${LIMITS.ruleIds} wishes.` : null
+    say(capped ?? 'Something went wrong. Your change is saved here; try again soon.')
+  }
+
+  // The sends of a link so far, and whether one is under way now.
+  const sends = useRef({ turn: 0, running: false })
+  /** An action on a link (share, try again, stop, a new link) or deleting the list: one at a time. */
+  const run = async (label: string, fn: () => Promise<void>, part: LinkPart | null = null) => {
+    if (sends.current.running) {
+      // Only the pressed button is busy, so a press on another link's button meanwhile is
+      // answered in words.
       notify('Still sending. Try again in a moment.')
       return
     }
-    const mine = ++turn.current
-    const latest = () => turn.current === mine
+    sends.current = { turn: sends.current.turn + 1, running: true }
     setBusy(label)
-    if (label !== 'update') {
-      // A new send of a link, or its end: what the last one said is over, also if this one never
-      // answers. The page does not go on saying "Sent." of a link that is being replaced, and a
-      // toast about the last one goes too.
-      setLinkSent(null)
-      setSummaryState(null)
-      setAbout(part)
-      notify('', { quiet: true, replace: true })
-    }
+    // A new send of a link, or its end: what the last one said is over, also if this one never
+    // answers. The page does not go on saying "Sent." of a link that is being replaced, and a
+    // toast about the last one goes too.
+    setLinkSent(null)
+    setSummaryState(null)
+    setAbout(part)
+    notify('', { quiet: true, replace: true })
     try {
-      await fn(latest)
+      await fn()
     } catch (e) {
-      const capped = isHippoError(e, 'too-many-added') ? `You can add up to ${LIMITS.ruleIds} wishes by hand.` : isHippoError(e, 'too-many-left-out') ? `You can leave out up to ${LIMITS.ruleIds} wishes.` : null
-      say(capped ?? 'Something went wrong. Your change is saved here; try again soon.')
+      failed(e)
     } finally {
-      // An action that began after this one is still under way: its button stays busy, and what
-      // is said of its send goes on.
-      if (latest()) setBusy(null)
+      sends.current.running = false
+      setBusy(null)
+    }
+  }
+
+  // Changes to the list under way (a switch, a wish taken off, details saved).
+  const [updates, setUpdates] = useState(0)
+  /**
+   * A change to the list. It never waits for a link's send and never holds one up: each has its
+   * own busy state. `fn` is told whether its result may be shown: not when a link's send was
+   * under way at any time during the change, because what is said of that send, and its
+   * result, stay. (The change's own words are said either way.)
+   */
+  const update = async (fn: (shown: () => boolean) => Promise<void>) => {
+    const { turn, running } = sends.current
+    const shown = () => !running && sends.current.turn === turn
+    setUpdates((n) => n + 1)
+    try {
+      await fn(shown)
+    } catch (e) {
+      failed(e)
+    } finally {
+      setUpdates((n) => n - 1)
     }
   }
 
   const change = (patch: SharedListPatch, message?: string) =>
-    run('update', async (latest) => {
+    update(async (shown) => {
       const id = ensure ? (await ensure()).id : list.id
       await updateSharedList(core, id, patch)
       const reports = await syncAfterChange(core, id)
@@ -540,8 +530,7 @@ function useEditorActions(list: SharedList, ensure?: () => Promise<SharedList>) 
         if (message) say(message)
         return
       }
-      // Not over what a link's action, begun meanwhile, is saying or about to say.
-      if (latest()) setSummary(summariseSync(reports))
+      if (shown()) setSummary(summariseSync(reports))
       const ok = reports.every((r) => r.ok)
       if (!ok) nudgeSyncRetry()
       say(!ok ? `${message ?? 'Saved.'} Friends see the change once you are online.` : message ? `${message} Friends will see the update.` : 'Updated for friends.')
@@ -549,11 +538,11 @@ function useEditorActions(list: SharedList, ensure?: () => Promise<SharedList>) 
 
   /** Puts a wish on the list or takes it off (picks, or added and left out for a list with a rule). */
   const setWish = (item: Item, on: boolean) =>
-    run('update', async (latest) => {
+    update(async (shown) => {
       const id = ensure ? (await ensure()).id : list.id
       await (on ? addWishToList(core, id, item.id) : removeWishFromList(core, id, item.id))
       const reports = await syncAfterChange(core, id)
-      if (reports.length > 0 && latest()) setSummary(summariseSync(reports))
+      if (reports.length > 0 && shown()) setSummary(summariseSync(reports))
       if (reports.some((r) => !r.ok)) nudgeSyncRetry()
       // The wish's own control shows the change; the words are for screen readers.
       if (isMainList(list)) notify(on ? `${item.title} is back on your wishlist.` : `${item.title} left out of your wishlist.`, { quiet: true })
@@ -599,9 +588,10 @@ function useEditorActions(list: SharedList, ensure?: () => Promise<SharedList>) 
         const result = summariseSync([r])
         setLinkSent({ id: r.listId, ok: r.ok })
         if (!r.ok) {
-          // The page goes on saying "Not shared yet"; the press is answered here.
+          // The page goes on saying "Not shared yet" (or that the new link is not sent); the
+          // press is answered here.
           nudgeSyncRetry()
-          say('Still not shared. Hippo keeps trying.')
+          say((await oldLinkStaysOn(core.db, target)) ? 'New link still not sent. Hippo keeps trying.' : 'Still not shared. Hippo keeps trying.')
         } else if (result.empty) {
           // Sent already: the link takes the warning's place, and there are no servers to list.
           say('Shared. Copy the link and send it.')
@@ -634,7 +624,7 @@ function useEditorActions(list: SharedList, ensure?: () => Promise<SharedList>) 
         setSummary(summariseSync([r.published, r.unpublishedOld]), 'rotated', partOf(list.id))
         setLinkSent({ id: r.published.listId, ok: r.published.ok })
         if (!r.published.ok || !r.unpublishedOld.ok) nudgeSyncRetry()
-        if (!r.published.ok) answeredAt(partOf(list.id), 'New link made. Not shared yet. Hippo keeps trying.')
+        if (!r.published.ok) answeredAt(partOf(list.id), 'New link not sent yet. Hippo keeps trying.')
         else if (r.unpublishedOld.ok) answeredAt(partOf(list.id), 'New link ready. The old link no longer works.')
         // The page says the new link is sent; that the old one still opens is said here.
         else say('New link ready. The old link stops working once Hippo reaches the sync servers.')
@@ -642,7 +632,7 @@ function useEditorActions(list: SharedList, ensure?: () => Promise<SharedList>) 
       partOf(list.id),
     )
 
-  return { busy, summary, feedbackKind, linkSent, about, answer, giveAnswer, run, change, setWish, sharedNotice, retry, unpublish, rotate }
+  return { busy, updating: updates > 0, summary, feedbackKind, linkSent, about, answer, giveAnswer, run, change, setWish, sharedNotice, retry, unpublish, rotate }
 }
 
 type Actions = ReturnType<typeof useEditorActions>
@@ -684,16 +674,27 @@ function linkTaken(list: SharedList, actions: Pick<Actions, 'linkSent'>): boolea
 }
 
 /**
- * The list is saved as shared before it has been sent. While that send is under way the page
- * stays as it was, with its button busy: "could not reach the sync servers" is only said once a
- * send has failed, never of one that is on its way, and what a share brings (the link, the
- * buttons to stop it) comes when it has ended. Returns the status to show.
+ * The list is saved as shared, or as stopped, before that has been sent. While the send is under
+ * way the page stays as it was, with its button busy: "has not heard back from the sync servers"
+ * is only said once a send has failed, never of one that is on its way; what a share brings (the
+ * link, the buttons to stop it) comes when it has ended; and "Share again" is not offered while
+ * "Stop sharing" is still being sent (a press on it would be refused). Returns the status to show.
  */
 function useShownStatus(list: SharedList, busy: string | null): SharedList['status'] {
   const [settled, setSettled] = useState(list.status)
-  if (busy !== 'publish' && settled !== list.status) setSettled(list.status)
-  return busy === 'publish' ? settled : list.status
+  const held = busy === 'publish' || busy === 'unpublish'
+  if (!held && settled !== list.status) setSettled(list.status)
+  return held ? settled : list.status
 }
+
+/** Whether the link a list had before "Make a new link" is still on (`oldLinkStaysOn`). */
+function useOldLinkOn(list: SharedList): boolean {
+  const { db } = useCore()
+  return useLiveQuery(() => oldLinkStaysOn(db, list.id), [db, list.id, list.linkPending]) === true
+}
+
+/** Said of a send that no server has answered: true of servers that are away and of slow ones. */
+const NOT_HEARD = 'Hippo has not heard back from the sync servers yet.'
 
 /** The state of one link: share it, it is waiting for a relay, the link itself, or stopped. */
 function LinkState({
@@ -729,7 +730,7 @@ function LinkState({
   const { busy } = actions
   const notify = useNotify()
   // A change is usually sent within a moment: the line is for a wait, not for every change.
-  const waiting = useHeld(list.syncPending === true && busy === null, SYNC_NOTE_MS)
+  const waiting = useHeld(list.syncPending === true && busy === null && !actions.updating, SYNC_NOTE_MS)
   const status = useShownStatus(list, busy)
   // The same for a link that waits for a server.
   const linkPending = linkWaits(list, actions)
@@ -744,11 +745,17 @@ function LinkState({
   useEffect(() => {
     const was = waited.current
     waited.current = linkPending
-    if (was && !linkPending && status === 'published' && busy !== 'rotate' && !taken) notify('Shared. Copy the link and send it.', { quiet: true })
+    // (Nor during one: "Try again" that finds the list sent meanwhile answers for itself.)
+    if (was && !linkPending && status === 'published' && busy === null && !taken) notify('Shared. Copy the link and send it.', { quiet: true })
   }, [linkPending, status, busy, taken, notify])
   useFocusOnReplaced(area, status === 'unpublished' && (busy === 'unpublish' || (mine && actions.feedbackKind === 'stopped')), '[data-share-start]')
   useFocusOnReplaced(area, linkPending && busy === null && mine && actions.feedbackKind === 'rotated', '[data-share-retry]')
   const said = <SendStatus list={list} actions={actions} mine={mine} part={part} />
+  // The warning that was there when the page opened is not revealed; one that comes later is.
+  const warned = !shared && status === 'published'
+  const [warnCame, setWarnCame] = useState(false)
+  if (!warned && !warnCame) setWarnCame(true)
+  const oldLinkOn = useOldLinkOn(list) && warned
   // A press made elsewhere on the page whose result is here: in the commit that shows it, is it
   // in view? (`answeredAt`.)
   const { answer, giveAnswer } = actions
@@ -771,7 +778,7 @@ function LinkState({
     return (
       <>
         <p className="app-note">{status === 'draft' ? draftNote : 'Sharing is stopped. People with the link see it is no longer shared.'}</p>
-        <Button variant="primary" fullWidth icon={<Send />} loading={busy === 'publish' && mine} onClick={onShare} data-share-start="">
+        <Button key="start" variant="primary" fullWidth icon={<Send />} loading={busy === 'publish' && mine} onClick={onShare} data-share-start="">
           {status === 'draft' ? shareLabel : 'Share again'}
         </Button>
         {said}
@@ -779,21 +786,23 @@ function LinkState({
     )
   }
   if (!shared) {
-    // "Not shared yet" is this link's result: no second banner says "not sent" beside it.
+    // "Not shared yet" is this link's result: no second banner says "not sent" beside it. It is
+    // one part, revealed as one when a press on this page brought it (a share or a new link that
+    // no server took), like the link's box.
     return (
-      <>
+      <div key="waits" className={cx('app-stack', warnCame && 'motion-unfold')}>
         <div className="app-banner app-banner--warn" data-link-result={part}>
           <CloudOff aria-hidden="true" />
           <div className="app-banner__body">
-            <p className="app-banner__title">Not shared yet</p>
-            <p>Hippo could not reach the sync servers. The link shows here once it works.</p>
+            <p className="app-banner__title">{oldLinkOn ? 'New link not sent yet' : 'Not shared yet'}</p>
+            <p>{oldLinkOn ? `${NOT_HEARD} Until it has, the old link stays on.` : `${NOT_HEARD} The link shows here once it has.`}</p>
           </div>
         </div>
         <Button variant="secondary" fullWidth icon={<RefreshCw />} loading={busy === 'retry' && mine} onClick={() => void actions.retry(list.id)} data-share-retry="">
           Try again
         </Button>
         <SendStatus list={list} actions={actions} mine={mine} part={part} warned />
-      </>
+      </div>
     )
   }
   return (
@@ -832,7 +841,7 @@ function sendStage(list: SharedList, actions: Actions, mine: boolean): 'none' | 
  */
 function SendStatus({ list, actions, mine, part, warned = false, together = false }: { list: SharedList; actions: Actions; mine: boolean; part?: LinkPart; warned?: boolean; together?: boolean }) {
   const { busy, summary, feedbackKind } = actions
-  const sending = mine && busy !== null && busy !== 'update' && busy !== 'delete'
+  const sending = mine && busy !== null && busy !== 'delete'
   const slow = useHeld(sending, SLOW_SEND_MS)
   if (!mine) return null
   if (busy === 'rotate' || slow) {
@@ -854,7 +863,7 @@ function SendStatus({ list, actions, mine, part, warned = false, together = fals
 function SyncStatus({ list, actions, sends = false }: { list: SharedList; actions: Actions; sends?: boolean }) {
   return (
     <>
-      {actions.busy === 'update' ? (
+      {actions.updating ? (
         <p className="app-note" role="status">
           Updating…
         </p>
@@ -955,19 +964,34 @@ function ConfirmSheets({
 
 /** Stop sharing and a new link, for a link that was shared. */
 function LinkManagement({ list, actions, setConfirm, entering = false }: { list: SharedList; actions: Actions; setConfirm: (c: Confirm) => void; entering?: boolean }) {
-  // As the link's own part shows it: the buttons come with the link, not while it is being sent.
+  // As the link's own part shows it: the buttons come with the link, not while it is being sent,
+  // and "Stop sharing" stays, busy, until the stop has been sent.
   const status = useShownStatus(list, actions.busy)
+  // "Stop sharing" comes back with "Share again": it is revealed, and "Make a new link" under it
+  // glides down to make room (what follows this part is moved by the part the link is in).
+  const own = useRef<HTMLDivElement>(null)
+  useFollowMotion(own, status, { tail: false })
+  const [came, setCame] = useState(false)
+  if (status !== 'published' && !came) setCame(true)
   // A link no server has yet has nothing to stop or replace: "Try again" is the one thing to do.
   if (status === 'draft' || linkWaits(list, actions)) return null
   return (
     // One part: brought by a share, it is revealed as one, in step with what follows it.
-    <div className={cx('app-stack', entering && 'motion-unfold')}>
+    <div ref={own} className={cx('app-stack', entering && 'motion-unfold')}>
       {status === 'published' ? (
-        <Button variant="secondary" fullWidth icon={<Link2Off />} onClick={() => setConfirm('unpublish')} loading={actions.busy === 'unpublish'}>
+        <Button
+          key="stop"
+          variant="secondary"
+          fullWidth
+          icon={<Link2Off />}
+          onClick={() => setConfirm('unpublish')}
+          loading={actions.busy === 'unpublish'}
+          className={came ? 'motion-unfold' : undefined}
+        >
           Stop sharing
         </Button>
       ) : null}
-      <Button variant="secondary" fullWidth icon={<RefreshCw />} onClick={() => setConfirm('rotate')} loading={actions.busy === 'rotate'}>
+      <Button key="new" variant="secondary" fullWidth icon={<RefreshCw />} onClick={() => setConfirm('rotate')} loading={actions.busy === 'rotate'}>
         Make a new link
       </Button>
     </div>
@@ -1360,7 +1384,7 @@ function ListEditor({ list }: { list: SharedList }) {
           Details
         </h2>
         <DetailsFields value={details} onChange={setDetails} errors={errors} />
-        <Button type="submit" variant="secondary" size="md" disabled={!dirty} loading={busy === 'update' && dirty}>
+        <Button type="submit" variant="secondary" size="md" disabled={!dirty} loading={actions.updating && dirty}>
           Save details
         </Button>
       </form>
@@ -1476,7 +1500,7 @@ function MainListEditor({ list, stored = true }: { list: SharedList; stored?: bo
           Message
         </h2>
         <MessageField value={message} onChange={setMessage} />
-        <Button type="submit" variant="secondary" size="md" disabled={message === messageBase} loading={busy === 'update' && message !== messageBase}>
+        <Button type="submit" variant="secondary" size="md" disabled={message === messageBase} loading={actions.updating && message !== messageBase}>
           Save message
         </Button>
       </form>

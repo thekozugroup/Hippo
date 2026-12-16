@@ -1,8 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { CalendarPlus, CloudOff, Copy, LockKeyhole, RefreshCw, Share2, UserRound, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { useLocation } from 'wouter'
-import { BottomSheet, Button, Chip, cx, durationToken, EmptyState, IconButton, IconSwap, LabelSwap, lastInput, LinkButton, SectionHeader, Skeleton, StatusPill, SuccessCheck, TwoTone, useListMotion } from '../../../ui/index.ts'
+import { Button, Chip, cx, durationToken, EmptyState, IconButton, lastInput, LinkButton, SectionHeader, Skeleton, StatusPill, SuccessCheck, TwoTone, useListMotion } from '../../../ui/index.ts'
+import { BottomSheet } from '../../../ui/components/BottomSheet.tsx'
+import { IconSwap } from '../../../ui/components/IconSwap.tsx'
+import { LabelSwap } from '../../../ui/components/LabelSwap.tsx'
 import {
   buildGuestShareLink,
   extractSharePayload,
@@ -35,7 +38,8 @@ import { useMarkPurchased } from './useMarkPurchased.ts'
 import { useClaimNow } from './useClaimNow.ts'
 import { useBrowserOnline } from './useNotSent.ts'
 import { Unfold } from '../../../ui/components/Unfold.tsx'
-import { useSending, type Sending } from './useSending.ts'
+import { useLineForBanner, useSending, type Sending } from './useSending.ts'
+import { useInWindow } from '../../lib/useInWindow.ts'
 import { myRow, takesBackAtOnce, useTakeBack } from './useTakeBack.ts'
 import { offersOpenInApp } from '../../pwa/open-in-app.ts'
 import { OpenInAppLink } from '../../pwa/OpenInAppLink.tsx'
@@ -44,9 +48,9 @@ import { useGiverPlace } from './place.ts'
 import { useEffectiveRole } from '../../owner/site-owner.ts'
 import './GiverScreen.css'
 
-function Banner({ icon, title, children }: { icon: ReactNode; title: string; children?: ReactNode }) {
+function Banner({ icon, title, children, ref }: { icon: ReactNode; title: string; children?: ReactNode; ref?: Ref<HTMLDivElement> }) {
   return (
-    <div className="app-banner" role="status">
+    <div className="app-banner" role="status" ref={ref}>
       {icon}
       <div className="app-banner__body">
         <p className="app-banner__title">{title}</p>
@@ -60,7 +64,7 @@ function Banner({ icon, title, children }: { icon: ReactNode; title: string; chi
  * No sync server answered. "Offline" only when the browser says so; otherwise the device is online
  * and the sync servers are not answering, which says nothing about whether the list exists.
  */
-function ConnectionBanner({ hasList, onRetry }: { hasList: boolean; onRetry: () => void }) {
+function ConnectionBanner({ hasList, onRetry, ref }: { hasList: boolean; onRetry: () => void; ref?: Ref<HTMLDivElement> }) {
   const online = useBrowserOnline()
   const title = online ? 'Hippo cannot reach its sync servers' : 'You are offline'
   const body = hasList
@@ -69,7 +73,7 @@ function ConnectionBanner({ hasList, onRetry }: { hasList: boolean; onRetry: () 
       ? 'So this list cannot open yet. Hippo keeps trying.'
       : 'Connect to the internet to open this list.'
   return (
-    <Banner icon={<CloudOff aria-hidden="true" />} title={title}>
+    <Banner icon={<CloudOff aria-hidden="true" />} title={title} ref={ref}>
       <p>{body}</p>
       <div>
         <Button variant="secondary" size="md" icon={<RefreshCw />} onClick={onRetry}>
@@ -488,6 +492,11 @@ function GiverList({
   const [confirmForget, setConfirmForget] = useState(false)
   const [forgetting, setForgetting] = useState(false)
   const { sent, said: sentSaid, notSent, banner: bannerSpoke } = sending
+  // The banner says the wait only where it can be read: scrolled out of the window, it leaves
+  // that to the line, which is always in view.
+  const [bannerRef, bannerSeen] = useInWindow()
+  const lineSays = useLineForBanner(bannerSpoke, view.status === 'offline', bannerSeen)
+  const waits = notSent.claimIds.length > 0
   const markPurchased = useMarkPurchased(session, sent)
   // The button pressed is gone once the gift is mine (or someone else's), so focus goes to the wish.
   const claimNow = useClaimNow(session, sent, focusItem)
@@ -626,14 +635,15 @@ function GiverList({
       {/* It comes and goes while the list is on the page: unfolded, so the cards glide and never
           jump under a finger. */}
       <Unfold open={view.status === 'offline'}>
-        <ConnectionBanner hasList={meta !== null} onRetry={() => session.retryNow()} />
+        <ConnectionBanner hasList={meta !== null} onRetry={() => session.retryNow()} ref={bannerRef} />
       </Unfold>
-      {/* While the sync servers are not reached at all, the banner above says it already; and for
-          the moment after, while the gifts go out (`useSending`). "Sent." ends that wait too. */}
+      {/* While the sync servers are not reached at all, the banner above says it already, where
+          it is in the window; and for the moment after, while the gifts go out (`useSending`).
+          "Sent." ends that wait too. */}
       {meta && view.status !== 'unpublished' ? (
         <SendingNote
-          waiting={!bannerSpoke && notSent.claimIds.length > 0}
-          elsewhere={bannerSpoke && notSent.claimIds.length > 0}
+          waiting={waits && (!bannerSpoke || lineSays)}
+          elsewhere={waits && bannerSpoke && !lineSays}
           offline={notSent.offline}
           sent={sentSaid.said}
           others={sentSaid.others}

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react'
-import { BottomSheet, Button, IconButton, TextField } from '../../ui/index.ts'
+import { Button, IconButton, TextField } from '../../ui/index.ts'
+import { BottomSheet } from '../../ui/components/BottomSheet.tsx'
 import {
   createCategory,
   deleteCategory,

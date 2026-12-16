@@ -13,6 +13,7 @@ import {
   createSharedList,
   getSharedList,
   hasPendingSync,
+  oldLinkStaysOn,
   publishList,
   retryPendingSync,
   rotateList,
@@ -204,6 +205,23 @@ describe('owner sync tracking', () => {
     await retryPendingSync(owner)
     expect((await getSharedList(owner.db, list.id))?.linkPending).toBeUndefined()
     expect(await hasPendingSync(owner.db)).toBe(false)
+  })
+
+  it('says the old link stays on for as long as the new link has not cut it off, and not for any other wait', async () => {
+    const { owner, list } = await setup()
+    expect(await oldLinkStaysOn(owner.db, list.id)).toBe(false)
+    owner.transport.offline = true
+    await rotateList(owner, list.id)
+    // No server has heard of the new link, or that the old one is over: friends still open the old one.
+    expect(await oldLinkStaysOn(owner.db, list.id)).toBe(true)
+    expect(await oldLinkStaysOn(owner.db, 'another-list')).toBe(false)
+    owner.transport.offline = false
+    await retryPendingSync(owner)
+    expect(await oldLinkStaysOn(owner.db, list.id)).toBe(false)
+    // A stop that waits is not an old link that stays on.
+    owner.transport.offline = true
+    await unpublishList(owner, list.id)
+    expect(await oldLinkStaysOn(owner.db, list.id)).toBe(false)
   })
 })
 

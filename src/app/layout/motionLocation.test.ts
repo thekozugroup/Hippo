@@ -182,6 +182,40 @@ describe('the list name that travels from its row to the page title', () => {
     expect(scale()).toBe('')
   })
 
+  it('tells the stylesheet how much wider the title\'s letters are than the row\'s at one height, only when that is a little', async () => {
+    const stretch = () => document.documentElement.style.getPropertyValue('--object-old-stretch')
+    // The width of an element's text is read with a range over what it holds.
+    const widths = new Map<Node, number>()
+    vi.spyOn(document, 'createRange').mockImplementation(() => {
+      let held: Node | null = null
+      return { selectNodeContents: (n: Node) => void (held = n), getBoundingClientRect: () => ({ width: (held && widths.get(held)) ?? 0 }) } as unknown as Range
+    })
+    const open = async (id: string, rowWidth: number, titleWidth: number) => {
+      await fromLists()
+      const s = stage([{ id, name: 'Birthday' }], 'Birthday')
+      s.rowTitle(0).style.fontSize = '17px'
+      s.title!.style.fontSize = '32px'
+      widths.set(s.rowTitle(0), rowWidth).set(s.title!, titleWidth)
+      s.tap(0)
+      navigate(`/list/${id}`)
+      expect(stretch()).toBe('')
+      await Promise.resolve()
+      await Promise.resolve()
+      const seen = stretch()
+      await settle()
+      await settle()
+      expect(stretch()).toBe('')
+      document.body.replaceChildren()
+      return seen
+    }
+    // Row: 68px of text at 17px (4 letter heights). Title: 121.6px at 32px (3.8): 5% narrower.
+    expect(await open('abc', 68, 121.6)).toBe('0.95')
+    // A name that wraps in one place and not in the other differs by far more: it is left alone.
+    expect(await open('abd', 68, 64)).toBe('')
+    // A width that cannot be read (no layout) leaves it alone too.
+    expect(await open('abe', 0, 121.6)).toBe('')
+  })
+
   it('tells the stylesheet when the name has left the sheet, from where its row was and where the sheet begins', async () => {
     await fromLists()
     const root = document.documentElement

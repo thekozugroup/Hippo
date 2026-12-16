@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bookmark, ChevronDown, Copy, Download, ExternalLink, Globe, RotateCcw, ShieldCheck, Tags, Upload } from 'lucide-react'
-import { Button, LinkButton, SectionHeader, Switch, TextArea, TextField } from '../../../ui/index.ts'
+import { Button, LinkButton, SectionHeader, TextField } from '../../../ui/index.ts'
+import { Switch } from '../../../ui/components/Switch.tsx'
+import { TextArea } from '../../../ui/components/TextArea.tsx'
 import { SegmentedControl } from '../../../ui/components/SegmentedControl.tsx'
 import {
   DEFAULT_RELAYS,

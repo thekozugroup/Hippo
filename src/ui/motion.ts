@@ -3,6 +3,7 @@
 // so CSS and script never drift apart.
 
 import { useLayoutEffect, useRef, type RefObject } from 'react'
+import { appScrolls } from './appScroll.ts'
 
 const cache = new Map<string, number>()
 
@@ -47,6 +48,50 @@ export function layoutTop(el: HTMLElement): number {
   let top = 0
   for (let node: Element | null = el; node instanceof HTMLElement; node = node.offsetParent) top += node.offsetTop
   return top
+}
+
+let anchoringBack = 0
+
+/**
+ * The app moves what a change of layout pushes by itself (the glides below, `holdView`), so the
+ * browser's own scroll anchoring is off for that one layout: left on, it moves the window for the
+ * same change, and what is in view jumps one way and then glides back. Call it before the places
+ * are read: reading them lays the page out, and that is when the browser moves the window.
+ */
+export function ownAnchoring(): void {
+  const root = document.documentElement
+  root.style.setProperty('overflow-anchor', 'none')
+  window.cancelAnimationFrame(anchoringBack)
+  anchoringBack = window.requestAnimationFrame(() => {
+    anchoringBack = window.requestAnimationFrame(browserAnchoring)
+  })
+}
+
+/** Gives the anchoring back at once: the layout that was read moved nothing. */
+function browserAnchoring(): void {
+  window.cancelAnimationFrame(anchoringBack)
+  document.documentElement.style.removeProperty('overflow-anchor')
+}
+
+/**
+ * A part that is wholly above the window changed its height (`by`: the room it gained). Nothing
+ * in view moves for it: the window goes with the page. Browsers that anchor the scroll do this
+ * by themselves and Safari does not; done here (after `ownAnchoring`), it is the same in all of
+ * them, and no glide is started for a change nobody sees.
+ */
+export function holdView(by: number): void {
+  appScrolls()
+  window.scrollBy({ top: by, behavior: 'instant' })
+  for (const told of viewHeld) told()
+}
+
+/** Told when `holdView` has moved the window (its scroll event comes a frame later). */
+const viewHeld = new Set<() => void>()
+
+/** Whether all of `el` is above the window. An element with no box (not laid out) is not. */
+export function aboveWindow(el: Element): boolean {
+  const box = el.getBoundingClientRect()
+  return box.height > 0 && box.bottom <= 0
 }
 
 /** Where a list's children are (and, with `tail`, what follows the list), from the list's own top. */
@@ -99,6 +144,12 @@ function pageHold() {
     if (seen < room - 0.5) set(seen)
   }
   window.addEventListener('scroll', onScroll, { passive: true })
+  // The window that went with a change above it (`holdView`) is where it should be: the page
+  // that is shorter for that change is not one to keep the length of, or to put the window back for.
+  const onHeld = () => {
+    scrolled = window.scrollY
+  }
+  viewHeld.add(onHeld)
   return {
     /** `keep`: the change is one to hold the page's length for (a part of the list changed height). */
     settle(keep: boolean) {
@@ -120,6 +171,7 @@ function pageHold() {
     },
     stop() {
       window.removeEventListener('scroll', onScroll)
+      viewHeld.delete(onHeld)
       set(0)
     },
   }
@@ -150,27 +202,52 @@ export function useListMotion(ref: RefObject<HTMLElement | null>, enabled = true
   useLayoutEffect(() => {
     const el = ref.current
     if (!el || !enabled) return
-    const { next, kids, after } = places(el, tail)
     const prev = last.current
+    if (prev) ownAnchoring()
+    const { next, kids, after } = places(el, tail)
     last.current = next
     // The same children as before, so what changed is a child's own height (a card's line), not
     // which children there are: a list that was swapped for a shorter one is shown from its end.
     if (tail) (hold.current ??= pageHold()).settle(prev !== null && kids.length === count.current && kids.every((k) => prev.has(k)))
     count.current = kids.length
-    if (!prev || motionOff()) return
+    if (!prev) return
+    // The first one that has moved, in the order of the page: what changed is before it. When
+    // that is above the window (a card far up that got a line), what is in view stays where it is.
+    const all = [...kids, ...after]
+    const moved = (k: HTMLElement) => Math.abs((prev.get(k) ?? Number.NaN) - (next.get(k) ?? Number.NaN)) > 0.5
+    const first = all.findIndex(moved)
+    if (first < 0) {
+      browserAnchoring()
+      if (!enter || kids.every((k) => prev.has(k))) return
+    }
+    let held = 0
+    const firstMoved = all[first]
+    const changed = first > 0 ? (all[first - 1] ?? null) : null
+    if (firstMoved && changed && aboveWindow(changed)) {
+      held = (next.get(firstMoved) ?? 0) - (prev.get(firstMoved) ?? 0)
+      holdView(held)
+    }
+    if (motionOff()) return
     const dur = durationToken('--dur-page', 280)
     const ease = easingToken('--ease-move', 'ease-out')
     // A glide starts where the element is seen at this moment: its old place, plus what is left
     // of a glide that a second change interrupts (two changes a moment apart never jump).
     const seenTop = el.getBoundingClientRect().top
     const from = new Map<HTMLElement, number>()
-    const glide = (k: HTMLElement, before: number, now: number) => {
+    // The window went with what moved (`held`): seen from it, those are where they were, and
+    // what is before them (all of it above the window) has not moved either.
+    const heldAt = (i: number) => (i >= first ? held : 0)
+    const glide = (k: HTMLElement, before: number, now: number, held: number) => {
       const midway = k.getBoundingClientRect().top - seenTop - now
-      const start = Math.round((before - now + midway) * 100) / 100
+      const start = Math.round((before - now + held + midway) * 100) / 100
       from.set(k, start)
       k.animate([{ transform: `translateY(${start}px)` }, { transform: 'none' }], { duration: dur, easing: ease })
     }
     let entering = 0
+    // A new child that has no entry of its own here (`enter: false`) is drawn in its place at
+    // once. What comes after it does not glide from where it was: it would pass over the new
+    // one on the way (a list whose cards arrive a few at a time, in between those already there).
+    let pushed = false
     for (const [i, k] of kids.entries()) {
       const now = next.get(k) ?? 0
       const before = prev.get(k)
@@ -181,7 +258,10 @@ export function useListMotion(ref: RefObject<HTMLElement | null>, enabled = true
         above.animate([{ zIndex: 1 }, { zIndex: 1 }], { duration: dur })
       }
       if (before === undefined) {
-        if (!enter) continue
+        if (!enter) {
+          pushed = true
+          continue
+        }
         k.animate(
           [
             { opacity: 0, transform: 'translateY(8px)' },
@@ -189,12 +269,13 @@ export function useListMotion(ref: RefObject<HTMLElement | null>, enabled = true
           ],
           { duration: durationToken('--dur', 180), delay: Math.min(entering++, 5) * durationToken('--stagger', 18), easing: ease, fill: 'backwards' },
         )
-      } else if (Math.abs(before - now) > 0.5) glide(k, before, now)
+      } else if (!pushed && Math.abs(before - now + heldAt(i)) > 0.5) glide(k, before, now, heldAt(i))
     }
-    for (const k of after) {
+    for (const [i, k] of after.entries()) {
       const now = next.get(k)
       const before = prev.get(k)
-      if (now !== undefined && before !== undefined && Math.abs(before - now) > 0.5) glide(k, before, now)
+      const h = heldAt(kids.length + i)
+      if (!pushed && now !== undefined && before !== undefined && Math.abs(before - now + h) > 0.5) glide(k, before, now, h)
     }
   })
   // A layout that changed with no render (a phone turned, the font arriving, a new text size) is

@@ -3,7 +3,7 @@
 // answer or there is none. Closing it cancels the share; "Share anyway" carries on with the
 // "not reachable yet" note. Loaded on demand (ListEditorScreen), so the website never downloads it.
 
-import { BottomSheet } from '../../../ui/index.ts'
+import { BottomSheet } from '../../../ui/components/BottomSheet.tsx'
 import { SiteSetup, type ConnectedSite } from '../move/SiteSetup.tsx'
 
 export interface SiteGuideSheetProps {

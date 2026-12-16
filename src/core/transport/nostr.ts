@@ -12,6 +12,8 @@ export interface NostrTransportOptions {
   fetchTimeoutMs?: number
   /** How long a subscription waits for a relay's EOSE before treating it as done. */
   eoseTimeoutMs?: number
+  /** How long a relay's answer to a send is still heard after the send has given up on it. */
+  lateAnswerMs?: number
 }
 
 const DEFAULT_PUBLISH_TIMEOUT = 8000
@@ -19,6 +21,15 @@ const DEFAULT_FETCH_TIMEOUT = 6000
 const DEFAULT_EOSE_TIMEOUT = 6000
 /** How often a send that waits for its answer looks whether its connection is still there. */
 const CONNECTION_CHECK_MS = 200
+/**
+ * A send gives up after `publishTimeoutMs`, and the relay's answer is still listened for this
+ * long from when it was sent: on a very slow connection the relay has the event and its answer
+ * is only late.
+ */
+const DEFAULT_LATE_ANSWER = 20_000
+/** How long an answer nobody waited for any more is kept for the next send of the same event. */
+const LATE_ANSWER_KEEP_MS = 10 * 60_000
+const LATE_ANSWERS_MAX = 200
 
 interface OpenPublish {
   timeout?: ReturnType<typeof setTimeout>
@@ -38,20 +49,96 @@ function message(e: unknown): string {
   return typeof e === 'string' ? e : 'unknown error'
 }
 
-function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(label)), ms)
-    p.then(
-      (v) => {
-        clearTimeout(timer)
-        resolve(v)
-      },
-      (e: unknown) => {
-        clearTimeout(timer)
-        reject(e instanceof Error ? e : new Error(message(e)))
-      },
-    )
-  })
+/** The part of the library's relay that a send uses. */
+interface SendingRelay {
+  readonly connected: boolean
+  publishTimeout: number
+  publish(event: NostrEvent): Promise<string>
+}
+
+/** One event on its way to one relay: every send of that event there waits on the same one. */
+interface Flight {
+  answer: Promise<string>
+  /** The sends still waiting for the answer. */
+  waiting: number
+}
+
+/** Open flights by relay (the pool's relay object, which transports may share) and event id. */
+const flights = new WeakMap<object, Map<string, Flight>>()
+/** Answers that came when no send waited for them any more, by relay address and event id. */
+const lateAnswers = new Map<string, { said: string; until: number }>()
+
+function keepLate(key: string, said: string): void {
+  const now = Date.now()
+  for (const [k, v] of lateAnswers) if (v.until <= now || lateAnswers.size >= LATE_ANSWERS_MAX) lateAnswers.delete(k)
+  lateAnswers.set(key, { said, until: now + LATE_ANSWER_KEEP_MS })
+}
+
+/** The answer kept for this event, once: the send that asks gets it, and the next one is sent. */
+function takeLate(key: string): string | undefined {
+  const kept = lateAnswers.get(key)
+  if (!kept) return undefined
+  lateAnswers.delete(key)
+  return kept.until > Date.now() ? kept.said : undefined
+}
+
+/**
+ * Sends the event to the relay, or joins the send of the same event that is still open there.
+ * The library keeps one record per event id: a second `publish` of the same event would replace
+ * the first one's, whose timer then ends the second as timed out.
+ *
+ * A flight whose connection is lost ends there: the library keeps it open until its own timeout
+ * (it connects again later by itself, and does not send again), so a retry would wait for an
+ * answer that cannot come. The library's record of it is ended with it (`openPublishes`).
+ */
+function fly(relay: SendingRelay, key: string, event: NostrEvent, lateAnswerMs: number): Flight {
+  let open = flights.get(relay)
+  if (!open) flights.set(relay, (open = new Map()))
+  const had = open.get(event.id)
+  if (had) return had
+  const mine = open
+  const flight: Flight = {
+    waiting: 0,
+    answer: new Promise<string>((resolve, reject) => {
+      // The library's own limit for a send (4.4 s by default) is not the one that counts here.
+      relay.publishTimeout = lateAnswerMs
+      const answer = relay.publish(event)
+      // The record is made before `publish` first waits, so this one is this flight's.
+      const records = openPublishes(relay)
+      const record = records?.get(event.id)
+      const watch = setInterval(() => {
+        if (relay.connected) return
+        clearInterval(watch)
+        if (record && records?.get(event.id) === record) {
+          clearTimeout(record.timeout)
+          records.delete(event.id)
+        }
+        reject(new Error('connection lost'))
+      }, CONNECTION_CHECK_MS)
+      answer.then(
+        (said) => {
+          clearInterval(watch)
+          resolve(said)
+        },
+        (e: unknown) => {
+          clearInterval(watch)
+          reject(e)
+        },
+      )
+    }),
+  }
+  open.set(event.id, flight)
+  flight.answer.then(
+    (said) => {
+      mine.delete(event.id)
+      // Nobody is waiting any more: the next send of this event hears it.
+      if (flight.waiting === 0) keepLate(key, said)
+    },
+    () => {
+      mine.delete(event.id)
+    },
+  )
+  return flight
 }
 
 export class NostrTransport implements Transport {
@@ -61,6 +148,7 @@ export class NostrTransport implements Transport {
   private readonly publishTimeoutMs: number
   private readonly fetchTimeoutMs: number
   private readonly eoseTimeoutMs: number
+  private readonly lateAnswerMs: number
   private readonly closers = new Set<() => void>()
 
   constructor(relays: readonly string[], options: NostrTransportOptions = {}) {
@@ -70,38 +158,55 @@ export class NostrTransport implements Transport {
     this.publishTimeoutMs = options.publishTimeoutMs ?? DEFAULT_PUBLISH_TIMEOUT
     this.fetchTimeoutMs = options.fetchTimeoutMs ?? DEFAULT_FETCH_TIMEOUT
     this.eoseTimeoutMs = options.eoseTimeoutMs ?? DEFAULT_EOSE_TIMEOUT
+    this.lateAnswerMs = Math.max(options.lateAnswerMs ?? DEFAULT_LATE_ANSWER, this.publishTimeoutMs + 500)
   }
 
   /**
-   * One relay's answer to a send. A send whose connection is lost before the answer ends there:
-   * the library keeps it open until its own timeout (it connects again later by itself, and does
-   * not send again), so the caller's retry would wait seconds for an answer that cannot come.
-   * The library's record of the send is ended with it (`openPublishes`): left behind, its timer
-   * would end a later send of the same event, the retry, as timed out.
+   * One relay's answer to a send. The send ends once, whichever comes first: the answer, a lost
+   * connection, or its time limit (which counts the connecting too). At the limit the caller is
+   * told it failed, and the event stays on its way (`fly`): an answer that comes later is kept,
+   * and the retry of the same event gets it at once, or joins the flight while it is still open.
    */
-  private async publishTo(url: string, event: NostrEvent): Promise<string> {
-    const relay = await this.pool.ensureRelay(url, { connectionTimeout: Math.max(this.publishTimeoutMs * 0.8, this.publishTimeoutMs - 1000) })
+  private publishTo(url: string, event: NostrEvent): Promise<string> {
+    const key = `${url}\n${event.id}`
+    const late = takeLate(key)
+    if (late !== undefined) return Promise.resolve(late)
     return new Promise<string>((resolve, reject) => {
-      const answer = relay.publish(event)
-      // The record is made before `publish` first waits, so this one is this send's.
-      const open = openPublishes(relay)
-      const mine = open?.get(event.id)
-      const watch = setInterval(() => {
-        if (relay.connected) return
-        clearInterval(watch)
-        if (mine && open?.get(event.id) === mine) {
-          clearTimeout(mine.timeout)
-          open.delete(event.id)
-        }
-        reject(new Error('connection lost'))
-      }, CONNECTION_CHECK_MS)
-      answer.then(resolve, reject).finally(() => clearInterval(watch))
+      let over = false
+      let flight: Flight | undefined
+      const end = (settle: () => void) => {
+        if (over) return
+        over = true
+        clearTimeout(limit)
+        settle()
+      }
+      const limit = setTimeout(
+        () =>
+          end(() => {
+            if (flight) flight.waiting--
+            reject(new Error('publish timed out'))
+          }),
+        this.publishTimeoutMs + 500,
+      )
+      this.pool.ensureRelay(url, { connectionTimeout: Math.max(this.publishTimeoutMs * 0.8, this.publishTimeoutMs - 1000) }).then(
+        (relay) => {
+          // Given up while connecting: nothing is sent after the caller was told it failed.
+          if (over) return
+          flight = fly(relay, key, event, this.lateAnswerMs)
+          flight.waiting++
+          flight.answer.then(
+            (said) => end(() => resolve(said)),
+            (e: unknown) => end(() => reject(e)),
+          )
+        },
+        (e: unknown) => end(() => reject(e)),
+      )
     })
   }
 
   async publish(event: NostrEvent): Promise<PublishResult> {
     const settled = await Promise.allSettled(
-      this.relays.map((url) => withTimeout(this.publishTo(url, event), this.publishTimeoutMs + 500, 'publish timed out')),
+      this.relays.map((url) => this.publishTo(url, event)),
     )
     const relays: RelayResult[] = settled.map((s, i) => {
       const relay = this.relays[i] ?? ''

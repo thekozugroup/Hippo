@@ -198,14 +198,13 @@ describe('NostrTransport against the mock relay', () => {
 
   it('a send that ended with its connection does not end the retry of the same event', async () => {
     const pool = new SimplePool({ enableReconnect: true })
-    const t = new NostrTransport([relay.url], { pool, publishTimeoutMs: 3000 })
+    // The relay's answer is listened for for 1.2 s here; the relay answers after 0.8 s.
+    const t = new NostrTransport([relay.url], { pool, publishTimeoutMs: 700, lateAnswerMs: 1200 })
     try {
       expect((await t.publish(event('warm', 1000))).ok).toBe(true)
       const lib = await pool.ensureRelay(relay.url)
       // The library's record of open sends is not in its public types: this fails if it moves.
       expect(openPublishes(lib)).toBeInstanceOf(Map)
-      // The library gives a send 1.2 s here (4.4 s by default); the relay answers after 0.8 s.
-      lib.publishTimeout = 1200
       relay.setLatency(800)
       const e = event('slot', 1001)
       const began = Date.now()
@@ -216,9 +215,9 @@ describe('NostrTransport against the mock relay', () => {
       expect((await first).relays[0]?.message).toBe('connection lost')
       expect(openPublishes(lib)?.has(e.id)).toBe(false)
       relay.resume()
-      // The retry: the same event, answered after the first send's time would have run out.
-      lib.publishTimeout = 4400
-      relay.setLatency(1100)
+      // The retry: the same event, sent anew, and answered after the first send's time would
+      // have run out (1.2 s from the start).
+      relay.setLatency(1000)
       await new Promise((resolve) => setTimeout(resolve, Math.max(0, 500 - (Date.now() - began))))
       const again = await t.publish(e)
       expect(Date.now() - began).toBeGreaterThan(1300)
@@ -231,6 +230,76 @@ describe('NostrTransport against the mock relay', () => {
       pool.destroy()
     }
   })
+
+  it('the retry of an event whose first send gave up at its time limit joins that send, and hears its answer', async () => {
+    const pool = new SimplePool({ enableReconnect: true })
+    const t = new NostrTransport([relay.url], { pool, publishTimeoutMs: 500, lateAnswerMs: 5000 })
+    try {
+      expect((await t.publish(event('warm', 1000))).ok).toBe(true)
+      const lib = await pool.ensureRelay(relay.url)
+      // The relay answers 1.6 s after it is asked; a send gives up after 1 s.
+      relay.setLatency(1600)
+      const e = event('slot', 1002)
+      const began = Date.now()
+      expect((await t.publish(e)).relays[0]?.message).toBe('publish timed out')
+      expect(Date.now() - began).toBeLessThan(1400)
+      // The event is still on its way, and the retry does not send it a second time: the
+      // library has one record per event, and a second send would replace the first one's.
+      const record = openPublishes(lib)?.get(e.id)
+      expect(record).toBeDefined()
+      const again = t.publish(e)
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(openPublishes(lib)?.get(e.id)).toBe(record)
+      expect((await again).relays.map((r) => r.ok)).toEqual([true])
+      // Answered when the first send's answer came, not a whole latency after the retry began.
+      expect(Date.now() - began).toBeLessThan(2100)
+      expect(openPublishes(lib)?.has(e.id)).toBe(false)
+    } finally {
+      relay.setLatency(0)
+      t.close()
+      pool.destroy()
+    }
+  })
+
+  it('an answer that comes after every send gave up is kept for the next send of that event, once', async () => {
+    const pool = new SimplePool({ enableReconnect: true })
+    const t = new NostrTransport([relay.url], { pool, publishTimeoutMs: 500, lateAnswerMs: 5000 })
+    try {
+      expect((await t.publish(event('warm', 1000))).ok).toBe(true)
+      relay.setLatency(1500)
+      const e = event('slot', 1003)
+      expect((await t.publish(e)).relays[0]?.message).toBe('publish timed out')
+      // The answer arrives while nothing waits for it. The relay then goes slower still.
+      await waitFor(() => relay.events.some((x) => x.id === e.id), 3000)
+      await new Promise((resolve) => setTimeout(resolve, 700))
+      relay.setLatency(3000)
+      const began = Date.now()
+      expect((await t.publish(e)).relays.map((r) => r.ok)).toEqual([true])
+      expect(Date.now() - began).toBeLessThan(200)
+      // Only that once: a send after it is sent to the relay like any other.
+      relay.setLatency(300)
+      const later = Date.now()
+      expect((await t.publish(e)).ok).toBe(true)
+      expect(Date.now() - later).toBeGreaterThan(250)
+    } finally {
+      relay.setLatency(0)
+      t.close()
+      pool.destroy()
+    }
+  })
+
+  it("gives a send its own time, not the library's shorter one", async () => {
+    // The library ends a send after 4.4 s by itself; a relay that takes 5 s is still in time here.
+    const t = new NostrTransport([relay.url], { publishTimeoutMs: 6000 })
+    transports.push(t)
+    try {
+      expect((await t.publish(event('warm', 1000))).ok).toBe(true)
+      relay.setLatency(5000)
+      expect((await t.publish(event('slot', 1004))).ok).toBe(true)
+    } finally {
+      relay.setLatency(0)
+    }
+  }, 12_000)
 
   it('reports failure without throwing when every relay is dead', async () => {
     const t = transport([DEAD])

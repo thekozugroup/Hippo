@@ -1,21 +1,12 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ClipboardEvent, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 import { Archive, ArchiveRestore, ChevronDown, Plus, Trash2, X } from 'lucide-react'
 import { useLocation } from 'wouter'
-import {
-  BottomSheet,
-  Button,
-  Chip,
-  EmptyState,
-  LinkButton,
-  MoneyField,
-  Select,
-  Skeleton,
-  Switch,
-  TextArea,
-  TextField,
-  Thumb,
-  TwoTone,
-} from '../../ui/index.ts'
+import { Button, Chip, EmptyState, LinkButton, Skeleton, TextField, Thumb, TwoTone } from '../../ui/index.ts'
+import { BottomSheet } from '../../ui/components/BottomSheet.tsx'
+import { MoneyField } from '../../ui/components/MoneyField.tsx'
+import { Select } from '../../ui/components/Select.tsx'
+import { Switch } from '../../ui/components/Switch.tsx'
+import { TextArea } from '../../ui/components/TextArea.tsx'
 import { SegmentedControl } from '../../ui/components/SegmentedControl.tsx'
 import { Unfold } from '../../ui/components/Unfold.tsx'
 import {

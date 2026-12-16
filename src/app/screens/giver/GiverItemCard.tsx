@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ExternalLink, TriangleAlert } from 'lucide-react'
-import { Button, DotProgress, ImportanceMark, MoneyText, StatusPill, SuccessCheck, Thumb } from '../../../ui/index.ts'
+import { Button, ImportanceMark, MoneyText, StatusPill, SuccessCheck, Thumb } from '../../../ui/index.ts'
+import { DotProgress } from '../../../ui/components/DotProgress.tsx'
 import type { ClaimRow, GiverItemView } from '../../../core/index.ts'
 import { importanceLevel, safeUrl } from '../../lib/format.ts'
 import type { SheetRequest } from './ClaimSheet.tsx'

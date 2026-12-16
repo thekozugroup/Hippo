@@ -6,7 +6,10 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Copy, Send, Share2, X } from 'lucide-react'
-import { Button, IconSwap, LabelSwap, lastInput, LinkButton, SuccessCheck, TextField, cx } from '../../../ui/index.ts'
+import { Button, LinkButton, SuccessCheck, TextField, cx } from '../../../ui/index.ts'
+import { focusReplacement } from '../../../ui/focusReplacement.ts'
+import { IconSwap } from '../../../ui/components/IconSwap.tsx'
+import { LabelSwap } from '../../../ui/components/LabelSwap.tsx'
 import { Unfold } from '../../../ui/components/Unfold.tsx'
 import { cancelTransfer, watchTransfer, type Core, type OutgoingState, type OutgoingTransfer } from '../../../core/index.ts'
 import { useCore } from '../../core/context.ts'
@@ -142,16 +145,7 @@ export default function AddDeviceScreen() {
   useEffect(() => {
     if (!waiting || !made.current) return undefined
     made.current = false
-    const id = requestAnimationFrame(() => {
-      const active = document.activeElement
-      if (active && active !== document.body && active.tagName !== 'H1' && active.isConnected) return
-      const target = copyButton.current
-      target?.focus({ preventScroll: true })
-      if (target && lastInput() !== 'pointer') {
-        const box = target.getBoundingClientRect()
-        if (box.top < 0 || box.bottom > window.innerHeight) target.scrollIntoView({ block: 'nearest' })
-      }
-    })
+    const id = requestAnimationFrame(() => focusReplacement(copyButton.current))
     return () => cancelAnimationFrame(id)
   }, [waiting])
   const ended =

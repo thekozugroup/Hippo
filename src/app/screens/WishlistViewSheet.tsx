@@ -1,5 +1,8 @@
 import { useId } from 'react'
-import { BottomSheet, Button, Chip, Select, Switch } from '../../ui/index.ts'
+import { Button, Chip } from '../../ui/index.ts'
+import { BottomSheet } from '../../ui/components/BottomSheet.tsx'
+import { Select } from '../../ui/components/Select.tsx'
+import { Switch } from '../../ui/components/Switch.tsx'
 import { IMPORTANCE_LEVELS, type Importance, type ItemSort } from '../../core/index.ts'
 import { IMPORTANCE_LABEL, plural, SORT_LABEL } from '../lib/format.ts'
 

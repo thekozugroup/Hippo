@@ -1,6 +1,8 @@
 /*
  * Motion. Motion says where something came from or went; anything else is cut.
- * Only transform and opacity animate, timings come from the motion tokens, and
+ * Only transform and opacity animate, but for the exceptions DESIGN.md section 2a
+ * lists (a clip-path wipe, the icon swap's blur, the blur of the page that leaves
+ * in the wide-window name move); timings come from the motion tokens, and
  * nothing runs longer than --dur-sheet. Under prefers-reduced-motion route
  * transitions are not started at all and every other animation is instant
  * (base.css) or a short fade.
@@ -206,7 +208,8 @@
 /* A row's line is taller for its letters than a title's line. Both images are scaled to one
    height, so the row's letters would be smaller than the title's and the cross-fade would show
    two names. While the row's letters are still alone, its image grows by that ratio
-   (motionLocation.ts measures it): when the title's letters come in, both are one size. */
+   (motionLocation.ts measures it): when the title's letters come in, both are one size, and one
+   width too (`--object-old-stretch`: the title's letters are heavier and set tighter). */
 ::view-transition-old(hippo-object) {
   transform-origin: left center;
   animation:
@@ -218,7 +221,8 @@
 }
 @keyframes vt-object-match {
   to {
-    scale: var(--object-old-scale, 1);
+    /* Across: also the little by which the same letters are wider or narrower in the title. */
+    scale: calc(var(--object-old-scale, 1) * var(--object-old-stretch, 1)) var(--object-old-scale, 1);
   }
 }
 /* The page under the name waits until the name has left the sheet (that same first part of the

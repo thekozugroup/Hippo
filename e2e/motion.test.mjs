@@ -27,7 +27,7 @@ test('feel: sharing and copying are each confirmed once, on the screen itself, a
   await page.evaluate(() => {
     window.__notReached = 0
     const look = () => {
-      if (document.body.textContent.includes('could not reach the sync servers')) window.__notReached++
+      if (document.body.textContent.includes('has not heard back from the sync servers')) window.__notReached++
       requestAnimationFrame(look)
     }
     look()
@@ -869,4 +869,179 @@ test('feel: the notice that the sync servers are not reached unfolds over the li
   } finally {
     relay.resume()
   }
+})
+
+test('feel: a notice that comes above a giver who has scrolled down moves nothing in view, and the line about a waiting gift stays until the notice is seen', async ({ browser, relay, baseUrl, state }) => {
+  const { link } = need(state, 'mo', 'feel: sharing and copying are each confirmed once')
+  const u = await newUser(browser, relay, 'mo-low', state)
+  const { page } = u
+  await page.goto(baseUrl)
+  await skipSetup(page)
+  await page.goto(link)
+  await page.locator('.giver-items > article').first().waitFor({ timeout: 20000 })
+  await page.waitForTimeout(600)
+  const card = page.locator('.giver-items > article', { hasText: 'Teapot' })
+  const low = () => card.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  // Where the card is seen in the window, every frame from now on.
+  const watch = async () => {
+    await card.evaluate((el) => {
+      window.__seen = []
+      window.__on = true
+      const look = () => {
+        if (!window.__on) return
+        window.__seen.push(Math.round(el.getBoundingClientRect().top))
+        requestAnimationFrame(look)
+      }
+      look()
+    })
+    return () => page.evaluate(() => ((window.__on = false), window.__seen))
+  }
+  const spread = (tops) => Math.max(...tops) - Math.min(...tops)
+  const notice = page.getByText('Hippo cannot reach its sync servers')
+  const line = page.locator('.giver-sending__line:not(.is-leaving)')
+  relay.pause()
+  try {
+    await page.reload()
+    await card.waitFor({ timeout: 20000 })
+    await low()
+    await page.waitForTimeout(400)
+    let stop = await watch()
+    await card.getByRole('button', { name: "I'll get this" }).click()
+    await line.filter({ hasText: 'not sent yet' }).waitFor({ timeout: 8000 })
+    // The notice comes in above the window: the browser's scroll anchoring and the app's glide do
+    // not both answer it, so the card that is being read stays where it is.
+    await notice.waitFor({ state: 'attached', timeout: 20000 })
+    await page.waitForTimeout(700)
+    const coming = await stop()
+    assert.ok((await notice.evaluate((el) => el.getBoundingClientRect().bottom)) <= 0, 'the notice is above the window')
+    assert.ok(spread(coming) <= 2, `the card in view stays where it is while the notice comes (${spread(coming)}px)`)
+    // The notice says the wait, but not to someone who cannot see it: the line stays for them.
+    assert.equal(await line.filter({ hasText: 'not sent yet' }).count(), 1, 'the line stays while the notice is out of the window')
+    // With the notice in view the wait is said once, by the notice.
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+    await page.locator('.giver-sending__line').waitFor({ state: 'detached', timeout: 4000 })
+    await low()
+    await line.filter({ hasText: 'not sent yet' }).waitFor({ timeout: 4000 })
+    await page.waitForTimeout(400)
+    stop = await watch()
+    relay.resume()
+    await notice.waitFor({ state: 'detached', timeout: 30000 })
+    // The line that said the wait says its end.
+    await page.locator('.giver-sending__line--sent').waitFor({ timeout: 30000 })
+    await page.waitForTimeout(500)
+    const going = await stop()
+    assert.ok(spread(going) <= 2, `and stays while the notice goes (${spread(going)}px)`)
+  } finally {
+    relay.resume()
+  }
+  await card.getByRole('button', { name: 'Take back' }).click()
+  await card.getByRole('button', { name: "I'll get this" }).waitFor()
+  await u.context.close()
+})
+
+test('feel: a share that fails, a stop and "Share again" each show their parts in place: revealed, busy until sent, and never drawn over what follows', async ({ relay, baseUrl, state }) => {
+  const { owner } = need(state, 'mo', 'feel: sharing and copying are each confirmed once')
+  const { page } = owner
+  await page.goto(baseUrl + '#/list/new')
+  await page.getByRole('heading', { level: 1, name: 'New list' }).waitFor()
+  await page.getByRole('textbox', { name: 'List name' }).fill('Regatta')
+  await page.getByRole('radio', { name: 'Chosen' }).check()
+  await page.getByRole('checkbox', { name: 'Reading lamp' }).check()
+  await page.getByRole('button', { name: 'Create list' }).click()
+  await page.waitForURL((url) => /^#\/list\/[0-9a-f]{32}$/.test(url.hash))
+  await page.getByText('Share on its own').click()
+  const own = page.getByRole('button', { name: 'Make its own link' })
+  await own.waitFor()
+  await page.waitForTimeout(400)
+  // Every frame: where the named parts are seen, and the reveals that start.
+  const film = async (parts) => {
+    await page.evaluate((parts) => {
+      window.__film = []
+      window.__filming = true
+      window.__reveals ??= (document.addEventListener('animationstart', (e) => e.animationName === 'motion-unfold' && window.__reveals.push(e.target.textContent), true), [])
+      window.__reveals.length = 0
+      const look = () => {
+        if (!window.__filming) return
+        const row = {}
+        for (const [name, sel, text] of parts) {
+          const el = [...document.querySelectorAll(sel)].find((e) => e.getClientRects().length > 0 && (!text || e.textContent.trim().startsWith(text)))
+          if (el) row[name] = [el.getBoundingClientRect().top + window.scrollY, el.getBoundingClientRect().bottom + window.scrollY]
+        }
+        window.__film.push(row)
+        requestAnimationFrame(look)
+      }
+      look()
+    }, parts)
+    return () => page.evaluate(() => ((window.__filming = false), { frames: window.__film, reveals: window.__reveals.slice() }))
+  }
+  const over = (frames, a, b) => frames.filter((f) => f[a] && f[b] && Math.min(f[a][1], f[b][1]) - Math.max(f[a][0], f[b][0]) > 1).length
+  const PRICES = ['prices', 'label', 'Show prices']
+  const NEW = ['new', 'button', 'Make a new link']
+  const DETAILS = ['details', '#details-title']
+
+  // 1. No server takes the link: the warning and "Try again" are revealed as one part, and what
+  // follows glides to make room for them.
+  relay.pause()
+  let stop
+  try {
+    stop = await film([PRICES])
+    await own.click()
+    await page.getByRole('button', { name: 'Try again' }).waitFor({ timeout: 20000 })
+    await page.waitForTimeout(500)
+    const seen = await stop()
+    assert.ok(seen.reveals.some((t) => t.includes('Not shared yet') && t.includes('Try again')), `the warning and its button are revealed together (${JSON.stringify(seen.reveals)})`)
+    const moved = travel(seen.frames.map((f) => f.prices?.[0] ?? null))
+    assert.ok(moved.whole > 40, `the warning takes room (${moved.whole}px)`)
+    assert.ok(moved.step < moved.whole / 2, `what follows glides for it (largest step ${moved.step}px of ${moved.whole}px)`)
+    await page.getByText('Hippo has not heard back from the sync servers yet. The link shows here once it has.').waitFor()
+  } finally {
+    relay.resume()
+  }
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await page.getByRole('textbox', { name: 'Link on its own' }).waitFor({ timeout: 20000 })
+  await page.waitForTimeout(600)
+
+  // 2. "Stop sharing" on a slow connection: the button stays in its place, busy, until the stop
+  // has been sent. "Share again" is not offered while a press on it would be refused.
+  relay.setLatency(1500)
+  try {
+    await page.getByRole('button', { name: 'Stop sharing' }).click()
+    const pressed = Date.now()
+    await page.getByRole('dialog').getByRole('button', { name: 'Stop sharing' }).click()
+    await page.waitForTimeout(700)
+    assert.deepEqual((await page.locator('button[aria-busy="true"]').allTextContents()).map((t) => t.trim()), ['Stop sharing'])
+    assert.equal(await page.getByRole('button', { name: 'Share again' }).count(), 0, '"Share again" is not offered before the stop is sent')
+    await page.getByRole('button', { name: 'Share again' }).waitFor({ timeout: 30000 })
+    assert.ok(Date.now() - pressed >= 1400, `"Share again" comes with the servers' answer (${Date.now() - pressed} ms)`)
+    assert.equal(await page.locator('button[aria-busy="true"]').count(), 0)
+  } finally {
+    relay.setLatency(0)
+  }
+  await page.waitForTimeout(600)
+
+  // 3. "Share again": "Stop sharing" is revealed above "Make a new link", which glides with what
+  // follows it and is never drawn over the next section's heading.
+  await page.getByRole('button', { name: 'Make a new link' }).scrollIntoViewIfNeeded()
+  stop = await film([NEW, DETAILS])
+  await page.getByRole('button', { name: 'Share again' }).click()
+  await page.getByRole('textbox', { name: 'Link on its own' }).waitFor({ timeout: 20000 })
+  await page.waitForTimeout(600)
+  const again = await stop()
+  assert.ok(again.reveals.some((t) => t.trim() === 'Stop sharing'), `"Stop sharing" is revealed (${JSON.stringify(again.reveals)})`)
+  assert.equal(over(again.frames, 'new', 'details'), 0, '"Make a new link" is never drawn over the Details heading')
+  const pushed = travel(again.frames.map((f) => f.new?.[0] ?? null))
+  assert.ok(pushed.whole > 40 && pushed.step < pushed.whole / 2, `"Make a new link" glides down for it (largest step ${pushed.step}px of ${pushed.whole}px)`)
+
+  // 4. A new link that no server takes: the words say that the old link stays on, since it does.
+  relay.pause()
+  try {
+    await page.getByRole('button', { name: 'Make a new link' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Make a new link' }).click()
+    await page.getByText('New link not sent yet', { exact: true }).waitFor({ timeout: 20000 })
+    await page.getByText('Hippo has not heard back from the sync servers yet. Until it has, the old link stays on.').waitFor()
+  } finally {
+    relay.resume()
+  }
+  await page.getByRole('textbox', { name: 'Link on its own' }).waitFor({ timeout: 45000 })
+  assert.equal(await page.getByText('New link not sent yet', { exact: true }).count(), 0)
 })

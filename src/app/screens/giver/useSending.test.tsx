@@ -5,7 +5,7 @@ import { NotifyContext } from '../../core/notify.ts'
 import { claimFeedback, CONFIRM_MS, SETTLE_MS, type SentWatch } from './claimFeedback.ts'
 import { SendingNote } from './GiverScreen.tsx'
 import { LATE_SEND_MS } from './giverText.ts'
-import { useSending } from './useSending.ts'
+import { useLineForBanner, useSending } from './useSending.ts'
 
 // The watch, the answer to which gifts say they wait, and the screen's line, wired as the giver
 // screen wires them, over a list that changes as a session's does.
@@ -46,16 +46,20 @@ function list(first: Gift[], { ready = true }: { ready?: boolean } = {}) {
     refresh,
   } as unknown as GiverListSession
   let sent: SentWatch | undefined
+  // Whether the connection banner is in the window (`useInWindow` on the screen).
+  let bannerSeen = true
   function Screen() {
     const now = useSyncExternalStore(session.subscribe, session.getSnapshot)
     const sending = useSending(session, now)
     sent = sending.sent
+    const lineSays = useLineForBanner(sending.banner, now.status === 'offline', bannerSeen)
+    const waits = sending.notSent.claimIds.length > 0
     return (
       <>
         <span data-testid="labels">{sending.notSent.claimIds.join(' ')}</span>
         <SendingNote
-          waiting={!sending.banner && sending.notSent.claimIds.length > 0}
-          elsewhere={sending.banner && sending.notSent.claimIds.length > 0}
+          waiting={waits && (!sending.banner || lineSays)}
+          elsewhere={waits && sending.banner && !lineSays}
           offline={sending.notSent.offline}
           sent={sending.said.said}
           others={sending.said.others}
@@ -74,6 +78,13 @@ function list(first: Gift[], { ready = true }: { ready?: boolean } = {}) {
       act(() => {
         view = viewOf(gifts, true, status)
         for (const fn of listeners) fn()
+      }),
+    /** The banner scrolls out of the window, or back into it. */
+    banner: (seen: boolean) =>
+      act(() => {
+        bannerSeen = seen
+        for (const fn of listeners) fn()
+        shown.rerender(<Screen />)
       }),
     labels: () => screen.getByTestId('labels').textContent,
     line: () => screen.getByRole('status').querySelector('.giver-sending__line:not(.is-leaving)')?.textContent ?? '',
@@ -377,6 +388,29 @@ describe('useSending: while the sync servers are not reached, the connection ban
     act(() => vi.advanceTimersByTime(LATE_SEND_MS - 1))
     expect(s.line()).toBe('')
     act(() => vi.advanceTimersByTime(1))
+    expect(s.line()).toBe(NOT_SENT)
+    s.to([{ id: 'a', title: 'Kite' }])
+    await s.read()
+    expect(s.line()).toBe('Sent.')
+    s.unmount()
+  })
+
+  it('a banner that is out of the window leaves the wait to the line, which then says its end too', async () => {
+    const s = list([{ id: 'a', title: 'Kite', pending: true }])
+    expect(s.line()).toBe(NOT_SENT)
+    // The giver has scrolled down to the wishes: the banner comes above the window.
+    s.banner(false)
+    s.to([{ id: 'a', title: 'Kite', pending: true }], 'offline')
+    expect(s.line()).toBe(NOT_SENT)
+    // Scrolled up to the banner: one message for one fact. And down again.
+    s.banner(true)
+    expect(s.line()).toBe('')
+    s.banner(false)
+    expect(s.line()).toBe(NOT_SENT)
+    // Reached again: the banner goes (nothing is out of the window then), and the line that
+    // said the wait stays until it has ended.
+    s.to([{ id: 'a', title: 'Kite', pending: true }])
+    s.banner(true)
     expect(s.line()).toBe(NOT_SENT)
     s.to([{ id: 'a', title: 'Kite' }])
     await s.read()

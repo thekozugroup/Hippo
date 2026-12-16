@@ -26,7 +26,7 @@ describe('owner list editor sharing state', () => {
     await publishList(core, list.id)
     window.location.hash = `#/list/${list.id}`
     render(<App core={core} />)
-    expect(await screen.findByText('Hippo could not reach the sync servers.', { exact: false })).toBeInTheDocument()
+    expect(await screen.findByText('Hippo has not heard back from the sync servers yet.', { exact: false })).toBeInTheDocument()
     expect(screen.getAllByText('Not shared yet').length).toBeGreaterThan(0)
     expect(screen.queryByRole('textbox', { name: 'Link on its own' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Copy link on its own' })).toBeNull()
@@ -50,7 +50,7 @@ describe('owner list editor sharing state', () => {
   function watchNotReached() {
     let times = 0
     const look = () => {
-      if (document.body.textContent?.includes('Hippo could not reach the sync servers.')) times++
+      if (document.body.textContent?.includes('Hippo has not heard back from the sync servers yet.')) times++
     }
     const watch = new MutationObserver(look)
     watch.observe(document.body, { childList: true, subtree: true, characterData: true })
@@ -141,8 +141,12 @@ describe('owner list editor sharing state', () => {
     fireEvent.click(within(sheet).getByRole('button', { name: 'Make a new link' }))
     await waitFor(async () => expect((await core.db.sharedLists.get(list.id))?.linkPending).toBe(true))
     // What the earlier send said is not about this link: no server has it, and the page says so.
-    expect(await screen.findByText('Hippo could not reach the sync servers.', { exact: false })).toBeInTheDocument()
+    expect(await screen.findByText('Hippo has not heard back from the sync servers yet.', { exact: false })).toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: 'Link on its own' })).toBeNull()
+    // Friends still open the list with the link they have: it is not called "not shared".
+    expect(await screen.findByText('New link not sent yet')).toBeInTheDocument()
+    expect(screen.getByText('Until it has, the old link stays on.', { exact: false })).toBeInTheDocument()
+    expect(screen.queryByText('Not shared yet')).toBeNull()
   })
 
   /** The toasts on the screen now (not what is only said to screen readers). */
@@ -157,7 +161,7 @@ describe('owner list editor sharing state', () => {
     window.location.hash = `#/list/${list.id}`
     render(<App core={core} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Make its own link' }))
-    expect(await screen.findByText('Hippo could not reach the sync servers.', { exact: false })).toBeInTheDocument()
+    expect(await screen.findByText('Hippo has not heard back from the sync servers yet.', { exact: false })).toBeInTheDocument()
     await screen.findByRole('button', { name: 'Try again' })
     // One fact, one message: "Not shared yet" with the link's place, in the section that was pressed.
     expect(screen.getAllByText('Not shared yet')).toHaveLength(1)
@@ -188,6 +192,14 @@ describe('owner list editor sharing state', () => {
     window.location.hash = `#/list/${list.id}`
     render(<App core={core} />)
     const again = await screen.findByRole('button', { name: 'Try again' })
+    // Everything said to screen readers from here on.
+    const said: string[] = []
+    const quiet = document.querySelector('[data-notify-quiet]') as HTMLElement
+    const hear = new MutationObserver(() => {
+      const words = quiet.textContent?.trim()
+      if (words) said.push(words)
+    })
+    hear.observe(quiet, { childList: true, subtree: true, characterData: true })
     // The servers are back, and the retry in the background is sending the list when the press comes.
     slow.offline = false
     slow.waits = true
@@ -200,6 +212,11 @@ describe('owner list editor sharing state', () => {
     expect(await screen.findByRole('textbox', { name: 'Link on its own' })).toBeInTheDocument()
     await waitFor(() => expect(toasts()).toEqual(['Shared. Copy the link and send it.']))
     expect(screen.queryByText('Everything was already up to date.')).toBeNull()
+    // The press is answered once: the toast is the answer, and the same words are not also said
+    // for the link that came while it was under way.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    hear.disconnect()
+    expect(said).toEqual([])
   })
 
   it('while a new link is being sent the page says so, and does not go on saying the old one was sent', async () => {
@@ -267,6 +284,33 @@ describe('owner list editor sharing state', () => {
   })
 
   /** A transport whose sends wait, each until it is let go, in the order they were made. */
+  it('"Stop sharing" stays in its place, busy, until the stop has been sent: "Share again" is not offered before that', async () => {
+    const slow = queuedTransport()
+    const core = testCore(slow)
+    const item = await createItem(core.db, { title: 'Kite' })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [item.id] })
+    expect((await publishList(core, list.id)).ok).toBe(true)
+    window.location.hash = `#/list/${list.id}`
+    render(<App core={core} />)
+    fireEvent.click(await screen.findByText('Share on its own'))
+    expect(await screen.findByRole('textbox', { name: 'Link on its own' })).toBeInTheDocument()
+    slow.waits = true
+    fireEvent.click(screen.getByRole('button', { name: 'Stop sharing' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Stop sharing this link?' })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Stop sharing' }))
+    // Saved as stopped on this device, and on its way: the page is as it was, with the button busy.
+    await waitFor(async () => expect((await core.db.sharedLists.get(list.id))?.status).toBe('unpublished'))
+    await waitFor(() => expect(slow.held.length).toBeGreaterThan(0))
+    expect(screen.getByRole('textbox', { name: 'Link on its own' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Share again' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Stop sharing' })).toHaveAttribute('aria-busy', 'true')
+    expect(toasts()).toEqual([])
+    await slow.flow()
+    expect(await screen.findByRole('button', { name: 'Share again' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Stop sharing' })).toBeNull()
+    expect(screen.queryByRole('textbox', { name: 'Link on its own' })).toBeNull()
+  })
+
   function queuedTransport() {
     return new (class extends MemoryTransport {
       waits = false
@@ -369,6 +413,32 @@ describe('owner list editor sharing state', () => {
     expect(await screen.findByRole('textbox', { name: 'Link to this list' })).toBeInTheDocument()
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(notReached()).toBe(0)
+  })
+
+  it('a change to the list made while a link is being sent is made, and what is said of the link stays', async () => {
+    const slow = queuedTransport()
+    const core = testCore(slow)
+    const item = await createItem(core.db, { title: 'Kite' })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [item.id] })
+    window.location.hash = `#/list/${list.id}`
+    render(<App core={core} />)
+    const make = await screen.findByRole('button', { name: 'Make its own link' })
+    slow.waits = true
+    fireEvent.click(make)
+    await waitFor(() => expect(slow.held.length).toBe(1))
+    // The switch is pressed while the link is on its way: the change is saved, not refused.
+    const before = (await core.db.sharedLists.get(list.id))?.showNotes
+    fireEvent.click(screen.getByRole('switch', { name: /Show notes/ }))
+    await waitFor(async () => expect((await core.db.sharedLists.get(list.id))?.showNotes).toBe(!before))
+    expect(toasts()).toEqual([])
+    // The link's button is still the busy one.
+    expect(screen.getByRole('button', { name: 'Make its own link' })).toHaveAttribute('aria-busy', 'true')
+    await slow.flow()
+    // The link's result is shown with the link; the change's result is not put in its place.
+    const sent = await screen.findByText('Sent. Friends with the link can see it.')
+    expect(sent.closest('[data-link-result="own"]')).not.toBeNull()
+    await waitFor(() => expect(screen.queryByText('Updating…')).toBeNull())
+    expect(screen.getAllByText('Sent. Friends with the link can see it.')).toHaveLength(1)
   })
 
   it('a link copied while it is being sent is not said to be ready to send on', async () => {

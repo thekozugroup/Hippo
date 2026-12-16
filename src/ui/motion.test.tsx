@@ -1,25 +1,35 @@
 import { useRef } from 'react'
 import { render } from '@testing-library/react'
-import { useFollowMotion } from './followMotion.ts'
-import { useListMotion, useShiftMotion, type ListMotionOptions } from './motion.ts'
+import { glideFollowers, useFollowMotion } from './followMotion.ts'
+import { holdView, useListMotion, useShiftMotion, type ListMotionOptions } from './motion.ts'
 
 /** jsdom has no layout: each element's place is what the test says it is. */
 const tops = new Map<string, number>()
 const midway = new Map<string, number>()
 const moves: { id: string; from: string }[] = []
 const raised: string[] = []
+/** How tall an element is (none: it has no box), how far the window is scrolled, and the scrolls the app made. */
+const heights = new Map<string, number>()
+let scrolled = 0
+const scrolls: number[] = []
 
 beforeEach(() => {
   tops.clear()
   midway.clear()
   moves.length = 0
   raised.length = 0
+  heights.clear()
+  scrolled = 0
+  scrolls.length = 0
+  vi.spyOn(window, 'scrollBy').mockImplementation(((to: ScrollToOptions) => void scrolls.push(to.top ?? 0)) as never)
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
     return this.hidden ? 0 : 100
   })
   // Where each element is seen: its place plus what is left of a glide that is under way.
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    return { top: (tops.get(this.id) ?? 0) + (midway.get(this.id) ?? 0) } as DOMRect
+    const top = (tops.get(this.id) ?? 0) + (midway.get(this.id) ?? 0) - scrolled
+    const height = heights.get(this.id) ?? 0
+    return { top, height, bottom: top + height } as DOMRect
   })
   vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
     return tops.get(this.id) ?? 0
@@ -74,14 +84,50 @@ describe('useListMotion', () => {
   it('with `tail`, what follows the list on its sheet glides with it, and nothing else does', () => {
     tops.set('a', 0).set('b', 100).set('after-list', 200).set('footer', 300)
     const { rerender } = render(<Page cards={['a', 'b']} options={{ tail: true, enter: false }} />)
-    tops.set('b', 141).set('after-list', 241).set('footer', 341).set('c', 500)
-    rerender(<Page cards={['a', 'b', 'c']} options={{ tail: true, enter: false }} />)
-    // The card below, the line after the list and the next section move by the same 41px. The new
-    // card has a motion of its own (`enter: false`), and a closed dialog has no place to move from.
+    tops.set('b', 141).set('after-list', 241).set('footer', 341)
+    rerender(<Page cards={['a', 'b']} options={{ tail: true, enter: false }} />)
+    // The card below, the line after the list and the next section move by the same 41px. A
+    // closed dialog has no place to move from.
     expect(moves).toEqual([
       { id: 'b', from: 'translateY(-41px)' },
       { id: 'after-list', from: 'translateY(-41px)' },
       { id: 'footer', from: 'translateY(-41px)' },
+    ])
+  })
+
+  it('a card that arrives with no entry of its own is not glided over: what comes after it takes its place at once', () => {
+    tops.set('a', 0).set('c', 100).set('after-list', 200).set('footer', 300)
+    const { rerender } = render(<Page cards={['a', 'c']} options={{ tail: true, enter: false }} />)
+    // A list that arrives a few cards at a time: `b` comes in between, and `a` has grown too.
+    tops.set('b', 141).set('c', 241).set('after-list', 341).set('footer', 441)
+    rerender(<Page cards={['a', 'b', 'c']} options={{ tail: true, enter: false }} />)
+    expect(moves).toEqual([])
+    // What is before the new card still glides for a change above it.
+    tops.set('b', 161).set('d', 261).set('c', 361).set('after-list', 461).set('footer', 561)
+    rerender(<Page cards={['a', 'b', 'd', 'c']} options={{ tail: true, enter: false }} />)
+    expect(moves).toEqual([{ id: 'b', from: 'translateY(-20px)' }])
+  })
+
+  it('a card above the window that grew: the window goes with the page, and nothing in view glides', () => {
+    tops.set('a', 0).set('b', 100).set('c', 200)
+    heights.set('a', 100)
+    scrolled = 150
+    const { rerender } = render(<Page cards={['a', 'b', 'c']} />)
+    // The first card, all of it above the window, got a line of 41px.
+    tops.set('b', 141).set('c', 241)
+    heights.set('a', 141)
+    rerender(<Page cards={['a', 'b', 'c']} />)
+    expect(scrolls).toEqual([41])
+    expect(moves).toEqual([])
+    // The same with the card partly in the window is a change the reader sees: the cards glide.
+    scrolled = 50
+    tops.set('b', 182).set('c', 282)
+    heights.set('a', 182)
+    rerender(<Page cards={['a', 'b', 'c']} />)
+    expect(scrolls).toEqual([41])
+    expect(moves).toEqual([
+      { id: 'b', from: 'translateY(-41px)' },
+      { id: 'c', from: 'translateY(-41px)' },
     ])
   })
 
@@ -257,6 +303,23 @@ describe('useListMotion with `tail`: the page does not get shorter under the rea
     rerender(<Page cards={['a', 'b']} options={tail} />)
     expect(hold()).toBe(0)
     expect(document.documentElement.dataset.pageHold).toBeUndefined()
+    unmount()
+  })
+
+  it('a page that is shorter because a part above the window left, with the window gone with it, keeps no room and is not moved back', () => {
+    vi.spyOn(window, 'scrollBy').mockImplementation(((o: ScrollToOptions) => void (y += o.top ?? 0)) as never)
+    tops.set('a', 0).set('b', 100).set('after-list', 200)
+    const { rerender, unmount } = render(<Page cards={['a', 'b']} options={tail} />)
+    // The end of the page is in view.
+    scrollTo(1200)
+    // A notice far above folds away: the window goes up with the page (`holdView`), and the list
+    // is rendered again before the browser has reported that scroll.
+    holdView(-240)
+    length = 1760
+    rerender(<Page cards={['a', 'b']} options={tail} />)
+    expect(hold()).toBe(0)
+    expect(scrolls).toEqual([])
+    expect(y).toBe(960)
     unmount()
   })
 
@@ -439,6 +502,18 @@ describe('useFollowMotion', () => {
     ])
   })
 
+  it('a part that is all above the window: the window goes with the page and nothing glides', () => {
+    tops.set('act', 0).set('note', 60).set('wishes', 200)
+    heights.set('area', 100)
+    scrolled = 400
+    const { rerender } = render(<Shared stage="draft" />)
+    tops.set('link', 0).set('act', 120).set('note', 180).set('wishes', 320)
+    heights.set('area', 220)
+    rerender(<Shared stage="published" link />)
+    expect(scrolls).toEqual([120])
+    expect(moves).toEqual([])
+  })
+
   it('a change that no press asked for (the stage is the same) moves nothing, and is where the next glide starts from', () => {
     tops.set('act', 0).set('note', 60).set('wishes', 200)
     const { rerender } = render(<Shared stage="published" />)
@@ -473,5 +548,69 @@ describe('useFollowMotion', () => {
     rerender(<Shared stage="published" />)
     window.matchMedia = real
     expect(moves).toEqual([])
+  })
+})
+
+describe('glideFollowers', () => {
+  /** A part of a sheet and what follows it, which is 120px higher while the part is taken out. */
+  function stage(bare: () => void = () => undefined) {
+    const sheet = document.createElement('div')
+    sheet.className = 'sheet'
+    sheet.innerHTML = '<div id="part"></div><p id="next"></p>'
+    document.body.append(sheet)
+    const part = sheet.querySelector<HTMLElement>('#part')!
+    tops.set('part', 100)
+    heights.set('part', 120)
+    vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.id === 'next' && part.style.display === 'none') bare()
+      if (this.id === 'next') return part.style.display === 'none' ? 100 : 220
+      return tops.get(this.id) ?? 0
+    })
+    return part
+  }
+  afterEach(() => document.body.replaceChildren())
+
+  it('glides what follows a part that comes into view or leaves it, and says how much room the part takes', () => {
+    const part = stage()
+    expect(glideFollowers(part, 'in')).toBe(120)
+    expect(glideFollowers(part, 'out')).toBe(120)
+    expect(moves).toEqual([
+      { id: 'next', from: 'translateY(-120px)' },
+      { id: 'next', from: 'translateY(120px)' },
+    ])
+    expect(scrolls).toEqual([])
+    expect(part.style.display).toBe('')
+  })
+
+  it('a part whose place is above the window comes and goes with the window: what is in view does not move', () => {
+    const part = stage()
+    // Coming in: its top is above the window's, so the room it takes is added above what is read.
+    scrolled = 150
+    expect(glideFollowers(part, 'in')).toBe(120)
+    expect(scrolls).toEqual([120])
+    // Going out while its end is still in view is seen: what follows glides up.
+    expect(glideFollowers(part, 'out')).toBe(120)
+    expect(scrolls).toEqual([120])
+    expect(moves).toEqual([{ id: 'next', from: 'translateY(120px)' }])
+    // Going out with all of it above the window: the window gives the room back.
+    scrolled = 300
+    expect(glideFollowers(part, 'out')).toBe(120)
+    expect(scrolls).toEqual([120, -120])
+    expect(moves).toHaveLength(1)
+  })
+
+  it('measuring without the part does not leave the window moved: at the end of the page it is put back where it was', () => {
+    let y = 300
+    // The browser's part: while the part is out the page is shorter, and a window past its end is moved to it.
+    const part = stage(() => void (y = 180))
+    vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => y)
+    const back: number[] = []
+    vi.spyOn(window, 'scrollTo').mockImplementation(((to: ScrollToOptions) => {
+      back.push(to.top ?? 0)
+      y = to.top ?? 0
+    }) as never)
+    glideFollowers(part, 'out')
+    expect(back).toEqual([300])
+    expect(y).toBe(300)
   })
 })

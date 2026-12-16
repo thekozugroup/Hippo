@@ -90,6 +90,7 @@ export {
   retryPendingSync,
   hasPendingSync,
   listRetiredLists,
+  oldLinkStaysOn,
   buildShareLink,
   topicOfList,
   sharedItemIdFor,

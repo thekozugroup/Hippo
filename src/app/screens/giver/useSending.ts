@@ -75,3 +75,16 @@ function useBannerSpoke(offline: boolean, waits: boolean, unsent: boolean): bool
   }, [offline, spoke, unsent])
   return spoke
 }
+
+/**
+ * Whether the screen's line says the wait although the banner would (`banner`, above): the
+ * banner is not in the window (the giver has scrolled down to the wishes), so nothing in view
+ * would say that a gift waits. Decided while the servers are not reached. In the moment after, in
+ * which the gifts go out, it stays as it was, so the line that said the wait also says its end.
+ */
+export function useLineForBanner(banner: boolean, offline: boolean, bannerSeen: boolean): boolean {
+  const [byLine, setByLine] = useState(false)
+  const now = !banner ? false : offline ? !bannerSeen : byLine
+  if (now !== byLine) setByLine(now)
+  return now
+}

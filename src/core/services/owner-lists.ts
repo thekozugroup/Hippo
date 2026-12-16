@@ -621,7 +621,7 @@ interface UnpublishContent {
   sharedItemIds: readonly string[]
 }
 
-function isUnpublishedMeta(ctx: OwnerContext, row: CachedEvent | undefined): boolean {
+function isUnpublishedMeta(ctx: Pick<OwnerContext, 'contentKey'>, row: CachedEvent | undefined): boolean {
   if (!row) return false
   const meta = tryParse(parseListMetaPayload, decryptJson(ctx.contentKey, row.event.content, row.d))
   return meta !== null && meta.status === 'unpublished' && meta.itemIds.length === 0
@@ -793,6 +793,21 @@ export async function repairRetiredLists(deps: CoreDeps, options: { listId?: str
 /** Retired records (no secrets) for a list, e.g. to show that an old link is still being cut off. */
 export async function listRetiredLists(db: HippoDb): Promise<Array<Omit<RetiredList, 'pending'> & { cutOff: boolean }>> {
   return (await db.retiredLists.toArray()).map(({ pending, ...r }) => ({ ...r, cutOff: pending === undefined }))
+}
+
+/**
+ * Whether a link this list had before "Make a new link" is still on: no relay has accepted the
+ * event that cuts it off (the meta event that says the list is no longer shared), so those who
+ * have that link still open what the relays hold under it.
+ */
+export async function oldLinkStaysOn(db: HippoDb, listId: string): Promise<boolean> {
+  for (const r of await db.retiredLists.toArray()) {
+    if (r.listId !== listId || r.reason !== 'rotated' || !r.pending) continue
+    const { topic, contentKey } = deriveContentKeys(r.pending.listSecret)
+    const meta = (await getCachedEvents(db, topic)).find((row) => row.d === metaSlot(topic))
+    if (!meta || meta.pending || !isUnpublishedMeta({ contentKey }, meta)) return true
+  }
+  return false
 }
 
 /**

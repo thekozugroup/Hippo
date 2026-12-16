@@ -31,10 +31,10 @@
   gap: var(--sp-3);
   min-width: 0;
 }
+/* A long server name wraps (at large text there is no room for it on one line), and is not cut. */
 .sync-servers__host {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .sync-servers__ok {
   flex: none;
