@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import { Button } from '../../ui/index.ts'
 import { useNotify } from '../core/notify.ts'
+import { askedToKeep } from './kept-offline.ts'
 import './UpdatePrompt.css'
 
 /** How often an open Hippo asks for a new version. */
@@ -28,7 +29,12 @@ export default function UpdatePrompt() {
       window.clearInterval(timer.current)
       timer.current = window.setInterval(() => void registration.update().catch(() => undefined), UPDATE_CHECK_MS)
     },
+    // "Your data" says whether the app is kept on this device, and must not go on saying it is
+    // being saved where the browser refused.
+    onRegisterError: () => askedToKeep(true),
   })
+  // The hook above asks the browser as this first renders.
+  useEffect(() => askedToKeep(), [])
 
   useEffect(() => {
     mounted.current = true

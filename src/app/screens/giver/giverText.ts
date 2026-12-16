@@ -15,25 +15,35 @@ export const OWNER_HIDDEN_NOTE = 'The list owner does not see who is getting wha
 export const NOT_SENT_NOTE = 'Not sent yet. Hippo keeps trying.'
 
 /**
- * What taking one of my gifts back changes for everyone else: the wish is open again, an amount
- * comes off it, or nothing (the gift did not count, or the wish has left the list). The sheet that
- * asks and the words said afterwards both go by it, so neither promises what will not happen.
+ * What taking one of my gifts back changes for everyone else: the wish is open again, there is
+ * more of it left to get (it was open all along), an amount comes off it, or nothing (the gift did
+ * not count, or the wish has left the list). The sheet that asks and the words said afterwards
+ * both go by it, so neither promises what will not happen.
  */
-export type TakeBack = { kind: 'open' | 'not-counted' | 'gone' } | { kind: 'money'; amount: Money }
+export type TakeBack = { kind: 'open' | 'not-counted' | 'gone' } | { kind: 'more'; count: number } | { kind: 'money'; amount: Money }
 
-/** `row` is my gift as the list shows it now; none when its wish is no longer on the list. */
-export function takeBackOf(row: ClaimRow | undefined): TakeBack {
+/**
+ * `row` is my gift as the list shows it now, and `state` its wish; none when the wish is no
+ * longer on the list.
+ */
+export function takeBackOf(row: ClaimRow | undefined, state?: Pick<ItemState, 'remainingQuantity'>): TakeBack {
   if (!row) return { kind: 'gone' }
   if (row.conflict || row.currencyMismatch) return { kind: 'not-counted' }
   if (row.kind === 'pledge' && row.amount) return { kind: 'money', amount: row.amount }
+  // Some of the wish was still to get with my gift counted: it never stopped being open.
+  if (state && state.remainingQuantity > 0) return { kind: 'more', count: Math.max(1, row.quantity) }
   return { kind: 'open' }
 }
+
+const moreLeft = (count: number) => `Others will see ${count === 1 ? 'one' : count} more left to get`
 
 /** Under "Take this back?", in the sheet that asks first. */
 export function takeBackQuestion(what: TakeBack, title: string): string {
   switch (what.kind) {
     case 'open':
       return `${title}. Others will see it as open again.`
+    case 'more':
+      return `${title}. ${moreLeft(what.count)}.`
     case 'money':
       return `Your ${moneyText(what.amount)} comes off ${title}.`
     case 'gone':
@@ -48,6 +58,8 @@ export function takenBack(what: TakeBack, offline = false): string {
   switch (what.kind) {
     case 'open':
       return offline ? 'Taken back on this device. Others will see it as open again once you are back online.' : 'Taken back. Others will see it as open again.'
+    case 'more':
+      return offline ? `Taken back on this device. ${moreLeft(what.count)} once you are back online.` : `Taken back. ${moreLeft(what.count)}.`
     case 'money':
       return offline ? `Taken back on this device. Your ${moneyText(what.amount)} comes off once you are back online.` : `Taken back. Your ${moneyText(what.amount)} no longer counts.`
     case 'gone':
@@ -183,11 +195,13 @@ export function giverStatus(item: ItemPayload, state: ItemState): PillState | nu
 /**
  * Whether a claim row needs its own line of text. A single full claim is already named by the
  * status pill, so only pledges (an amount), claims for several, conflicts and claims outside
- * the counted ones get a line.
+ * the counted ones get a line. One giver getting all of a wish wanted several times is named by
+ * the pill too ("Someone is getting these"), so that line would only repeat it.
  */
 export function rowNeedsText(row: ClaimRow, item: ItemPayload, state: ItemState): boolean {
   if (row.kind === 'pledge' || row.conflict || row.currencyMismatch) return true
   const granted = state.rows.filter((r) => r.kind === 'full' && !r.conflict)
+  if (granted.length === 1 && granted[0] === row && row.quantity >= item.quantity) return false
   return item.quantity > 1 || granted.length > 1
 }
 

@@ -163,7 +163,7 @@ export function GiverItemCard({ view, notSentClaimIds, onRequest, onMarkPurchase
                   Change
                 </Button>
               ) : null}
-              <Button variant="ghost" size="md" aria-describedby={titleId} onClick={() => onRequest({ mode: 'withdraw', title: item.title, claimId: row.claimId, itemId: item.id, what: takeBackOf(row) })}>
+              <Button variant="ghost" size="md" aria-describedby={titleId} onClick={() => onRequest({ mode: 'withdraw', title: item.title, claimId: row.claimId, itemId: item.id, what: takeBackOf(row, state) })}>
                 Take back
               </Button>
             </MyGiftLine>

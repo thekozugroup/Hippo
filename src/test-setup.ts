@@ -9,3 +9,6 @@ afterEach(() => {
     // Not a browser environment.
   }
 })
+
+// jsdom does not scroll: its `scrollTo` only prints "not implemented" (a test that reads the call sets its own).
+if (typeof window !== 'undefined') window.scrollTo = () => undefined

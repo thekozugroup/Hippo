@@ -299,8 +299,16 @@
 .giver-sending__line.is-leaving.is-swapped {
   animation-name: giver-sending-fade;
 }
+/* Its own keyframes, not the fade played backwards: a line that came by a swap and later leaves
+   by one must start a new animation then, and a change of direction alone would not (the line
+   would be gone in one frame). */
 .giver-sending__line.is-swap {
-  animation: giver-sending-fade var(--dur-exit) var(--ease) reverse backwards;
+  animation: giver-sending-in var(--dur-exit) var(--ease) backwards;
+}
+@keyframes giver-sending-in {
+  from {
+    opacity: 0;
+  }
 }
 @keyframes giver-sending-out {
   to {
@@ -324,6 +332,12 @@
 @media (forced-colors: active) {
   .giver-sending__line {
     border: 1px solid CanvasText;
+  }
+  /* The card's edge is a shadow, which forced colours drop: an outline inside the same box
+     stands in for it, so cards stay apart and nothing changes size. */
+  .giver-item {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
   }
 }
 /* Footer: one fact and one quiet action. */

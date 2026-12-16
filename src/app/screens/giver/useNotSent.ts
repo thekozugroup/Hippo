@@ -24,10 +24,14 @@ export function useBrowserOnline(): boolean {
  * A gift that was already waiting when the list opened (`opened`: the list has shown what this
  * device saved of it), and any gift while the browser is offline, says so at once.
  *
+ * `held`: gifts that have gone out while the list is read again before "Sent." is said
+ * (`useSentWatch`). One that says "Not sent yet" keeps saying it until then, as the screen's
+ * line does, so the card and the line never disagree; one that never said it does not start to.
+ *
  * The list holds this, not each line: the words add a line to a card, so the change is a render
  * of the list, and the cards below glide to their new place (`useListMotion`).
  */
-export function useNotSent(pending: readonly string[], opened = true): readonly string[] {
+export function useNotSent(pending: readonly string[], opened = true, held: readonly string[] = []): readonly string[] {
   const online = useBrowserOnline()
   const [late, setLate] = useState<ReadonlySet<string>>(() => new Set(pending))
   // The screen is there a moment before what this device saved of the list (`opened`): the gifts
@@ -40,7 +44,8 @@ export function useNotSent(pending: readonly string[], opened = true): readonly 
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   const key = pending.join('\n')
   // Sent: the next change to that gift gets the same moment to go out.
-  if ([...late].some((id) => !pending.includes(id))) setLate(new Set([...late].filter((id) => pending.includes(id))))
+  const stays = (id: string) => pending.includes(id) || held.includes(id)
+  if ([...late].some((id) => !stays(id))) setLate(new Set([...late].filter(stays)))
   useEffect(() => {
     const waiting = new Set(key ? key.split('\n') : [])
     for (const [id, t] of timers.current) {
@@ -63,5 +68,11 @@ export function useNotSent(pending: readonly string[], opened = true): readonly 
       all.clear()
     }
   }, [])
-  return online ? pending.filter((id) => late.has(id)) : pending
+  // What the cards said at the last render: a held gift keeps its words, and gets none anew.
+  const [said, setSaid] = useState<readonly string[]>([])
+  const waiting = online ? pending.filter((id) => late.has(id)) : pending
+  const kept = held.filter((id) => said.includes(id) && !waiting.includes(id))
+  const now = kept.length > 0 ? [...waiting, ...kept] : waiting
+  if (now.length !== said.length || now.some((id) => !said.includes(id))) setSaid(now)
+  return now
 }

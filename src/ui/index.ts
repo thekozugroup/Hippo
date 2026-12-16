@@ -3,6 +3,7 @@ export { wearFor, type Wear } from './occasion.ts'
 export { EXPANDED_QUERY, MEDIUM_QUERY, layoutSize, useLayoutSize } from './layout.ts'
 export type { LayoutSize } from './layout.ts'
 export { durationToken, easingToken, motionOff, useListMotion, useShiftMotion } from './motion.ts'
+export { lastInput } from './lastInput.ts'
 
 export { BigValue } from './components/BigValue.tsx'
 export type { BigValueProps } from './components/BigValue.tsx'

@@ -129,6 +129,22 @@ describe('giver wish card: my own gift', () => {
     expect(within(card).getByText('You are getting 1 of these')).toBeInTheDocument()
   })
 
+  it('one giver getting all of a wish wanted several times: the pill says it, and no line repeats it', () => {
+    const theirs = renderCard(item({ quantity: 2 }), [claim(OTHER, { quantity: 2 })])
+    expect(within(theirs).getByText('Someone is getting these', { selector: '.status-pill' })).toBeInTheDocument()
+    expect(within(theirs).queryByText(/2 of these/)).toBeNull()
+    cleanup()
+    const mine = renderCard(item({ quantity: 2 }), [claim(ME, { quantity: 2 })])
+    expect(within(mine).getByText("You're getting these", { selector: '.status-pill' })).toBeInTheDocument()
+    expect(within(mine).queryByText(/2 of these/)).toBeNull()
+    expect(within(mine).getByRole('button', { name: 'Take back' })).toBeInTheDocument()
+    cleanup()
+    // Two givers, one each: the pill cannot say who, so each has a line.
+    const both = renderCard(item({ quantity: 2 }), [claim(OTHER, { quantity: 1 }), claim(ME, { quantity: 1 }, T + 1000)])
+    expect(within(both).getByText('You are getting 1 of these')).toBeInTheDocument()
+    expect(within(both).getByText('Someone is getting 1 of these')).toBeInTheDocument()
+  })
+
   it('a gift made a moment ago says "Not sent yet" only once the send has taken a while, and at once when offline', () => {
     vi.useFakeTimers()
     const hook = renderHook(({ pending }: { pending: string[] }) => useNotSent(pending), { initialProps: { pending: [] as string[] } })
@@ -172,6 +188,39 @@ describe('giver wish card: my own gift', () => {
     const offline = renderHook(({ pending }: { pending: string[] }) => useNotSent(pending), { initialProps: { pending: [] as string[] } })
     offline.rerender({ pending: ['d'] })
     expect(offline.result.current).toEqual(['d'])
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it('a gift that went out keeps "Not sent yet" while the list is read again, as the screen\'s line does; one that never said it gets none', () => {
+    vi.useFakeTimers()
+    const hook = renderHook(({ pending, held }: { pending: string[]; held: string[] }) => useNotSent(pending, true, held), { initialProps: { pending: [] as string[], held: [] as string[] } })
+    hook.rerender({ pending: ['a'], held: [] })
+    act(() => vi.advanceTimersByTime(3000))
+    hook.rerender({ pending: ['a', 'b'], held: [] })
+    expect(hook.result.current).toEqual(['a'])
+    // Both went out. "a" said it was not sent, so it says so until the read is over; "b" never did.
+    hook.rerender({ pending: [], held: ['a', 'b'] })
+    expect(hook.result.current).toEqual(['a'])
+    act(() => vi.advanceTimersByTime(5000))
+    expect(hook.result.current).toEqual(['a'])
+    hook.rerender({ pending: [], held: [] })
+    expect(hook.result.current).toEqual([])
+    // The next change to "a" gets its own moment to go out, held or not.
+    hook.rerender({ pending: ['a'], held: [] })
+    expect(hook.result.current).toEqual([])
+    hook.unmount()
+
+    // Offline the words show at once; back online and sent, they stay through the read too.
+    const line = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    const offline = renderHook(({ pending, held }: { pending: string[]; held: string[] }) => useNotSent(pending, true, held), { initialProps: { pending: ['d'], held: [] as string[] } })
+    expect(offline.result.current).toEqual(['d'])
+    line.mockReturnValue(true)
+    act(() => void window.dispatchEvent(new Event('online')))
+    offline.rerender({ pending: [], held: ['d'] })
+    expect(offline.result.current).toEqual(['d'])
+    offline.rerender({ pending: [], held: [] })
+    expect(offline.result.current).toEqual([])
     vi.restoreAllMocks()
     vi.useRealTimers()
   })

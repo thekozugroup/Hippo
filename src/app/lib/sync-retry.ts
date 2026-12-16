@@ -158,3 +158,21 @@ export function pendingWatch(changed: () => void): (lists: readonly { id: string
     if (before !== null && [...now].some((id) => !before.has(id))) changed()
   }
 }
+
+/** How long after a failed query the lists are watched again. */
+export const WATCH_AGAIN_MS = 30_000
+
+/**
+ * Keeps `pendingWatch` fed from a live query of the shared lists (`subscribe` starts one). A
+ * query that fails has ended, so the lists are watched again a while later (the database may be
+ * back). What waited before the failure is remembered: a list that started waiting in between
+ * is news when the query answers again.
+ */
+export function watchPending(
+  subscribe: (observer: { next: (lists: readonly { id: string; syncPending?: boolean }[]) => void; error: () => void }) => unknown,
+  changed: () => void,
+): void {
+  const next = pendingWatch(changed)
+  const watch = () => void subscribe({ next, error: () => void setTimeout(watch, WATCH_AGAIN_MS) })
+  watch()
+}

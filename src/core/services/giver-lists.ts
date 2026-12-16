@@ -835,7 +835,8 @@ export class GiverListSession {
    */
   async refresh(options: { timeoutMs?: number } = {}): Promise<NostrEvent[]> {
     const remote = await this.transport.fetch(giverFilter(this.topic), options.timeoutMs === undefined ? undefined : { timeoutMs: options.timeoutMs })
-    for (const e of remote) this.receive(e)
+    // A list closed while the read was under way takes nothing in any more.
+    if (!this.stopped) for (const e of remote) this.receive(e)
     return remote
   }
 

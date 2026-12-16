@@ -3,7 +3,7 @@
 
 import { liveQuery } from 'dexie'
 import { applyRelayOverrideFromUrl, createCore, TimeSync, type Core } from '../../core/index.ts'
-import { pendingWatch, startSyncRetry, type SyncRetry } from '../lib/sync-retry.ts'
+import { startSyncRetry, watchPending, type SyncRetry } from '../lib/sync-retry.ts'
 import { siteAddress } from '../lib/site-address.ts'
 import { clockFetch, isNativeApp, siteFileFetcher } from '../native/index.ts'
 import { bootAccount, resumeAccount } from './account.ts'
@@ -69,15 +69,7 @@ export function getAppCore(): Core {
     })
     // A list that starts waiting by any route (a list made on a shared wishlist, a change that
     // came from another device) is sent a moment later, whether or not a screen sends it itself.
-    const see = pendingWatch(() => retry?.changed())
-    const watchLists = () => {
-      liveQuery(() => core.db.sharedLists.toArray()).subscribe({
-        next: see,
-        // A query that failed has ended: watch again in a while (the database may be back).
-        error: () => void setTimeout(watchLists, 30_000),
-      })
-    }
-    watchLists()
+    watchPending((observer) => liveQuery(() => core.db.sharedLists.toArray()).subscribe(observer), () => retry?.changed())
     // Once at start: what the relays hold for the shared wishlist may differ from what this device
     // would publish (a device on 0.2.2 sent it without the lists inside it); then it is sent again.
     void reconciled

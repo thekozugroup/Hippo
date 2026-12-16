@@ -32,8 +32,10 @@ export function useTakeBack(session: GiverListSession, sent: SentWatch, onSettle
     const done = begin()
     if (!done) return
     // What is said goes by the gift as it is at the press: a gift that did not count leaves the
-    // wish with whoever has it, so nothing is "open again".
-    const what = takeBackOf(myRow(session.getSnapshot().items, itemId, claimId))
+    // wish with whoever has it, and one of several leaves a wish that was open all along, so
+    // neither is "open again".
+    const items = session.getSnapshot().items
+    const what = takeBackOf(myRow(items, itemId, claimId), items.find((v) => v.item.id === itemId)?.state)
     const fb = claimFeedback({
       ok: takenBack(what),
       offline: takenBack(what, true),

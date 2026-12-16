@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { CalendarPlus, CloudOff, Copy, LockKeyhole, RefreshCw, Share2, UserRound, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { useLocation } from 'wouter'
-import { BottomSheet, Button, Chip, cx, durationToken, EmptyState, IconButton, IconSwap, LabelSwap, LinkButton, SectionHeader, Skeleton, StatusPill, SuccessCheck, TwoTone, useListMotion } from '../../../ui/index.ts'
+import { BottomSheet, Button, Chip, cx, durationToken, EmptyState, IconButton, IconSwap, LabelSwap, lastInput, LinkButton, SectionHeader, Skeleton, StatusPill, SuccessCheck, TwoTone, useListMotion } from '../../../ui/index.ts'
 import {
   buildGuestShareLink,
   extractSharePayload,
@@ -79,6 +79,9 @@ function ConnectionBanner({ hasList, onRetry }: { hasList: boolean; onRetry: () 
   )
 }
 
+/** How long past its animation a leaving line may stay before it is taken away regardless. */
+const LEAVE_SPARE_MS = 100
+
 /**
  * A quiet line while some of my gifts have waited a while for the sync servers (the cards say
  * which, "Not sent yet"). It is one polite live region that stays in place, so it is announced
@@ -92,11 +95,17 @@ function ConnectionBanner({ hasList, onRetry }: { hasList: boolean; onRetry: () 
  * takes focus is never brought into view under it. Room once given stays for as long as the list
  * is open, so nothing moves when the line goes either.
  */
-export function SendingNote({ waiting, sent = 0, unsent = 0, onShown }: { waiting: boolean; sent?: number; unsent?: number; onShown?: () => void }) {
+export function SendingNote({ waiting, holding = false, sent = 0, unsent = 0, onShown }: { waiting: boolean; holding?: boolean; sent?: number; unsent?: number; onShown?: () => void }) {
   const line = useRef<HTMLSpanElement>(null)
   const browserOnline = useBrowserOnline()
   const [late, setLate] = useState(false)
-  if (!waiting && late) setLate(false)
+  // Whether the waiting words were showing at the last render.
+  const [seen, setSeen] = useState(false)
+  // The gifts have gone out and the list is being read again before "Sent." is said (`holding`):
+  // a line that shows stays as it is until then. It keeps a line, and never brings one: gifts the
+  // line never showed are not said to be waiting once they have been sent.
+  const kept = holding && seen
+  if (!waiting && !kept && late) setLate(false)
   useEffect(() => {
     if (!waiting) return
     const t = setTimeout(() => setLate(true), LATE_SEND_MS)
@@ -112,11 +121,10 @@ export function SendingNote({ waiting, sent = 0, unsent = 0, onShown }: { waitin
     return () => clearTimeout(t)
   }, [browserOnline, online])
   // Offline nothing is on its way, so there is no quick send to wait out: the line is there at once.
-  const shown = waiting && (late || !online)
+  const shown = (waiting && (late || !online)) || kept
   // "Sent." takes the line's place for a moment, then the line goes. It is the end of a wait that
   // was said here: gifts that went out before the line ever showed get no "Sent." from nowhere.
   // `unsent` takes it back at once (the gifts turned out not to count; their own message says so).
-  const [seen, setSeen] = useState(shown)
   const [said, setSaid] = useState({ sent, unsent })
   const [doneWas, setDone] = useState(false)
   // Known in this very render, so what follows sees one state and not one that is half changed.
@@ -148,9 +156,11 @@ export function SendingNote({ waiting, sent = 0, unsent = 0, onShown }: { waitin
     setWas({ state, text: waitingText, swap: was.state !== state ? was.state !== null && state !== null : was.swap })
     if (was.state !== state) setLeaving(was.state ? { state: was.state, text: was.text, swapped: state !== null } : null)
   }
+  // The line goes when its leaving animation has ended (so it is never cut short of nothing); the
+  // timer is for where no animation runs (reduced motion) or its end is not reported.
   useEffect(() => {
     if (!leaving) return
-    const t = setTimeout(() => setLeaving(null), durationToken('--dur-exit', 160))
+    const t = setTimeout(() => setLeaving(null), durationToken('--dur-exit', 160) + LEAVE_SPARE_MS)
     return () => clearTimeout(t)
   }, [leaving])
   useLayoutEffect(() => {
@@ -187,6 +197,8 @@ export function SendingNote({ waiting, sent = 0, unsent = 0, onShown }: { waitin
             key={kind}
             ref={live ? line : undefined}
             aria-hidden={out ? 'true' : undefined}
+            // The check inside has animations of its own: only the line's own end counts.
+            onAnimationEnd={out ? (e) => e.target === e.currentTarget && setLeaving(null) : undefined}
             className={cx(
               'giver-sending__line',
               kind === 'sent' && 'giver-sending__line--sent',
@@ -212,9 +224,12 @@ function focusItem(itemId: string | undefined): void {
     document.querySelector<HTMLElement>('h1')
   if (!target) return
   // Focus never moves the page by itself. A heading that is whole in the window (the usual case:
-  // the press was on its card) takes focus where it is. One that is cut off or out of the window
-  // is brought in by the shortest way, so the focused name is never out of view.
+  // the press was on its card) takes focus where it is. For someone using the keyboard, one that
+  // is cut off or out of the window is brought in by the shortest way, so the focused name is
+  // never out of view. After a press with a finger or a mouse there is no focus to see (no ring),
+  // and the page stays where the press was made.
   target.focus({ preventScroll: true })
+  if (lastInput() === 'pointer') return
   const box = target.getBoundingClientRect()
   if (box.top < 0 || box.bottom > window.innerHeight) target.scrollIntoView({ block: 'nearest' })
 }
@@ -484,7 +499,7 @@ function GiverList({
   const [cardsView, setCardsView] = useState(view)
   if (!request && cardsView !== view) setCardsView(view)
   const cards = request ? cardsView : view
-  const notSent = useNotSent(cards.pendingClaimIds, view.meta !== null)
+  const notSent = useNotSent(cards.pendingClaimIds, view.meta !== null, sentSaid.held)
   // A card that grows by a line (a gift of mine, with its actions) moves everything under it: the
   // cards below and the rest of the page glide to their new place and do not jump.
   const cardList = useRef<HTMLDivElement>(null)
@@ -601,7 +616,7 @@ function GiverList({
 
       {view.status === 'offline' ? <ConnectionBanner hasList={meta !== null} onRetry={() => session.retryNow()} /> : null}
       {/* While the sync servers are not reached at all, the banner above says it already. */}
-      {meta && view.status !== 'unpublished' ? <SendingNote waiting={view.status !== 'offline' && (view.pendingClaimIds.length > 0 || sentSaid.holding)} sent={sentSaid.said} unsent={sentSaid.unsaid} onShown={watchShown} /> : null}
+      {meta && view.status !== 'unpublished' ? <SendingNote waiting={view.status !== 'offline' && view.pendingClaimIds.length > 0} holding={sentSaid.held.length > 0} sent={sentSaid.said} unsent={sentSaid.unsaid} onShown={watchShown} /> : null}
 
       {showIntro && meta && view.status !== 'unpublished' && !gone ? (
         <GiverIntro

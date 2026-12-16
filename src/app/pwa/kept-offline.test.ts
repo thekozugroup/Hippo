@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react'
-import { offlineFact, useKeptOffline } from './kept-offline.ts'
+import { askedToKeep, forgetAsked, offlineFact, useKeptOffline } from './kept-offline.ts'
 
 /** The browser's service worker container, as far as the hook reads it. */
 function workers(value: { controller: object | null; ready: Promise<unknown>; getRegistration?: () => Promise<unknown> } | undefined) {
@@ -33,40 +33,114 @@ describe('useKeptOffline', () => {
     expect(result.current).toBe('yes')
   })
 
-  it('says no once it is clear that the browser registered nothing, and never "still being saved" for good', async () => {
-    vi.useFakeTimers()
-    vi.spyOn(performance, 'now').mockReturnValue(4_000)
-    try {
-      // Registering was refused: `ready` never settles, and there is no registration.
-      workers({ controller: null, ready: new Promise(() => undefined), getRegistration: () => Promise.resolve(undefined) })
-      const refused = renderHook(() => useKeptOffline(false))
-      expect(refused.result.current).toBe('soon')
-      // The page loaded four seconds ago: the browser has until ten.
-      await act(() => vi.advanceTimersByTimeAsync(5_999))
-      expect(refused.result.current).toBe('soon')
-      await act(() => vi.advanceTimersByTimeAsync(1))
-      expect(refused.result.current).toBe('no')
-      refused.unmount()
+  describe('where no worker was registered: never "still being saved" for good, and never "does not keep" early', () => {
+    let clock = 0
+    const refusedWorkers = () => workers({ controller: null, ready: new Promise(() => undefined), getRegistration: () => Promise.resolve(undefined) })
+    const pass = async (ms: number) => {
+      clock += ms
+      await act(() => vi.advanceTimersByTimeAsync(ms))
+    }
+    beforeEach(() => {
+      vi.useFakeTimers()
+      clock = 4_000
+      vi.spyOn(performance, 'now').mockImplementation(() => clock)
+      forgetAsked()
+    })
+    afterEach(() => {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+      forgetAsked()
+    })
 
-      // A registration whose worker is still installing is being saved: the line stays.
+    it('says no ten seconds after the browser was asked and registered nothing', async () => {
+      refusedWorkers()
+      askedToKeep()
+      const { result } = renderHook(() => useKeptOffline(false))
+      expect(result.current).toBe('soon')
+      await pass(9_999)
+      expect(result.current).toBe('soon')
+      await pass(1)
+      expect(result.current).toBe('no')
+    })
+
+    it('counts from when the browser was asked, not from when the page began to load', async () => {
+      refusedWorkers()
+      const { result } = renderHook(() => useKeptOffline(false))
+      // A slow first load: the code that asks arrives 20 seconds in.
+      await pass(20_000)
+      expect(result.current).toBe('soon')
+      act(() => askedToKeep())
+      await pass(9_999)
+      expect(result.current).toBe('soon')
+      await pass(1)
+      expect(result.current).toBe('no')
+    })
+
+    it('says no at once when the browser refuses', async () => {
+      refusedWorkers()
+      askedToKeep()
+      const { result } = renderHook(() => useKeptOffline(false))
+      await pass(500)
+      expect(result.current).toBe('soon')
+      act(() => askedToKeep(true))
+      await pass(0)
+      expect(result.current).toBe('no')
+    })
+
+    it('waits for the page to load: the browser registers nothing before that', async () => {
+      refusedWorkers()
+      const state = vi.spyOn(document, 'readyState', 'get').mockReturnValue('loading')
+      askedToKeep()
+      const { result } = renderHook(() => useKeptOffline(false))
+      await pass(120_000)
+      expect(result.current).toBe('soon')
+      // The page finishes loading only now: the ten seconds count from here.
+      state.mockReturnValue('complete')
+      vi.spyOn(performance, 'getEntriesByType').mockReturnValue([{ loadEventStart: clock } as PerformanceNavigationTiming])
+      act(() => void window.dispatchEvent(new Event('load')))
+      await pass(9_999)
+      expect(result.current).toBe('soon')
+      await pass(1)
+      expect(result.current).toBe('no')
+    })
+
+    it('says no a minute after the page loaded when the question was never asked (its code did not load)', async () => {
+      refusedWorkers()
+      clock = 0
+      const { result } = renderHook(() => useKeptOffline(false))
+      await pass(59_999)
+      expect(result.current).toBe('soon')
+      await pass(1)
+      expect(result.current).toBe('no')
+    })
+
+    it('keeps "still being saved" while a worker is installing, and a registration that comes late still counts', async () => {
       workers({ controller: null, ready: new Promise(() => undefined) })
+      askedToKeep()
       const saving = renderHook(() => useKeptOffline(false))
-      await act(() => vi.advanceTimersByTimeAsync(20_000))
+      await pass(20_000)
       expect(saving.result.current).toBe('soon')
       saving.unmount()
 
-      // A registration that came late still counts once the app is saved.
       let saved!: () => void
       workers({ controller: null, ready: new Promise<void>((resolve) => (saved = resolve)), getRegistration: () => Promise.resolve(undefined) })
       const late = renderHook(() => useKeptOffline(false))
-      await act(() => vi.advanceTimersByTimeAsync(6_000))
+      await pass(10_000)
       expect(late.result.current).toBe('no')
       await act(async () => saved())
       expect(late.result.current).toBe('yes')
-    } finally {
-      vi.restoreAllMocks()
-      vi.useRealTimers()
-    }
+    })
+
+    it('stops its timer and its listener with the screen', async () => {
+      refusedWorkers()
+      askedToKeep()
+      const off = vi.spyOn(window, 'removeEventListener')
+      const { result, unmount } = renderHook(() => useKeptOffline(false))
+      unmount()
+      expect(off).toHaveBeenCalledWith('load', expect.any(Function))
+      expect(vi.getTimerCount()).toBe(0)
+      expect(result.current).toBe('soon')
+    })
   })
 })
 

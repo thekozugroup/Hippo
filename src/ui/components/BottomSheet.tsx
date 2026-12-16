@@ -2,6 +2,7 @@ import { useEffect, useId, useRef } from 'react'
 import type { ComponentPropsWithRef, MouseEvent, PointerEvent, ReactNode, SyntheticEvent } from 'react'
 import { X } from 'lucide-react'
 import { cx } from '../cx.ts'
+import { lastInput } from '../lastInput.ts'
 import { mergeRefs } from '../refs.ts'
 import { IconButton } from './IconButton.tsx'
 import './BottomSheet.css'
@@ -64,29 +65,13 @@ const FOCUSABLE =
 const TEXT_ENTRY = 'textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"])'
 
 /**
- * The last way the person acted on the page: with a pointer (a finger, a mouse, a pen) or with
- * the keyboard. Nothing until the first input.
- */
-let lastInput: 'pointer' | 'keyboard' | null = null
-if (typeof document !== 'undefined') {
-  document.addEventListener('pointerdown', () => (lastInput = 'pointer'), true)
-  document.addEventListener(
-    'keydown',
-    (e) => {
-      // A shortcut held for something else is not a way of using the page.
-      if (!e.metaKey && !e.ctrlKey && !e.altKey) lastInput = 'keyboard'
-    },
-    true,
-  )
-}
-
-/**
  * Whether the control that opened the sheet was pressed and not used from the keyboard. The last
  * input says so. Before any input (a sheet opened by the app itself), a control that holds focus
  * without a focus ring was pressed; with no such control, or no way to tell, the keyboard is assumed.
  */
 function openedByPress(opener: HTMLElement | null): boolean {
-  if (lastInput !== null) return lastInput === 'pointer'
+  const input = lastInput()
+  if (input !== null) return input === 'pointer'
   if (!opener || opener === document.body) return false
   try {
     return !opener.matches(':focus-visible')

@@ -205,6 +205,19 @@ describe('taking a gift back: what is said is what happens', () => {
     expect(takeBackQuestion(what, 'Board game')).toBe('Board game is no longer on the list. This clears it from your gifts.')
     expect(takenBack(what)).toBe('Taken back.')
   })
+  it('a gift on a wish that was open all along (some were still left): "open again" is not said', () => {
+    const one = takeBackOf(row({}), { remainingQuantity: 2 })
+    expect(takeBackQuestion(one, 'Mug')).toBe('Mug. Others will see one more left to get.')
+    expect(takenBack(one)).toBe('Taken back. Others will see one more left to get.')
+    expect(takenBack(one, true)).toBe('Taken back on this device. Others will see one more left to get once you are back online.')
+    const two = takeBackOf(row({ quantity: 2 }), { remainingQuantity: 1 })
+    expect(takeBackQuestion(two, 'Mug')).toBe('Mug. Others will see 2 more left to get.')
+    expect(takenBack(two)).toBe('Taken back. Others will see 2 more left to get.')
+    // Mine was the last one: the wish was closed, and is open again.
+    expect(takeBackOf(row({}), { remainingQuantity: 0 })).toEqual({ kind: 'open' })
+    // A gift that does not count changes nothing, however many are left.
+    expect(takeBackOf(row({ conflict: true }), { remainingQuantity: 2 })).toEqual({ kind: 'not-counted' })
+  })
 })
 
 describe('orderHighlights', () => {

@@ -1,4 +1,4 @@
-import { pendingWatch, startSyncRetry } from './sync-retry.ts'
+import { pendingWatch, startSyncRetry, WATCH_AGAIN_MS, watchPending } from './sync-retry.ts'
 
 function fakeEnv() {
   const target = new EventTarget()
@@ -146,5 +146,41 @@ describe('pendingWatch: a list that starts waiting', () => {
     see([])
     see([{ id: 'new', syncPending: true }])
     expect(changed).toHaveBeenCalledTimes(1)
+  })
+
+  it('goes by which lists wait, not by how many: one sent and another waiting in the same change is news', () => {
+    const changed = vi.fn()
+    const see = pendingWatch(changed)
+    see([{ id: 'a', syncPending: true }, { id: 'b' }])
+    see([{ id: 'a' }, { id: 'b', syncPending: true }])
+    expect(changed).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('watchPending: the live query behind it', () => {
+  type Observer = Parameters<Parameters<typeof watchPending>[0]>[0]
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('watches again 30 seconds after the query failed, once, and remembers what waited before', () => {
+    const observers: Observer[] = []
+    const changed = vi.fn()
+    watchPending((o) => observers.push(o), changed)
+    expect(observers).toHaveLength(1)
+    observers[0]?.next([{ id: 'a' }])
+    observers[0]?.error()
+    vi.advanceTimersByTime(WATCH_AGAIN_MS - 1)
+    expect(observers).toHaveLength(1)
+    vi.advanceTimersByTime(1)
+    expect(observers).toHaveLength(2)
+    // A list that started waiting while nothing watched: the new query's first answer says so.
+    observers[1]?.next([{ id: 'a', syncPending: true }])
+    expect(changed).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(10 * WATCH_AGAIN_MS)
+    expect(observers).toHaveLength(2)
+    // Every failure is followed by one new query.
+    observers[1]?.error()
+    vi.advanceTimersByTime(WATCH_AGAIN_MS)
+    expect(observers).toHaveLength(3)
   })
 })

@@ -317,6 +317,20 @@ test('feel: a one-press claim moves the cards below into place, and the waiting 
     assert.ok(await nameInView(), `after "${press}" the focused name is in the window`)
   }
   await page.waitForTimeout(400)
+  // The same press with a finger or a mouse shows no focus, so it moves nothing: the name takes
+  // focus where it is, and the page stays where the press was made.
+  for (const [press, after] of [['Take back', "I'll get this"], ["I'll get this", 'Take back']]) {
+    await first.locator('h3').evaluate((h) => window.scrollBy(0, h.getBoundingClientRect().bottom + 2))
+    const before = await page.evaluate(() => scrollY)
+    const box = await first.getByRole('button', { name: press }).boundingBox()
+    assert.ok(box.y >= 0 && box.y + box.height <= 844, 'the button is in the window')
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await first.getByRole('button', { name: after }).waitFor()
+    await page.waitForTimeout(400)
+    assert.equal(await page.evaluate(() => document.activeElement.tagName), 'H3')
+    assert.equal(await page.evaluate(() => scrollY), before, `a pointer press on "${press}" does not scroll the page`)
+  }
+  await page.waitForTimeout(400)
 
   // A gift that cannot be sent: the fixed line comes, and the page keeps room for it at its end.
   relay.pause()
@@ -336,6 +350,18 @@ test('feel: a one-press claim moves the cards below into place, and the waiting 
         .map((el) => el.textContent.trim().slice(0, 40))
     })
     assert.deepEqual(under, [], 'nothing of the page is under the line at the end of the page')
+    // The card and the line say the same for as long as either says the gift waits: after the
+    // servers accept it, both stay until the list has been read again, and end together.
+    await page.evaluate(() => {
+      window.__apart = []
+      const look = () => {
+        const line = document.querySelector('.giver-sending__line:not(.is-leaving):not(.giver-sending__line--sent)')
+        const label = [...document.querySelectorAll('.giver-line__pending')].some((el) => el.textContent.includes('Not sent yet'))
+        if (Boolean(line) !== label) window.__apart.push(line ? 'the line says it waits, the card does not' : 'the card says it waits, the line does not')
+      }
+      look()
+      new MutationObserver(look).observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true })
+    })
   } finally {
     relay.resume()
   }
@@ -345,6 +371,8 @@ test('feel: a one-press claim moves the cards below into place, and the waiting 
   await page.locator('.giver-sending__line.is-leaving').waitFor({ state: 'detached', timeout: 2000 })
   assert.equal(await page.locator('.giver-sending').textContent(), 'Sent.')
   assert.equal(await page.locator('.toast').count(), 0)
+  assert.deepEqual(await page.evaluate(() => window.__apart), [], 'the card and the line agree')
+  assert.equal(await page.getByText('Not sent yet').count(), 0)
   await page.locator('.giver-sending__line').waitFor({ state: 'detached', timeout: 6000 })
   assertNoProblems(u.problems.filter((p) => !/WebSocket|ERR_CONNECTION|connection/i.test(p)))
   await u.context.close()

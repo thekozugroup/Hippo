@@ -2,11 +2,12 @@ import { useState } from 'react'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { NotifyProvider } from '../core/NotifyProvider.tsx'
+import { forgetAsked, useKeptOffline } from './kept-offline.ts'
 import UpdatePrompt, { UPDATE_CHECK_MS } from './UpdatePrompt.tsx'
 
 // The plugin's hook, driven by the test: the options it was given, the update call, and a way to say a new version waits.
 const sw = vi.hoisted(() => ({
-  options: undefined as undefined | { onRegisteredSW?: (url: string, r: ServiceWorkerRegistration | undefined) => void },
+  options: undefined as undefined | { onRegisteredSW?: (url: string, r: ServiceWorkerRegistration | undefined) => void; onRegisterError?: (error: unknown) => void },
   update: vi.fn<(reload?: boolean) => Promise<void>>(),
   setNeedRefresh: (() => undefined) as (value: boolean) => void,
 }))
@@ -69,5 +70,25 @@ describe('UpdatePrompt', () => {
     act(() => sw.options?.onRegisteredSW?.('sw.js', registration))
     act(() => vi.advanceTimersByTime(3 * UPDATE_CHECK_MS))
     expect(registration.update).toHaveBeenCalledTimes(1)
+  })
+
+  it('tells "Your data" that the browser was asked to keep the app, and at once when it refuses', async () => {
+    forgetAsked()
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { controller: null, ready: new Promise(() => undefined), getRegistration: () => Promise.resolve(undefined) } })
+    try {
+      const Line = () => <p data-testid="kept">{useKeptOffline(false)}</p>
+      render(
+        <NotifyProvider>
+          <UpdatePrompt />
+          <Line />
+        </NotifyProvider>,
+      )
+      expect(screen.getByTestId('kept')).toHaveTextContent('soon')
+      act(() => sw.options?.onRegisterError?.(new Error('refused')))
+      await waitFor(() => expect(screen.getByTestId('kept')).toHaveTextContent('no'))
+    } finally {
+      delete (navigator as { serviceWorker?: unknown }).serviceWorker
+      forgetAsked()
+    }
   })
 })

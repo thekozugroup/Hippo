@@ -1,5 +1,8 @@
-import type { ClaimActionResult, ClaimOutcome, ClaimPayload } from '../../../core/index.ts'
-import { claimFeedback, createSentWatch, type MyGift } from './claimFeedback.ts'
+import { createElement, type ReactNode } from 'react'
+import { act, renderHook } from '@testing-library/react'
+import type { ClaimActionResult, ClaimOutcome, ClaimPayload, GiverListSession } from '../../../core/index.ts'
+import { NotifyContext } from '../../core/notify.ts'
+import { claimFeedback, CONFIRM_MS, createSentWatch, SETTLE_MS, useSentWatch, type MyGift } from './claimFeedback.ts'
 import { SENT_NOTE } from './giverText.ts'
 
 const OK = 'You are getting Wool socks.'
@@ -281,7 +284,7 @@ describe('"Sent." on the giver screen waits for the list to be read again', () =
           reads += 1
           return new Promise<void>((resolve) => (answer = resolve))
         },
-        hold: (holding) => log.push(holding ? 'hold' : 'release'),
+        hold: (held) => log.push(held.length > 0 ? `hold ${held.join(' ')}` : 'release'),
         unsay: () => log.push('UNSAY'),
       },
     )
@@ -312,10 +315,10 @@ describe('"Sent." on the giver screen waits for the list to be read again', () =
     expect(h.watch.watch(['c1'])).toBe(true)
     h.setPending([])
     // Accepted by the servers: not "Sent." yet, and the line is held as it is.
-    expect(h.log).toEqual(['hold'])
+    expect(h.log).toEqual(['hold c1'])
     expect(h.reads()).toBe(1)
     await h.answer()
-    expect(h.log).toEqual(['hold', 'release', 'SENT'])
+    expect(h.log).toEqual(['hold c1', 'release', 'SENT'])
   })
 
   it('never says "Sent." for a gift the read shows was beaten: only its own message', async () => {
@@ -325,7 +328,7 @@ describe('"Sent." on the giver screen waits for the list to be read again', () =
     // The read brings the other giver's earlier gift.
     h.setGifts([{ id: 'c1', title: 'Wool socks', lost: 'taken' }])
     await h.answer()
-    expect(h.log).toEqual(['hold', LOST, 'release'])
+    expect(h.log).toEqual(['hold c1', LOST, 'release'])
   })
 
   it('takes "Sent." back when the gift it was said for is beaten a moment later', async () => {
@@ -335,7 +338,7 @@ describe('"Sent." on the giver screen waits for the list to be read again', () =
     await h.answer()
     h.setGifts([{ id: 'c1', title: 'Wool socks', lost: 'taken' }])
     h.setGifts([{ id: 'c1', title: 'Wool socks', lost: 'taken' }])
-    expect(h.log).toEqual(['hold', 'release', 'SENT', 'UNSAY', LOST])
+    expect(h.log).toEqual(['hold c1', 'release', 'SENT', 'UNSAY', LOST])
   })
 
   it('keeps "Sent." while one of the gifts it was said for still counts', async () => {
@@ -352,7 +355,7 @@ describe('"Sent." on the giver screen waits for the list to be read again', () =
       { id: 'c1', title: 'Wool socks', lost: 'taken' },
       { id: 'c2', title: 'Tea set', lost: null },
     ])
-    expect(h.log).toEqual(['hold', 'release', 'SENT', LOST])
+    expect(h.log).toEqual(['hold c1 c2', 'release', 'SENT', LOST])
   })
 
   it('a gift that begins to wait during the read joins the others: one "Sent." for all, after one more read', async () => {
@@ -366,11 +369,30 @@ describe('"Sent." on the giver screen waits for the list to be read again', () =
     h.setPending(['c2'])
     h.watch.watch(['c2'])
     await h.answer()
-    expect(h.log).toEqual(['hold', 'release'])
+    expect(h.log).toEqual(['hold c1', 'release'])
     h.setPending([])
     expect(h.reads()).toBe(2)
     await h.answer()
-    expect(h.log).toEqual(['hold', 'release', 'hold', 'release', 'SENT'])
+    expect(h.log).toEqual(['hold c1', 'release', 'hold c1 c2', 'release', 'SENT'])
+  })
+
+  it('a gift that goes out during the read is held with the others, and "Sent." is said once for all', async () => {
+    const h = screenWatch()
+    h.setGifts([
+      { id: 'c1', title: 'Wool socks', lost: null },
+      { id: 'c2', title: 'Tea set', lost: null },
+    ])
+    h.watch.watch(['c1'])
+    h.setPending(['c2'])
+    expect(h.log).toEqual(['hold c1'])
+    h.watch.watch(['c2'])
+    h.setPending([])
+    // Any other change to the list meanwhile is not news to the screen.
+    h.setPending([])
+    expect(h.log).toEqual(['hold c1', 'hold c1 c2'])
+    expect(h.reads()).toBe(1)
+    await h.answer()
+    expect(h.log).toEqual(['hold c1', 'hold c1 c2', 'release', 'SENT'])
   })
 
   it('says "Sent." on the servers\' own word when the read fails', async () => {
@@ -389,5 +411,74 @@ describe('"Sent." on the giver screen waits for the list to be read again', () =
     expect(log).toEqual([])
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(log).toEqual(['SENT'])
+  })
+})
+
+describe('useSentWatch: what the screen waits for before "Sent."', () => {
+  const row = (lost: boolean) => ({ claimId: 'c1', mine: true, conflict: lost, currencyMismatch: false })
+
+  /** A list with my gift `c1` on it, waiting to be sent; `read` is the list being read again. */
+  function screen() {
+    const notify = vi.fn()
+    const listeners = new Set<() => void>()
+    let view = { pendingClaimIds: ['c1'], items: [{ item: { title: 'Wool socks' }, state: { rows: [row(false)] } }] }
+    const read = vi.fn(() => new Promise<never[]>(() => undefined))
+    const session = {
+      getSnapshot: () => view,
+      subscribe: (fn: () => void) => {
+        listeners.add(fn)
+        return () => listeners.delete(fn)
+      },
+      refresh: read,
+    } as unknown as GiverListSession
+    const hook = renderHook(() => useSentWatch(session), { wrapper: ({ children }: { children: ReactNode }) => createElement(NotifyContext, { value: notify }, children) })
+    const change = (next: Partial<typeof view>) =>
+      act(() => {
+        view = { ...view, ...next }
+        for (const fn of listeners) fn()
+      })
+    return { hook, notify, read, change, said: () => hook.result.current[1] }
+  }
+
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('gives a gift sent just before mine a moment to arrive, then reads the list, then says "Sent."', async () => {
+    const s = screen()
+    s.hook.result.current[0].watch(['c1'])
+    s.change({ pendingClaimIds: [] })
+    expect(s.said()).toMatchObject({ said: 0, held: ['c1'] })
+    await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS - 1))
+    expect(s.read).not.toHaveBeenCalled()
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(s.read).toHaveBeenCalledTimes(1)
+    expect(s.read).toHaveBeenCalledWith({ timeoutMs: CONFIRM_MS })
+    // The read does not answer: the servers' acceptance is the word once it has had its time.
+    await act(() => vi.advanceTimersByTimeAsync(CONFIRM_MS - 1))
+    expect(s.said()).toMatchObject({ said: 0, held: ['c1'] })
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(s.said()).toMatchObject({ said: 1, unsaid: 0, held: [] })
+  })
+
+  it('says only that the gift does not count when the other gift arrives in that moment', async () => {
+    const s = screen()
+    s.hook.result.current[0].watch(['c1'])
+    s.change({ pendingClaimIds: [] })
+    await act(() => vi.advanceTimersByTimeAsync(300))
+    s.change({ items: [{ item: { title: 'Wool socks' }, state: { rows: [row(true)] } }] })
+    expect(s.notify.mock.calls).toEqual([['Someone else got Wool socks first, so yours does not count.']])
+    await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS + CONFIRM_MS))
+    expect(s.said()).toMatchObject({ said: 0, unsaid: 0, held: [] })
+    expect(s.notify).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads nothing once the screen has gone', async () => {
+    const s = screen()
+    s.hook.result.current[0].watch(['c1'])
+    s.change({ pendingClaimIds: [] })
+    await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS - 1))
+    s.hook.unmount()
+    await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS + CONFIRM_MS))
+    expect(s.read).not.toHaveBeenCalled()
   })
 })

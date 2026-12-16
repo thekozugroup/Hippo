@@ -1,8 +1,21 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { SendingNote } from './GiverScreen.tsx'
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
+
+/**
+ * An animation on `el` ends. The test browser has no `AnimationEvent`, and React then listens for
+ * the event under its old prefixed name.
+ */
+const animationEnds = (el: Element) => fireEvent(el, new Event('webkitAnimationEnd', { bubbles: true }))
+
+/** The leaving line's animation runs its time and ends. */
+function ended() {
+  act(() => vi.advanceTimersByTime(160))
+  const leaving = document.querySelector('.giver-sending__line.is-leaving')
+  if (leaving) animationEnds(leaving)
+}
 
 describe('SendingNote: gifts waiting for the sync servers', () => {
   it('shows nothing for a send that ends quickly', () => {
@@ -27,7 +40,7 @@ describe('SendingNote: gifts waiting for the sync servers', () => {
     expect(leaving).toHaveClass('is-leaving')
     expect(leaving).not.toHaveClass('is-swapped')
     expect(leaving).toHaveAttribute('aria-hidden', 'true')
-    act(() => vi.advanceTimersByTime(160))
+    ended()
     expect(region).toBeEmptyDOMElement()
     // Waiting again starts from nothing: no flash for the next quick send.
     rerender(<SendingNote waiting />)
@@ -49,7 +62,7 @@ describe('SendingNote: gifts waiting for the sync servers', () => {
     expect(sent).not.toHaveClass('motion-enter')
     expect(sent).toHaveTextContent(/^Sent\.$/)
     expect(sent?.querySelector('.success-check')).not.toBeNull()
-    act(() => vi.advanceTimersByTime(160))
+    ended()
     expect(region).toHaveTextContent(/^Sent\.$/)
     // The same element all along, so the check is drawn once and the line does not come in twice.
     expect(region.querySelector('.giver-sending__line--sent')).toBe(sent)
@@ -61,7 +74,7 @@ describe('SendingNote: gifts waiting for the sync servers', () => {
     expect(region.querySelector('.giver-sending__line--sent')).toBe(sent)
     expect(sent).toHaveClass('is-leaving')
     expect(sent).not.toHaveClass('is-swapped')
-    act(() => vi.advanceTimersByTime(160))
+    ended()
     expect(region).toBeEmptyDOMElement()
 
     // A gift that waits is the news then: the line says that, and "Sent." does not come back after it.
@@ -73,9 +86,34 @@ describe('SendingNote: gifts waiting for the sync servers', () => {
     expect(region).toHaveTextContent('You are offline.')
     act(() => vi.advanceTimersByTime(3000))
     rerender(<SendingNote waiting={false} sent={1} />)
-    act(() => vi.advanceTimersByTime(160))
+    ended()
     expect(region).toBeEmptyDOMElement()
     vi.restoreAllMocks()
+  })
+
+  it('a leaving line stays until its own animation has ended, and is taken away a moment later where none runs', () => {
+    const { rerender } = render(<SendingNote waiting sent={0} />)
+    const region = screen.getByRole('status')
+    act(() => vi.advanceTimersByTime(3000))
+    rerender(<SendingNote waiting={false} sent={1} />)
+    act(() => vi.advanceTimersByTime(2400))
+    const sent = region.querySelector('.giver-sending__line--sent')
+    expect(sent).toHaveClass('is-leaving')
+    // The check inside has animations of its own: their end is not the line's.
+    animationEnds(sent!.querySelector('.success-check')!)
+    act(() => vi.advanceTimersByTime(200))
+    expect(region.querySelector('.giver-sending__line--sent')).toBe(sent)
+    animationEnds(sent!)
+    expect(region).toBeEmptyDOMElement()
+
+    // No animation (reduced motion), so no end is reported: the exit time and a little more.
+    rerender(<SendingNote waiting sent={1} />)
+    act(() => vi.advanceTimersByTime(3000))
+    rerender(<SendingNote waiting={false} sent={1} />)
+    act(() => vi.advanceTimersByTime(259))
+    expect(region.querySelector('.giver-sending__line')).toHaveClass('is-leaving')
+    act(() => vi.advanceTimersByTime(1))
+    expect(region).toBeEmptyDOMElement()
   })
 
   it('says "Sent." only as the end of a wait it said: gifts that went out before the line showed get none', () => {
@@ -92,6 +130,49 @@ describe('SendingNote: gifts waiting for the sync servers', () => {
     expect(region).toBeEmptyDOMElement()
   })
 
+  it('while the list is read again before "Sent.", a line that shows stays; a line that never showed is not brought up', () => {
+    // The wait was said: it stays through the read, with no flicker, and "Sent." takes its place.
+    const { rerender, unmount } = render(<SendingNote waiting />)
+    const region = screen.getByRole('status')
+    act(() => vi.advanceTimersByTime(3000))
+    const waited = region.querySelector('.giver-sending__line')
+    rerender(<SendingNote waiting={false} holding />)
+    act(() => vi.advanceTimersByTime(1400))
+    expect(region.querySelector('.giver-sending__line')).toBe(waited)
+    expect(waited).not.toHaveClass('is-leaving')
+    expect(region).toHaveTextContent('Your gifts are not sent yet. Hippo keeps trying.')
+    rerender(<SendingNote waiting={false} sent={1} />)
+    expect(region.querySelector('.giver-sending__line--sent')).toHaveTextContent(/^Sent\.$/)
+    unmount()
+
+    // Refused once, accepted with the first retry at 2.3 s, and the read is slow: at 3 s, when
+    // the line would have come, the gift has been sent, so nothing says it has not.
+    const again = render(<SendingNote waiting />)
+    const quiet = screen.getByRole('status')
+    act(() => vi.advanceTimersByTime(2300))
+    again.rerender(<SendingNote waiting={false} holding />)
+    act(() => vi.advanceTimersByTime(1500))
+    expect(quiet).toBeEmptyDOMElement()
+    again.rerender(<SendingNote waiting={false} sent={1} />)
+    act(() => vi.advanceTimersByTime(3000))
+    expect(quiet).toBeEmptyDOMElement()
+  })
+
+  it('a gift that starts to wait during that read keeps the line that shows', () => {
+    const { rerender } = render(<SendingNote waiting />)
+    const region = screen.getByRole('status')
+    act(() => vi.advanceTimersByTime(3000))
+    const waited = region.querySelector('.giver-sending__line')
+    rerender(<SendingNote waiting={false} holding />)
+    act(() => vi.advanceTimersByTime(500))
+    rerender(<SendingNote waiting holding />)
+    act(() => vi.advanceTimersByTime(500))
+    // The read is over and the new gift still waits: the words are true, and stay.
+    rerender(<SendingNote waiting />)
+    expect(region.querySelector('.giver-sending__line')).toBe(waited)
+    expect(waited).not.toHaveClass('is-leaving')
+  })
+
   it('takes "Sent." back at once when the gifts turn out not to count', () => {
     const { rerender } = render(<SendingNote waiting sent={0} unsent={0} />)
     const region = screen.getByRole('status')
@@ -101,7 +182,7 @@ describe('SendingNote: gifts waiting for the sync servers', () => {
     expect(region).toHaveTextContent(/^Sent\.$/)
     rerender(<SendingNote waiting={false} sent={1} unsent={1} />)
     expect(region.querySelector('.giver-sending__line')).toHaveClass('is-leaving')
-    act(() => vi.advanceTimersByTime(160))
+    ended()
     expect(region).toBeEmptyDOMElement()
     act(() => vi.advanceTimersByTime(5000))
     expect(region).toBeEmptyDOMElement()
@@ -141,7 +222,7 @@ describe('SendingNote: gifts waiting for the sync servers', () => {
     // They went out: the line goes, and "not sent yet" was never said.
     rerender(<SendingNote waiting={false} />)
     expect(region).not.toHaveTextContent('not sent yet')
-    act(() => vi.advanceTimersByTime(160))
+    ended()
     expect(region).toBeEmptyDOMElement()
     vi.restoreAllMocks()
   })
@@ -180,7 +261,7 @@ describe('SendingNote: gifts waiting for the sync servers', () => {
     expect(root.style.getPropertyValue('--end-room')).toBe('56px')
     // The gifts went out. The room stays, so the page does not move under someone at its end.
     rerender(<SendingNote waiting={false} />)
-    act(() => vi.advanceTimersByTime(160))
+    ended()
     expect(screen.getByRole('status')).toBeEmptyDOMElement()
     expect(root.style.getPropertyValue('--end-room')).toBe('56px')
     unmount()
