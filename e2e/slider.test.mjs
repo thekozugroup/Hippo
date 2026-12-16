@@ -193,7 +193,7 @@ test('setup: "I already use Hippo" brings wishes in from a backup file and lands
   await u.page.waitForTimeout(500)
   assert.equal(await u.page.getByRole('button', { name: 'Get started' }).count(), 0, 'setup does not start again')
   await u.page.goto(baseUrl + '#/wishlist')
-  await u.page.getByText('Teapot').waitFor()
+  await u.page.getByText('Teapot', { exact: true }).waitFor()
   // No first list was made.
   assert.equal(JSON.parse(file.buffer.toString('utf8')).sharedLists.length, 0)
   await u.page.goto(baseUrl + '#/lists')

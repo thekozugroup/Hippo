@@ -152,7 +152,7 @@ test('owner: a site without an owner behaves as before 0.2.0', async ({ browser,
   await skipSetup(u.page)
   await addItem(u.page, baseUrl, { title: 'Garden chair' })
   await u.page.goto(baseUrl + '#/wishlist')
-  await u.page.getByText('Garden chair').waitFor()
+  await u.page.getByText('Garden chair', { exact: true }).waitFor()
   await u.page.goto(baseUrl + '#/settings')
   await u.page.getByRole('link', { name: 'Make this site mine' }).waitFor()
   // The opt-in Microlink lookup is offered as before, off.
@@ -287,7 +287,7 @@ test('owner: claim the site, add a passkey, sign out, sign back in with the pass
   await h1(a.page, 'Add a wish').waitFor()
   await addItem(a.page, L, { title: 'Copper pan', price: '80' })
   await a.page.goto(L + '#/wishlist')
-  await a.page.getByText('Copper pan').waitFor()
+  await a.page.getByText('Copper pan', { exact: true }).waitFor()
   assert.equal(await a.page.getByText('Someone else wish').count(), 0, 'the other wish was saved to a file and removed, not merged')
   // The passkey is still there after signing in (it came back with the account).
   await a.page.goto(L + '#/owner/passkeys')
@@ -481,7 +481,7 @@ test('owner: a pasted or typed link fills the wish form through the site functio
   assert.match(signed[0].auth ?? '', /^Nostr /)
   await page.getByRole('button', { name: 'Add to wishlist' }).click()
   await page.waitForURL(/#\/wishlist$/)
-  await page.getByText('Copper kettle').waitFor()
+  await page.getByText('Copper kettle', { exact: true }).waitFor()
 
   // A name the person typed stays; a bare link pasted into the name field goes to the link field.
   await page.goto(L + '#/item/new')
