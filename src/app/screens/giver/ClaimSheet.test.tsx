@@ -194,7 +194,7 @@ describe('ClaimSheet: what the giver is told', () => {
     expect(h.messages()).toEqual([OK, SENT_NOTE])
   })
 
-  it('online, the send fails: the success is not followed by a second toast, then "Sent." exactly once', async () => {
+  it('online, the send is refused: the success is not followed by a second toast, and "Sent." only ends a wait the screen said', async () => {
     const fake = fakeSession(async (onLocal) => {
       fake.setPending([claim.id])
       onLocal({ claim, outcome: { kind: 'counted' } })
@@ -206,9 +206,10 @@ describe('ClaimSheet: what the giver is told', () => {
     // The answer from the sync servers has come (not sent); nothing is added to the toast.
     await new Promise((r) => setTimeout(r, 20))
     expect(h.messages()).toEqual([OK])
+    // It goes out with the retry a moment later: nothing was said of a wait, so nothing ends one.
     fake.setPending([])
     fake.setPending([])
-    expect(h.messages()).toEqual([OK, SENT_NOTE])
+    expect(h.messages()).toEqual([OK])
   })
 })
 

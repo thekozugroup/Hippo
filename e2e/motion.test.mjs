@@ -604,10 +604,23 @@ test('feel: a field that a chip opens unfolds, and what follows it glides to mak
   await chip.click()
   assert.deepEqual(await animationsOn(page, '.item-form__newcat'), ['motion-fold'])
   assert.equal(await field.getAttribute('inert'), '')
+  // The field and what follows it go together: the same time and the same curve, so the room
+  // closes as the field empties and neither is ahead of the other.
+  const clocks = await page.evaluate(() => {
+    const part = getComputedStyle(document.querySelector('.item-form__newcat'))
+    const glide = document.querySelector('.item-more').getAnimations()[0]?.effect.getTiming()
+    const token = getComputedStyle(document.documentElement).getPropertyValue('--dur-exit').trim()
+    const exit = Number.parseFloat(token) * (token.endsWith('ms') ? 1 : 1000)
+    return { exit, part: [Number.parseFloat(part.animationDuration) * 1000, part.animationTimingFunction], glide: glide ? [glide.duration, glide.easing] : null }
+  })
+  assert.deepEqual(clocks.glide, clocks.part, 'the field folds and what follows glides on one clock')
+  assert.equal(clocks.part[0], clocks.exit, 'and that is the time things take to leave')
   await page.waitForTimeout(450)
-  const up = travel(await stop())
+  const tops = await stop()
+  const up = travel(tops)
   assert.ok(Math.abs(up.whole + down.whole) < 1, `back where it was (${up.whole}px after ${down.whole}px)`)
-  assert.ok(up.step < down.whole / 2, `what follows glides up (largest step ${up.step}px of ${down.whole}px)`)
+  // The way back is short (`--dur-exit`): it is seen on the way, not only at its two ends.
+  assert.ok(new Set(tops.filter((t) => t !== null)).size >= 4, `what follows glides up (${[...new Set(tops)].length} places seen)`)
   assert.equal(await field.isHidden(), true)
   assert.equal(await page.getByLabel('Category name').count(), 0)
 
@@ -724,4 +737,64 @@ test("feel: a list's name changes its letters only once it has left the sheet, o
   }
   await page.setViewportSize(size)
   assertNoProblems(owner.problems)
+})
+
+test('feel: a gift whose connection drops for a moment goes out with the next try, and nothing on the page says it waits', async ({ browser, relay, baseUrl, state }) => {
+  const { owner, link } = need(state, 'mo', 'feel: sharing and copying are each confirmed once')
+  await addItem(owner.page, baseUrl, { title: 'Teapot', price: '30' })
+  const u = await newUser(browser, relay, 'mo-blip', state)
+  const { page } = u
+  await page.goto(baseUrl)
+  await skipSetup(page)
+  await page.goto(link)
+  const card = page.locator('.giver-items > article', { hasText: 'Teapot' })
+  await card.getByRole('button', { name: "I'll get this" }).waitFor({ timeout: 20000 })
+  await page.waitForTimeout(600)
+  // Everything the page says of a wait (the card's label, the fixed line), at every change to it.
+  await page.evaluate(() => {
+    window.__waits = []
+    const look = () => {
+      for (const el of document.querySelectorAll('.giver-line__pending, .giver-sending__line')) window.__waits.push(el.textContent)
+    }
+    look()
+    new MutationObserver(look).observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true })
+  })
+  const waits = () => page.evaluate(() => window.__waits)
+  const seen = new Set(relay.events.map((e) => e.id))
+  const arrived = () => relay.events.some((e) => !seen.has(e.id))
+
+  // The servers drop every connection for a moment, as the press is made.
+  relay.pause()
+  const back = setTimeout(() => relay.resume(), 300)
+  const pressed = Date.now()
+  try {
+    await card.getByRole('button', { name: "I'll get this" }).click()
+    await card.getByText("You're getting this").waitFor()
+    while (!arrived() && Date.now() - pressed < 10000) await page.waitForTimeout(50)
+  } finally {
+    clearTimeout(back)
+    relay.resume()
+  }
+  const took = Date.now() - pressed
+  // The send ends when its connection is lost, so the first retry (2 s later) is not held up by
+  // a send that waits for an answer that cannot come.
+  assert.ok(arrived(), 'the gift reached the servers')
+  assert.ok(took < 3000, `it went out with the first retry (${took} ms after the press)`)
+  // A wait is only said once it has lasted: this one was over before that, so nothing was said,
+  // and no "Sent." follows a wait nobody was told of.
+  await page.waitForTimeout(Math.max(0, 3600 - (Date.now() - pressed)))
+  assert.deepEqual(await waits(), [], 'nothing says the gift waits')
+
+  // Taking it back later is a send of its own: its wait is counted from this press, not from the
+  // first one, so nothing is said of it either.
+  for (const e of relay.events) seen.add(e.id)
+  await card.getByRole('button', { name: 'Take back' }).click()
+  await card.getByRole('button', { name: "I'll get this" }).waitFor()
+  const from = Date.now()
+  while (!arrived() && Date.now() - from < 10000) await page.waitForTimeout(50)
+  assert.ok(arrived(), 'the take-back reached the servers')
+  await page.waitForTimeout(600)
+  assert.deepEqual(await waits(), [], 'nothing says the take-back waits')
+  assert.equal(await page.locator('.toast').count(), 0)
+  assertNoProblems(u.problems)
 })

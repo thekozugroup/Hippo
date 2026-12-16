@@ -564,10 +564,13 @@ async function markSyncPending(deps: CoreDeps, listId: string): Promise<void> {
 }
 
 /** Republishes a published list after local changes. No-op for drafts and unpublished lists. */
-export function syncList(deps: CoreDeps, listId: string, options: { force?: boolean } = {}): Promise<SyncReport> {
+export function syncList(deps: CoreDeps, listId: string, options: { force?: boolean; pendingOnly?: boolean } = {}): Promise<SyncReport> {
   return serialize(lockKey(deps, listId), async () => {
     const list = await requireList(deps.db, listId)
     if (list.status !== 'published') return report(listId, [])
+    // `pendingOnly` ("Try again"): another send of this list may have ended while this one waited
+    // its turn. With nothing left to send there is nothing to do, and no relay is asked again.
+    if (options.pendingOnly && !list.syncPending && !list.linkPending) return report(listId, [])
     if (!list.syncPending) await markSyncPending(deps, listId)
     const ctx = ownerContext(deps, list)
     const mark = await changeMark(deps.db, list)

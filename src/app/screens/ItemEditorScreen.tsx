@@ -14,10 +14,10 @@ import {
   Switch,
   TextArea,
   TextField,
-  Unfold,
   Thumb,
   TwoTone,
 } from '../../ui/index.ts'
+import { Unfold } from '../../ui/components/Unfold.tsx'
 import {
   addWishToList,
   archiveItem,
@@ -863,7 +863,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
           <Button variant="secondary" size="md" icon={<Plus />} loading={addingCat} aria-label="Add category" onClick={() => void addCategory()}>
             Add
           </Button>
-      </Unfold>
+        </Unfold>
       </fieldset>
 
       <details

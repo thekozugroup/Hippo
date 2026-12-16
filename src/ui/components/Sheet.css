@@ -10,8 +10,11 @@
 }
 
 @media (forced-colors: active) {
+  /* Drawn inside the edge, taking no room: what is on the sheet keeps the width it has in
+     normal colours. */
   .sheet {
-    border: 1px solid CanvasText;
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
     box-shadow: none;
   }
 }

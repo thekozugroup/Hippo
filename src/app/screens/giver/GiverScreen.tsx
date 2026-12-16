@@ -107,12 +107,15 @@ const LINES: Record<Line, string> = {
  */
 export function SendingNote({
   waiting,
+  elsewhere = false,
   offline = false,
   sent = 0,
   others = 0,
   unsent = 0,
 }: {
   waiting: boolean
+  /** The wait is said by the connection banner, not here: its "Sent." is said here all the same. */
+  elsewhere?: boolean
   offline?: boolean
   sent?: number
   /** With `sent`: how many gifts went out, when another gift of the same wait did not count (`sentNote`). */
@@ -120,7 +123,7 @@ export function SendingNote({
   unsent?: number
 }) {
   const line = useRef<HTMLSpanElement>(null)
-  // Whether the waiting words were showing at the last render.
+  // Whether the wait was being said at the last render: by the waiting words, or by the banner.
   const [seen, setSeen] = useState(false)
   // "Sent." takes the line's place for a moment, then the line goes. It is the end of a wait that
   // was said here: gifts that went out before the line ever showed get no "Sent." from nowhere,
@@ -131,11 +134,11 @@ export function SendingNote({
   // Known in this very render, so what follows sees one state and not one that is half changed.
   let done = doneWas
   if (sent !== said.sent || unsent !== said.unsent) {
-    done = unsent === said.unsent && seen && !waiting
+    done = unsent === said.unsent && seen && !waiting && !elsewhere
     setSaid({ sent, unsent })
     setDone(done)
   }
-  if (seen !== waiting) setSeen(waiting)
+  if (seen !== (waiting || elsewhere)) setSeen(waiting || elsewhere)
   useEffect(() => {
     if (!done) return
     const t = setTimeout(() => setDone(false), SENT_SHOWN_MS)
@@ -483,7 +486,7 @@ function GiverList({
   const [request, setRequest] = useState<SheetRequest | null>(null)
   const [confirmForget, setConfirmForget] = useState(false)
   const [forgetting, setForgetting] = useState(false)
-  const { sent, said: sentSaid, notSent } = sending
+  const { sent, said: sentSaid, notSent, banner: bannerSpoke } = sending
   const markPurchased = useMarkPurchased(session, sent)
   // The button pressed is gone once the gift is mine (or someone else's), so focus goes to the wish.
   const claimNow = useClaimNow(session, sent, focusItem)
@@ -620,8 +623,18 @@ function GiverList({
       ) : null}
 
       {view.status === 'offline' ? <ConnectionBanner hasList={meta !== null} onRetry={() => session.retryNow()} /> : null}
-      {/* While the sync servers are not reached at all, the banner above says it already. */}
-      {meta && view.status !== 'unpublished' ? <SendingNote waiting={view.status !== 'offline' && notSent.claimIds.length > 0} offline={notSent.offline} sent={sentSaid.said} others={sentSaid.others} unsent={sentSaid.unsaid} /> : null}
+      {/* While the sync servers are not reached at all, the banner above says it already; and for
+          the moment after, while the gifts go out (`useSending`). "Sent." ends that wait too. */}
+      {meta && view.status !== 'unpublished' ? (
+        <SendingNote
+          waiting={!bannerSpoke && notSent.claimIds.length > 0}
+          elsewhere={bannerSpoke && notSent.claimIds.length > 0}
+          offline={notSent.offline}
+          sent={sentSaid.said}
+          others={sentSaid.others}
+          unsent={sentSaid.unsaid}
+        />
+      ) : null}
 
       {showIntro && meta && view.status !== 'unpublished' && !gone ? (
         <GiverIntro

@@ -3,7 +3,7 @@ import { Unfold } from './Unfold.tsx'
 
 /** jsdom has no layout: what follows the part is 92px further down while the part takes room. */
 const ROOM = 92
-const moves: { id: string; from: string }[] = []
+const moves: { id: string; from: string; ms: number }[] = []
 let reduced = false
 
 beforeEach(() => {
@@ -19,8 +19,8 @@ beforeEach(() => {
     const base = this.id === 'more' ? 300 : this.id === 'save' ? 400 : 0
     return this.id === 'more' || this.id === 'save' ? base + (takesRoom ? ROOM : 0) : 0
   })
-  Element.prototype.animate = function (this: Element, frames: Keyframe[]) {
-    moves.push({ id: this.id, from: String((frames[0] as { transform?: string }).transform) })
+  Element.prototype.animate = function (this: Element, frames: Keyframe[], timing: KeyframeAnimationOptions) {
+    moves.push({ id: this.id, from: String((frames[0] as { transform?: string }).transform), ms: Number(timing.duration) })
     return {} as Animation
   } as never
   window.matchMedia = ((q: string) => ({ matches: reduced && q.includes('reduce') })) as never
@@ -76,9 +76,10 @@ describe('Unfold', () => {
     expect(part).not.toHaveClass('is-leaving')
     expect(part).not.toHaveAttribute('hidden')
     expect(part).not.toHaveAttribute('data-shown')
+    // Over the time the wipe takes (`--dur-page`).
     expect(moves).toEqual([
-      { id: 'more', from: `translateY(${-ROOM}px)` },
-      { id: 'save', from: `translateY(${-ROOM}px)` },
+      { id: 'more', from: `translateY(${-ROOM}px)`, ms: 280 },
+      { id: 'save', from: `translateY(${-ROOM}px)`, ms: 280 },
     ])
     // Measuring took the part out for a moment, and put it back as it was.
     expect(part.style.display).toBe('')
@@ -94,9 +95,10 @@ describe('Unfold', () => {
     expect(part).toHaveAttribute('inert')
     expect(part.style.marginBlockEnd).toBe(`${-ROOM}px`)
     expect(queryByLabelText('Category name')).not.toBeNull()
+    // Over the time the part takes to go (`--dur-exit`): they close the room as it empties.
     expect(moves).toEqual([
-      { id: 'more', from: `translateY(${ROOM}px)` },
-      { id: 'save', from: `translateY(${ROOM}px)` },
+      { id: 'more', from: `translateY(${ROOM}px)`, ms: 160 },
+      { id: 'save', from: `translateY(${ROOM}px)`, ms: 160 },
     ])
     // An animation inside it ending is not its own end.
     animationEnds(part.querySelector('input')!)

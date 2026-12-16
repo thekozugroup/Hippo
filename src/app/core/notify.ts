@@ -7,6 +7,11 @@ export interface NotifyOptions {
    * for news nobody acted for ("ready to work offline"), which must never sit over a control.
    */
   quiet?: boolean
+  /**
+   * With `quiet`: the words answer a press whose result the page itself now shows. A toast still
+   * showing is about what was there before, and is taken away with them.
+   */
+  replace?: boolean
 }
 
 export interface Notify {

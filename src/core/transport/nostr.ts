@@ -17,6 +17,8 @@ export interface NostrTransportOptions {
 const DEFAULT_PUBLISH_TIMEOUT = 8000
 const DEFAULT_FETCH_TIMEOUT = 6000
 const DEFAULT_EOSE_TIMEOUT = 6000
+/** How often a send that waits for its answer looks whether its connection is still there. */
+const CONNECTION_CHECK_MS = 200
 
 function message(e: unknown): string {
   if (e instanceof Error) return e.message
@@ -57,15 +59,26 @@ export class NostrTransport implements Transport {
     this.eoseTimeoutMs = options.eoseTimeoutMs ?? DEFAULT_EOSE_TIMEOUT
   }
 
+  /**
+   * One relay's answer to a send. A send whose connection is lost before the answer ends there:
+   * the library keeps it open until its own timeout (it connects again later by itself, and does
+   * not send again), so the caller's retry would wait seconds for an answer that cannot come.
+   */
+  private async publishTo(url: string, event: NostrEvent): Promise<string> {
+    const relay = await this.pool.ensureRelay(url, { connectionTimeout: Math.max(this.publishTimeoutMs * 0.8, this.publishTimeoutMs - 1000) })
+    return new Promise<string>((resolve, reject) => {
+      const watch = setInterval(() => {
+        if (relay.connected) return
+        clearInterval(watch)
+        reject(new Error('connection lost'))
+      }, CONNECTION_CHECK_MS)
+      relay.publish(event).then(resolve, reject).finally(() => clearInterval(watch))
+    })
+  }
+
   async publish(event: NostrEvent): Promise<PublishResult> {
-    let promises: Promise<string>[]
-    try {
-      promises = this.pool.publish([...this.relays], event, { maxWait: this.publishTimeoutMs })
-    } catch (e) {
-      return { ok: false, relays: this.relays.map((relay) => ({ relay, ok: false, message: message(e) })) }
-    }
     const settled = await Promise.allSettled(
-      promises.map((p) => withTimeout(p, this.publishTimeoutMs + 500, 'publish timed out')),
+      this.relays.map((url) => withTimeout(this.publishTo(url, event), this.publishTimeoutMs + 500, 'publish timed out')),
     )
     const relays: RelayResult[] = settled.map((s, i) => {
       const relay = this.relays[i] ?? ''

@@ -225,7 +225,18 @@ describe('giver wish card: my own gift', () => {
     expect(later.result.current.claimIds).toEqual(['unknown'])
     later.unmount()
 
-    // A gift whose action was told it is not sent says so at once: the send has been refused.
+    // A gift changed on the open list is a new send, whatever was done to it before: taken back a
+    // while after it was made, it gets the whole time again and is not said to wait at once.
+    const back = renderHook(({ pending }: { pending: string[] }) => useNotSent(pending, { age: () => 60_000 }), { initialProps: { pending: [] as string[] } })
+    back.rerender({ pending: ['made-earlier'] })
+    expect(back.result.current.claimIds).toEqual([])
+    act(() => vi.advanceTimersByTime(2999))
+    expect(back.result.current.claimIds).toEqual([])
+    act(() => vi.advanceTimersByTime(1))
+    expect(back.result.current.claimIds).toEqual(['made-earlier'])
+    back.unmount()
+
+    // A gift that a message said is not sent says so at once, with the message.
     const told = renderHook(({ pending, told }: { pending: string[]; told: string[] }) => useNotSent(pending, { told }), { initialProps: { pending: [] as string[], told: [] as string[] } })
     told.rerender({ pending: ['f', 'g'], told: [] })
     expect(told.result.current.claimIds).toEqual([])

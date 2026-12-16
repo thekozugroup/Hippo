@@ -84,11 +84,26 @@ describe('claimFeedback: one message unless something changed', () => {
 })
 
 describe('claimFeedback: sending', () => {
-  it('online, the send fails: the success stands with no second message (the screen shows what waits), then "Sent." once', () => {
+  it('online, the send is refused and goes out with a retry: the success stands, and nothing more is said', () => {
     const h = harness()
     h.setPending(['c1'])
     h.fb.local({ claim, outcome: counted })
     h.fb.finish([result(false)])
+    expect(h.shown).toEqual([OK])
+    // The retry a moment later gets through. Nobody was shown a wait, so no "Sent." ends one.
+    h.setPending(['c1'])
+    h.setPending([])
+    h.setPending([])
+    expect(h.shown).toEqual([OK])
+  })
+
+  it('online, the send is refused and the gift still waits when the screen says so: "Sent." once when it has gone out', () => {
+    const h = harness()
+    h.setPending(['c1'])
+    h.fb.local({ claim, outcome: counted })
+    h.fb.finish([result(false)])
+    // The screen says the gift waits once it has waited as long as any gift may (`useSending`).
+    expect(h.watch.watch(['c1'])).toBe(true)
     expect(h.shown).toEqual([OK])
     h.setPending(['c1'])
     h.setPending([])
@@ -245,14 +260,24 @@ describe('claimFeedback: errors', () => {
 })
 
 describe('claimFeedback: an action judged only at the end (a nickname)', () => {
-  it('says the saved message once, and "Sent." once republishing has gone through after failing', () => {
+  it('says the saved message once, and "Sent." once republishing has gone through after a wait the screen said', () => {
     const h = harness()
     h.setPending(['c1'])
     h.fb.saved()
     h.fb.finish([result(false)])
     expect(h.shown).toEqual([OK])
+    h.watch.watch(['c1'])
     h.setPending([])
     expect(h.shown).toEqual([OK, SENT_NOTE])
+  })
+
+  it('says only the saved message when republishing is refused once and goes through with the retry', () => {
+    const h = harness()
+    h.setPending(['c1'])
+    h.fb.saved()
+    h.fb.finish([result(false)])
+    h.setPending([])
+    expect(h.shown).toEqual([OK])
   })
 
   it('says nothing more when there was nothing to send', () => {

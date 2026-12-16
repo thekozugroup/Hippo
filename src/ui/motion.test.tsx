@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { render } from '@testing-library/react'
-import { useFollowMotion, useListMotion, useShiftMotion, type ListMotionOptions } from './motion.ts'
+import { useFollowMotion } from './followMotion.ts'
+import { useListMotion, useShiftMotion, type ListMotionOptions } from './motion.ts'
 
 /** jsdom has no layout: each element's place is what the test says it is. */
 const tops = new Map<string, number>()
@@ -383,7 +384,7 @@ describe('useShiftMotion', () => {
 
 describe('useFollowMotion', () => {
   /** A part of a sheet whose content a press changes, with something after it on the sheet. */
-  function Shared({ stage, link = false, closed = false }: { stage: string; link?: boolean; closed?: boolean }) {
+  function Shared({ stage, link = false, closed = false, manage = false }: { stage: string; link?: boolean; closed?: boolean; manage?: boolean }) {
     const area = useRef<HTMLDivElement>(null)
     useFollowMotion(area, stage)
     return (
@@ -393,6 +394,7 @@ describe('useFollowMotion', () => {
             {link ? <div id="link" /> : null}
             <button id="act" />
             <p id="note" />
+            {manage ? <div id="manage" /> : null}
           </div>
         </section>
         <section id="wishes" />
@@ -419,6 +421,21 @@ describe('useFollowMotion', () => {
       { id: 'act', from: 'translateY(-120px)' },
       { id: 'note', from: 'translateY(-120px)' },
       { id: 'wishes', from: 'translateY(-120px)' },
+    ])
+  })
+
+  it('something new below what moves comes with it: it is not drawn at rest while its neighbours glide over it', () => {
+    tops.set('act', 0).set('note', 60).set('wishes', 200)
+    const { rerender } = render(<Shared stage="draft" />)
+    // The press brings the link's box above, and buttons after the note that were not there.
+    tops.set('link', 0).set('act', 120).set('note', 180).set('manage', 240).set('wishes', 420)
+    rerender(<Shared stage="published" link manage />)
+    expect(moves).toEqual([
+      { id: 'act', from: 'translateY(-120px)' },
+      { id: 'note', from: 'translateY(-120px)' },
+      // New: it moves with the note above it, and what follows moves by the room both took.
+      { id: 'manage', from: 'translateY(-120px)' },
+      { id: 'wishes', from: 'translateY(-220px)' },
     ])
   })
 

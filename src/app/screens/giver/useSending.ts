@@ -1,6 +1,7 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import type { GiverListSession, GiverListView } from '../../../core/index.ts'
 import { lostGiftIds, sinceChanged, useSentWatch, type SentSaid, type SentWatch } from './claimFeedback.ts'
+import { LATE_SEND_MS } from './giverText.ts'
 import { useNotSent, type NotSent } from './useNotSent.ts'
 
 /** Everything the giver screen knows and says about my gifts being sent. */
@@ -11,6 +12,11 @@ export interface Sending {
   said: SentSaid
   /** The gifts that say "Not sent yet", on their cards and in the screen's line. */
   notSent: NotSent
+  /**
+   * The connection banner says the wait in the line's place (`SendingNote`'s `elsewhere`): while
+   * the sync servers are not reached, and for the moment after, in which the gifts go out.
+   */
+  banner: boolean
 }
 
 const NONE: readonly string[] = []
@@ -38,5 +44,26 @@ export function useSending(session: GiverListSession, view: GiverListView | null
   useEffect(() => {
     if (saidToWait.length > 0) sent.watch(saidToWait)
   }, [sent, saidToWait])
-  return { sent, said, notSent }
+  const banner = useBannerSpoke(view?.status === 'offline', saidToWait.length > 0)
+  return { sent, said, notSent, banner }
+}
+
+/**
+ * While the sync servers are not reached at all, the connection banner says so and the line is
+ * not shown beside it. When they are reached again the gifts go out in that moment, so the line
+ * does not come then to say they are not sent yet, a second before "Sent.": the banner's word
+ * stands until the gifts have gone out, or have still not after `LATE_SEND_MS` (the line says it
+ * then). The same moment a gift gets when the browser comes back online (`useNotSent`).
+ */
+function useBannerSpoke(offline: boolean, waits: boolean): boolean {
+  const [spoke, setSpoke] = useState(offline)
+  if (offline && !spoke) setSpoke(true)
+  // Nothing waits any more: there is nothing left that the banner spoke for.
+  if (!offline && !waits && spoke) setSpoke(false)
+  useEffect(() => {
+    if (offline || !spoke) return
+    const t = setTimeout(() => setSpoke(false), LATE_SEND_MS)
+    return () => clearTimeout(t)
+  }, [offline, spoke])
+  return spoke
 }

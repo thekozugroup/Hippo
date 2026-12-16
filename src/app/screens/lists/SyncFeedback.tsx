@@ -1,5 +1,5 @@
 import { CloudOff } from 'lucide-react'
-import { SuccessCheck } from '../../../ui/index.ts'
+import { cx, SuccessCheck } from '../../../ui/index.ts'
 import { hostOf, type SyncSummary } from '../../lib/format.ts'
 
 /** What the last action sent: the list (shared or updated), its end (sharing stopped), or a new link. */
@@ -26,16 +26,24 @@ const WORDS: Record<FeedbackKind, { all: string; some: (accepted: number, total:
   },
 }
 
-/** Per-server outcome of the last publish, update, stop or new link, in plain words. */
-export function SyncFeedback({ summary, kind = 'sent' }: { summary: SyncSummary; kind?: FeedbackKind }) {
+/**
+ * Per-server outcome of the last publish, update, stop or new link, in plain words. `unfold`
+ * false: it comes as part of something that is revealed as a whole (a link's box). `part`: the
+ * link it is the result for, where the page has to find it (`data-link-result`).
+ */
+export function SyncFeedback({ summary, kind = 'sent', unfold = true, part }: { summary: SyncSummary; kind?: FeedbackKind; unfold?: boolean; part?: string | undefined }) {
   if (summary.empty) {
-    return <p className="app-note motion-enter">Everything was already up to date.</p>
+    return (
+      <p className="app-note motion-enter" data-link-result={part}>
+        Everything was already up to date.
+      </p>
+    )
   }
   const words = WORDS[kind]
   const all = summary.accepted === summary.total
   const none = summary.accepted === 0
   return (
-    <div className={none ? 'app-banner app-banner--warn motion-unfold' : 'app-banner motion-unfold'}>
+    <div className={cx('app-banner', none && 'app-banner--warn', unfold && 'motion-unfold')} data-link-result={part}>
       {none ? <CloudOff aria-hidden="true" /> : <SuccessCheck ring />}
       <div className="app-banner__body">
         <p className="app-banner__title">{none ? 'Not sent yet. Hippo keeps trying.' : all ? words.all : words.some(summary.accepted, summary.total)}</p>

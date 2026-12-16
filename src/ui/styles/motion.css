@@ -66,6 +66,18 @@
 :root[data-nav-dir='back']::view-transition-new(hippo-step) {
   animation: vt-in-from-start var(--dur-page) var(--ease-move) both;
 }
+/* Two headlines are never drawn over each other. Going deeper or back, the old title is where the
+   new one's back arrow or first letters come: it is gone within a press's time, and the new
+   headline starts then and still arrives with its page. */
+:root[data-nav-dir='forward']::view-transition-old(hippo-headline),
+:root[data-nav-dir='back']::view-transition-old(hippo-headline) {
+  animation-duration: var(--dur-press);
+}
+:root[data-nav-dir='forward']::view-transition-new(hippo-headline),
+:root[data-nav-dir='back']::view-transition-new(hippo-headline) {
+  animation-delay: var(--dur-press);
+  animation-duration: calc(var(--dur-page) - var(--dur-press));
+}
 :root[data-nav-dir='lateral']::view-transition-old(hippo-headline),
 :root[data-nav-dir='lateral']::view-transition-old(hippo-page) {
   animation: vt-fade-out var(--dur-press) var(--ease) both;
@@ -288,6 +300,12 @@
   :root[data-nav-dir]::view-transition-new(hippo-headline) {
     animation: vt-fade-in var(--dur) var(--ease) var(--dur-press) both;
   }
+  /* A name that travels (hippo-object): here it is over the sheet for longer, and the page that
+     arrives waits for it. The page that leaves fades evenly, and until a press's time after the
+     other has begun, so the sheet is never empty between the two. */
+  :root[data-nav-object][data-nav-dir='forward']::view-transition-old(hippo-page) {
+    animation: vt-fade-out calc(var(--dur-sheet) * var(--object-clear, 0.3) + var(--dur-press)) linear both;
+  }
 }
 
 @keyframes vt-fade-out {
@@ -380,11 +398,12 @@
 }
 
 /* The same part closing again (`Unfold`): wiped out toward its top edge, quicker than it came.
-   It is out of the flow meanwhile, and what follows glides up into its place on the page's
-   clock, so the two are seen as one move. */
+   It is out of the flow meanwhile, and what follows glides up into its place over the same time
+   on the same curve (`glideFollowers`), so the two are seen as one move: the curve is the one
+   things move on, not the one they leave on. */
 :root .motion-unfold.is-leaving,
 :root[data-booted] .motion-unfold.is-leaving:not([data-shown]) {
-  animation: motion-fold var(--dur-exit) var(--ease-in) forwards;
+  animation: motion-fold var(--dur-exit) var(--ease-move) forwards;
   pointer-events: none;
 }
 @keyframes motion-fold {

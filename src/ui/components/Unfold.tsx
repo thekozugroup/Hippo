@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes } from 'react'
 import { cx } from '../cx.ts'
-import { durationToken, glideFollowers, motionOff } from '../motion.ts'
+import { glideFollowers } from '../followMotion.ts'
+import { durationToken, motionOff } from '../motion.ts'
 
 export interface UnfoldProps extends HTMLAttributes<HTMLDivElement> {
   open: boolean
@@ -13,9 +14,14 @@ const LEAVE_SPARE_MS = 100
  * A part that a press opens in place and a press closes again (a field asked for by a chip).
  * Opening, it is wiped in from its top edge (`.motion-unfold`) while what follows it on the sheet
  * glides down to make room, on the same clock, so nothing jumps and nothing is covered. Closing
- * is the same in reverse and quicker: the part is wiped out toward its top edge over
- * `--dur-exit` while what follows glides up into its place. It is out of the flow for that
- * moment (a negative margin the size of its room) and cannot be used or read (`inert`).
+ * is the same in reverse and quicker: the part is wiped out toward its top edge while what
+ * follows glides up into its place, both over `--dur-exit` on the curve of the opening. It is
+ * out of the flow for that moment (a negative margin the size of its room) and cannot be used
+ * or read (`inert`). A press that opens it again in that moment starts the wipe anew, from the
+ * top edge; what follows carries on from where it is.
+ *
+ * Only screens that load after the first one use it, so it is not in the `ui` index: import it
+ * by path.
  *
  * The element is always there (hidden while closed), so a control can name it with
  * `aria-controls`; its children are only there while it is open or leaving. A part that is open

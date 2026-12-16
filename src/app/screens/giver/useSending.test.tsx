@@ -27,8 +27,9 @@ interface Gift {
 function list(first: Gift[], { ready = true }: { ready?: boolean } = {}) {
   const notify = vi.fn()
   const listeners = new Set<() => void>()
-  const viewOf = (gifts: Gift[], meta: boolean) =>
+  const viewOf = (gifts: Gift[], meta: boolean, status = 'ready') =>
     ({
+      status,
       meta: meta ? {} : null,
       pendingClaimIds: gifts.filter((g) => g.pending).map((g) => g.id),
       items: gifts.map((g) => ({ item: { title: g.title }, state: { rows: [{ claimId: g.id, mine: true, conflict: g.lost === true, currencyMismatch: false }] } })),
@@ -52,7 +53,14 @@ function list(first: Gift[], { ready = true }: { ready?: boolean } = {}) {
     return (
       <>
         <span data-testid="labels">{sending.notSent.claimIds.join(' ')}</span>
-        <SendingNote waiting={sending.notSent.claimIds.length > 0} offline={sending.notSent.offline} sent={sending.said.said} others={sending.said.others} unsent={sending.said.unsaid} />
+        <SendingNote
+          waiting={!sending.banner && sending.notSent.claimIds.length > 0}
+          elsewhere={sending.banner && sending.notSent.claimIds.length > 0}
+          offline={sending.notSent.offline}
+          sent={sending.said.said}
+          others={sending.said.others}
+          unsent={sending.said.unsaid}
+        />
       </>
     )
   }
@@ -62,9 +70,9 @@ function list(first: Gift[], { ready = true }: { ready?: boolean } = {}) {
     refresh,
     sent: () => sent!,
     /** The list changes, as it does when a server answers or another gift arrives. */
-    to: (gifts: Gift[]) =>
+    to: (gifts: Gift[], status?: string) =>
       act(() => {
-        view = viewOf(gifts, true)
+        view = viewOf(gifts, true, status)
         for (const fn of listeners) fn()
       }),
     labels: () => screen.getByTestId('labels').textContent,
@@ -239,6 +247,124 @@ describe('useSending: the watch and what the screen says, together', () => {
     s.to([{ id: 'b', title: 'Socks' }])
     await s.read()
     expect(s.line()).toBe('Sent.')
+    s.unmount()
+  })
+
+  it('a gift that lost and counts again in the same wait is one of the gifts "Sent." is said of', async () => {
+    const s = list([
+      { id: 'a', title: 'Kite', pending: true },
+      { id: 'b', title: 'Mug', pending: true },
+    ])
+    expect(s.labels()).toBe('a b')
+    // The mug loses while both wait.
+    s.to([
+      { id: 'a', title: 'Kite', pending: true },
+      { id: 'b', title: 'Mug', pending: true, lost: true },
+    ])
+    expect(s.labels()).toBe('a')
+    // The other giver takes theirs back: the mug counts again, and waits like the kite.
+    s.to([
+      { id: 'a', title: 'Kite', pending: true },
+      { id: 'b', title: 'Mug', pending: true },
+    ])
+    expect(s.labels()).toBe('a b')
+    s.to([
+      { id: 'a', title: 'Kite' },
+      { id: 'b', title: 'Mug' },
+    ])
+    await s.read()
+    // Both went out and both count: nothing is "other" about either.
+    expect(s.line()).toBe('Sent.')
+    s.unmount()
+  })
+})
+
+describe('useSending: a send that is refused a moment after the gift was made', () => {
+  /** A gift made now on the open list, whose first send is refused at once (the connection dropped). */
+  function refused(s: ReturnType<typeof list>, id: string) {
+    const claim = { v: 1, id, itemId: 'i1', kind: 'full', status: 'reserved', createdAt: 1, updatedAt: 1 } as ClaimPayload
+    const fb = claimFeedback({ ok: 'You are getting Kite.', first: () => undefined, notify: s.notify, sent: s.sent(), online: () => true })
+    s.to([{ id, title: 'Kite', pending: true }])
+    act(() => {
+      fb.local({ claim, outcome: { kind: 'counted' } })
+      fb.finish([{ claim, result: { ok: false, relays: [] }, outcome: { kind: 'counted' } }])
+    })
+  }
+
+  it('says nothing when the gift goes out with the first retry: no label, no line, no "Sent."', async () => {
+    const s = list([])
+    refused(s, 'blip')
+    expect(s.labels()).toBe('')
+    expect(s.line()).toBe('')
+    // The retry, two seconds after the press, gets through.
+    act(() => vi.advanceTimersByTime(2000))
+    expect(s.labels()).toBe('')
+    s.to([{ id: 'blip', title: 'Kite' }])
+    await s.read()
+    expect(s.labels()).toBe('')
+    expect(s.line()).toBe('')
+    expect(s.refresh).not.toHaveBeenCalled()
+    expect(s.notify).not.toHaveBeenCalled()
+    s.unmount()
+  })
+
+  it('says it waits once it has waited as long as any gift may, and then gets its "Sent."', async () => {
+    const s = list([])
+    refused(s, 'out')
+    act(() => vi.advanceTimersByTime(LATE_SEND_MS - 1))
+    expect(s.labels()).toBe('')
+    act(() => vi.advanceTimersByTime(1))
+    expect(s.labels()).toBe('out')
+    expect(s.line()).toBe(NOT_SENT)
+    s.to([{ id: 'out', title: 'Kite' }])
+    await s.read()
+    expect(s.labels()).toBe('')
+    expect(s.line()).toBe('Sent.')
+    s.unmount()
+  })
+})
+
+describe('useSending: while the sync servers are not reached, the connection banner says the wait', () => {
+  it('the gifts go out as the servers are reached again: the line does not come to say they wait, and says "Sent."', async () => {
+    const s = list([{ id: 'a', title: 'Kite', pending: true }])
+    s.to([{ id: 'a', title: 'Kite', pending: true }], 'offline')
+    // The card keeps its label; the banner speaks in the line's place.
+    expect(s.labels()).toBe('a')
+    expect(s.line()).toBe('')
+    // Reached again: for a moment the gift still waits, then it has gone out.
+    s.to([{ id: 'a', title: 'Kite', pending: true }])
+    expect(s.line()).toBe('')
+    act(() => vi.advanceTimersByTime(40))
+    s.to([{ id: 'a', title: 'Kite' }])
+    expect(s.labels()).toBe('a')
+    expect(s.line()).toBe('')
+    await s.read()
+    expect(s.labels()).toBe('')
+    expect(s.line()).toBe('Sent.')
+    s.unmount()
+  })
+
+  it('the gifts still wait a while after the servers are reached again: the line says so then', async () => {
+    const s = list([{ id: 'a', title: 'Kite', pending: true }])
+    s.to([{ id: 'a', title: 'Kite', pending: true }], 'offline')
+    s.to([{ id: 'a', title: 'Kite', pending: true }])
+    act(() => vi.advanceTimersByTime(LATE_SEND_MS - 1))
+    expect(s.line()).toBe('')
+    act(() => vi.advanceTimersByTime(1))
+    expect(s.line()).toBe(NOT_SENT)
+    s.to([{ id: 'a', title: 'Kite' }])
+    await s.read()
+    expect(s.line()).toBe('Sent.')
+    s.unmount()
+  })
+
+  it('a banner with no gift waiting leaves nothing behind: the next gift that waits is said by the line', () => {
+    const s = list([])
+    s.to([], 'offline')
+    s.to([])
+    s.to([{ id: 'a', title: 'Kite', pending: true }])
+    act(() => vi.advanceTimersByTime(LATE_SEND_MS))
+    expect(s.line()).toBe(NOT_SENT)
     s.unmount()
   })
 })

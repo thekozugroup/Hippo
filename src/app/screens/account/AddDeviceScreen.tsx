@@ -4,9 +4,10 @@
 // with Copy and Share, counts down, can cancel, and says when the other device is signed in. The
 // open link is kept in memory for this app session only; it is never stored.
 
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Copy, Send, Share2, X } from 'lucide-react'
-import { Button, IconSwap, LabelSwap, LinkButton, SuccessCheck, TextField } from '../../../ui/index.ts'
+import { Button, IconSwap, LabelSwap, LinkButton, SuccessCheck, TextField, cx } from '../../../ui/index.ts'
+import { Unfold } from '../../../ui/components/Unfold.tsx'
 import { cancelTransfer, watchTransfer, type Core, type OutgoingState, type OutgoingTransfer } from '../../../core/index.ts'
 import { useCore } from '../../core/context.ts'
 import { useNotify } from '../../core/notify.ts'
@@ -67,8 +68,7 @@ export default function AddDeviceScreen() {
   const [now, setNow] = useState(() => core.now())
   const [copied, markCopied] = useCopied()
   const [cancelling, setCancelling] = useState(false)
-  // The link opens from the button only when it was made in this visit; one made earlier is simply there.
-  const [made, setMade] = useState(false)
+  const makeButton = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     if (s?.phase !== 'waiting') return undefined
@@ -84,7 +84,6 @@ export default function AddDeviceScreen() {
 
   const make = async () => {
     if (busy) return
-    setMade(true)
     setBusy(true)
     setError(undefined)
     setProgress(0)
@@ -126,9 +125,19 @@ export default function AddDeviceScreen() {
     }
     setPhase('cancelled')
     setCancelling(false)
+    // The pressed button leaves with the link: the keyboard carries on at the one that takes its place.
+    requestAnimationFrame(() => makeButton.current?.focus({ preventScroll: true }))
   }
 
   const waiting = s?.phase === 'waiting'
+  const ended =
+    s?.phase === 'moved'
+      ? 'Your other device is signed in.'
+      : s?.phase === 'cancelled'
+        ? 'Link cancelled. It no longer works.'
+        : s?.phase === 'expired'
+          ? 'This link has expired.'
+          : ''
   return (
     <AppScreen area="settings" title="Add a device" back="#/settings" backLabel="Back to Settings">
       <section className="app-stack" aria-labelledby="add-how">
@@ -138,56 +147,57 @@ export default function AddDeviceScreen() {
         <p className="app-note">Open the link on your other device within 15 minutes. Both devices then sync.</p>
       </section>
 
-      <p className="move-status" role="status" aria-live="polite">
-        {s?.phase === 'moved'
-          ? 'Your other device is signed in.'
-          : s?.phase === 'cancelled'
-            ? 'Link cancelled. It no longer works.'
-            : s?.phase === 'expired'
-              ? 'This link has expired.'
-              : busy
-                ? `Making the link${progress > 0 && progress < 1 ? ` (${Math.round(progress * 100)}%)` : ''}…`
-                : ''}
+      {/* A link made in this visit opens from the button, and "Cancel link" closes it the same way;
+          one made earlier is simply there. */}
+      <Unfold open={waiting}>
+        {s ? (
+          <section className="app-stack" aria-labelledby="add-link">
+            <h2 id="add-link" className="app-section-title">
+              Your link
+            </h2>
+            <TextField
+              id="device-link"
+              label="Device link"
+              readOnly
+              value={s.transfer.url}
+              onFocus={(e) => e.currentTarget.select()}
+              hint="Works once. Anyone who opens it can read and change your wishlist: send it only to yourself."
+              data-testid="transfer-link"
+            />
+            <SiteReachNote />
+            <p className="app-note" aria-live="off" data-testid="transfer-time">
+              {timeLeftText(s.transfer.expiresAtMs - now)}
+            </p>
+            <div className="app-row app-row--fill">
+              <Button variant="primary" size="md" fullWidth icon={<IconSwap from={<Copy />} to={<SuccessCheck key={copied} />} swapped={copied > 0} />} onClick={() => void copy()}>
+                <LabelSwap from="Copy link" to="Copied" swapped={copied > 0} />
+              </Button>
+              {canShareSheet() ? (
+                <Button variant="secondary" size="md" fullWidth icon={<Share2 />} onClick={() => void share()}>
+                  Share link
+                </Button>
+              ) : null}
+            </div>
+            <div>
+              <Button variant="ghost" size="md" icon={<X />} loading={cancelling} onClick={() => void cancel()}>
+                Cancel link
+              </Button>
+            </div>
+          </section>
+        ) : null}
+      </Unfold>
+
+      {/* Under the link's place, so that a link that closes takes nothing above it along. A press
+          must not move its own button: while a first link is made the words are for screen readers
+          (the button shows the wait), and they take the line only where a line already was. */}
+      <p className={cx('move-status', busy && !ended && 'sr-only')} role="status" aria-live="polite">
+        {busy ? `Making the link${progress > 0 && progress < 1 ? ` (${Math.round(progress * 100)}%)` : ''}…` : ended}
       </p>
 
-      {waiting && s ? (
-        <section className={made ? 'app-stack motion-unfold' : 'app-stack'} aria-labelledby="add-link">
-          <h2 id="add-link" className="app-section-title">
-            Your link
-          </h2>
-          <TextField
-            id="device-link"
-            label="Device link"
-            readOnly
-            value={s.transfer.url}
-            onFocus={(e) => e.currentTarget.select()}
-            hint="Works once. Anyone who opens it can read and change your wishlist: send it only to yourself."
-            data-testid="transfer-link"
-          />
-          <SiteReachNote />
-          <p className="app-note" aria-live="off" data-testid="transfer-time">
-            {timeLeftText(s.transfer.expiresAtMs - now)}
-          </p>
-          <div className="app-row app-row--fill">
-            <Button variant="primary" size="md" fullWidth icon={<IconSwap from={<Copy />} to={<SuccessCheck key={copied} />} swapped={copied > 0} />} onClick={() => void copy()}>
-              <LabelSwap from="Copy link" to="Copied" swapped={copied > 0} />
-            </Button>
-            {canShareSheet() ? (
-              <Button variant="secondary" size="md" fullWidth icon={<Share2 />} onClick={() => void share()}>
-                Share link
-              </Button>
-            ) : null}
-          </div>
-          <div>
-            <Button variant="ghost" size="md" icon={<X />} loading={cancelling} onClick={() => void cancel()}>
-              Cancel link
-            </Button>
-          </div>
-        </section>
-      ) : (
+      {waiting ? null : (
         <div className="app-stack">
           <div>
-            <Button variant="primary" icon={<Send />} loading={busy} onClick={() => void make()}>
+            <Button ref={makeButton} variant="primary" icon={<Send />} loading={busy} onClick={() => void make()}>
               {s ? 'Make a new link' : 'Make a link'}
             </Button>
           </div>

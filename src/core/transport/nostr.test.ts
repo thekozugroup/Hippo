@@ -173,6 +173,29 @@ describe('NostrTransport against the mock relay', () => {
     }
   })
 
+  it('ends a send when its connection is lost before the answer, and the next send opens a new one', async () => {
+    const t = transport([relay.url])
+    expect((await t.publish(event('warm', 1000))).ok).toBe(true)
+    // The relay takes its time to answer, and the connection drops meanwhile.
+    relay.setLatency(1500)
+    const e = event('slot', 1001)
+    const began = Date.now()
+    const sending = t.publish(e)
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      relay.pause()
+      const r = await sending
+      expect(r.ok).toBe(false)
+      expect(r.relays[0]?.message).toBe('connection lost')
+      // Not after the time a send may take (2 s here): the answer cannot come any more.
+      expect(Date.now() - began).toBeLessThan(1000)
+    } finally {
+      relay.setLatency(0)
+      relay.resume()
+    }
+    expect((await t.publish(e)).ok).toBe(true)
+  })
+
   it('reports failure without throwing when every relay is dead', async () => {
     const t = transport([DEAD])
     const r = await t.publish(event('slot', 1000))

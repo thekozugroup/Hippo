@@ -107,8 +107,10 @@ export function createSentWatch(
   let confirming = false
   // A gift went out after the read that is under way began: that read says nothing about it.
   let again = false
-  // A gift of this wait turned out not to count: "Sent." then says it is about the others.
-  let fell = false
+  // The gifts of this wait that turned out not to count. While one of them still does not when
+  // the others have gone out, "Sent." says it is about the others. One that counts again by then
+  // (the other giver took theirs back) is a gift like the rest.
+  const fell = new Set<string>()
   // Gifts seen counting, and gifts the giver has been told do not count.
   const counted = new Set<string>()
   const told = new Set<string>()
@@ -125,11 +127,11 @@ export function createSentWatch(
   // waiting for it would keep "Sent." from the gifts that did go out.
   const beaten = (id: string) => {
     if (batch.delete(id)) {
-      fell = true
+      fell.add(id)
       if (confirming) holds([...batch])
     }
     if (!waiting.delete(id)) return
-    fell = true
+    fell.add(id)
     waits([...waiting])
     // It was the last one waited for, and the gifts that went out before it have been read
     // again already (or are being): their "Sent." is due now.
@@ -157,9 +159,9 @@ export function createSentWatch(
     // message says that).
     const lost = lostNow()
     const worth = [...batch].filter((id) => !lost.has(id))
-    const others = fell || worth.length < batch.size ? worth.length : 0
+    const others = worth.length < batch.size || [...fell].some((id) => lost.has(id)) ? worth.length : 0
     batch.clear()
-    fell = false
+    fell.clear()
     said = new Set(worth)
     if (worth.length > 0) saySent(others)
   }
@@ -203,7 +205,7 @@ export function createSentWatch(
       let any = false
       let more = false
       // A new wait: a gift that lost in an earlier one is not part of what is said of this one.
-      if (waiting.size === 0 && batch.size === 0) fell = false
+      if (waiting.size === 0 && batch.size === 0) fell.clear()
       for (const id of claimIds) {
         if (!now.has(id) || lost.has(id)) continue
         more ||= !waiting.has(id)
@@ -406,13 +408,14 @@ export function claimFeedback({ ok, title, offline, afterError, first, notify, s
         if (changed) notify(meaning)
         return
       }
-      // Not sent. The card and the screen's waiting line say so; a message adds it only when it has
-      // something else to say anyway. Either way "Sent." follows once the gift has gone out.
+      // Not sent. A send that is refused is tried again within seconds, and usually goes out
+      // then (a connection that dropped for a moment): nothing is said of it here. The card and
+      // the screen's waiting line say it once the gift has waited as long as any gift may
+      // (`useNotSent`), and "Sent." follows a wait that was said. Only a message that has
+      // something else to say anyway adds it, and then card and line say it at once with it.
+      if (!changed) return
       const waiting = sent.watch(ids)
-      watching ||= waiting
-      const tellUnsent = waiting && !unsent
-      unsent ||= waiting
-      if (changed) notify(tellUnsent ? `${meaning} ${NOT_SENT_NOTE}` : meaning)
+      notify(waiting && !unsent ? `${meaning} ${NOT_SENT_NOTE}` : meaning)
     },
     failed: () => {
       if (told === null) return false

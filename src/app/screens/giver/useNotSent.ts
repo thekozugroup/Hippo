@@ -62,7 +62,8 @@ const unknown = (): number => Infinity
  * is shown: no words that read as a failure and flash, and no card that grows by a line and
  * shrinks again. Three kinds of gift say it at once: one that was already waiting when the list
  * opened (`opened`; not one made less than `LATE_SEND_MS` before, `age`), one whose action was
- * told it is not sent (`told`), and any gift while the browser is offline. A gift that does not count (`lost`) never says it.
+ * told it is not sent (`told`), and any gift while the browser is offline. A gift that does not
+ * count (`lost`) never says it.
  *
  * Going offline is said at once. Coming back is not: the gifts are sent in that moment, and
  * what is said stays as it is until they have gone out, or have still not after `LATE_SEND_MS`.
@@ -96,6 +97,9 @@ export function useNotSent(pending: readonly string[], { opened = true, held = [
     if (opened) setOpen(true)
   }
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  // The gifts that waited when the list opened have got their timers: a gift that waits from now
+  // on was changed here, now.
+  const shown = useRef(false)
   const key = pending.join('\n')
   // Sent: the next change to that gift gets the same moment to go out.
   const stays = (id: string) => pending.includes(id) || held.includes(id)
@@ -109,15 +113,17 @@ export function useNotSent(pending: readonly string[], { opened = true, held = [
     }
     for (const id of waiting) {
       if (timers.current.has(id)) continue
-      // A gift made on this list a moment ago gets the whole time; one that came with a list
+      // A gift changed on this list now gets the whole time, whatever was done to it before (a
+      // gift taken back a minute after it was made is a new send); one that came with a list
       // opened again gets what is left of it.
-      const since = age(id)
+      const since = shown.current ? 0 : age(id)
       timers.current.set(
         id,
         setTimeout(() => setLate((prev) => (prev.has(id) ? prev : new Set(prev).add(id))), Number.isFinite(since) ? Math.max(0, LATE_SEND_MS - since) : LATE_SEND_MS),
       )
     }
-  }, [key, age])
+    if (open) shown.current = true
+  }, [key, age, open])
   useEffect(() => {
     const all = timers.current
     return () => {

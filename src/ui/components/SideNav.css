@@ -14,8 +14,8 @@
   line-height: var(--lh-secondary);
 }
 
-/* The mark and name, above the panel. On a screen this row is as tall as the title band
-   (Screen.css), so the mark sits level with the title. */
+/* The mark and name, above the panel. On a screen this row is as tall as the title band and the
+   mark is at its top (Screen.css), level with the first line of the title. */
 .side-nav__head {
   display: flex;
   flex: none;

@@ -314,11 +314,13 @@ html[data-page-hold] .screen__sheet::after {
     padding: var(--sp-8) var(--page-pad) var(--sp-9);
     border-radius: var(--r-card);
   }
-  /* The mark sits in the band, level with the title; the panel under it starts where the sheet
+  /* The mark sits at the top of the band, level with the first line of the title, at the same
+     place on every screen however tall the band is; the panel under it starts where the sheet
      does. --band-h is the band's measured height (Screen.tsx). */
   .screen:not(.screen--contained) > .screen__rail .side-nav__head {
     height: var(--band-h, 6.5rem);
-    padding-block-end: var(--sp-7);
+    align-items: flex-start;
+    padding-block: calc(var(--sp-6) + var(--inset-top)) 0;
   }
   /* The bottom navigation gives way to the side navigation. */
   .screen:not(.screen--contained) .screen__nav {

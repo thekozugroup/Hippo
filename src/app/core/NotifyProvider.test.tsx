@@ -54,4 +54,18 @@ describe('NotifyProvider', () => {
     act(() => vi.advanceTimersByTime(3000))
     expect(quiet.textContent).toBe('')
   })
+
+  it('a quiet message that answers a press takes away a toast about what was there before', () => {
+    let notify: Notify = () => undefined
+    const { container } = render(
+      <NotifyProvider>
+        <Grab onReady={(n) => (notify = n)} />
+      </NotifyProvider>,
+    )
+    act(() => notify('Sharing stopped.'))
+    expect(screen.getByRole('status')).toHaveTextContent('Sharing stopped.')
+    act(() => notify('Shared. Copy the link and send it.', { quiet: true, replace: true }))
+    expect(screen.getByRole('status')).toHaveTextContent('')
+    expect(container.ownerDocument.querySelector('[data-notify-quiet]')).toHaveTextContent('Shared. Copy the link and send it.')
+  })
 })
