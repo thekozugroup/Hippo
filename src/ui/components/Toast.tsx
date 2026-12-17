@@ -33,10 +33,17 @@ const PRESS_MS = 10_000
 const CLEAR_PX = 8
 
 /**
- * How far the toast is lifted from its place so that it does not lie over the control that was
- * just pressed, or over the one before or after it: the person may want to press the same
- * control again, or the next one, while the toast shows. `region` is the toast's place, `lift`
- * how far it is lifted now. 0 where the press is not near the toast's place.
+ * How far the toast is lifted from its place (lowered, where the number is below 0) so that it
+ * does not lie over the control that was just pressed: the person may want to press the same
+ * control again while the toast shows. `region` is the toast's place, `lift` how far it is
+ * lifted now. 0 where the press is not near the toast's place.
+ *
+ * The nearest place that is clear, in this order: its own place where that is clear of the
+ * control and of the one above it and the one below it (taken to be as tall as it is); above
+ * those three; then, where a tall row in a short window leaves no room above the three (large
+ * text), its own place where that is clear of the control itself; above the control; under it,
+ * as far as what is fixed under the toast allows. Never out of the window. Where none of these
+ * is free the toast stays where it is.
  */
 function liftClearOf(region: HTMLElement, lift: number): number {
   const control = lastPressed(PRESS_MS)
@@ -46,11 +53,31 @@ function liftClearOf(region: HTMLElement, lift: number): number {
   if (box.width <= 0 || box.height <= 0 || band.height <= 0) return 0
   const top = band.top + lift
   const bottom = band.bottom + lift
-  // The control with the one above it and the one below it, taken to be as tall as it is.
   const room = Math.max(44, box.height) + CLEAR_PX
-  if (bottom <= box.top - room || top >= box.bottom + room) return 0
-  // Above them. (Under them is the navigation.) Never out of the window's top.
-  return Math.max(0, Math.min(bottom - (box.top - room - CLEAR_PX), top - CLEAR_PX))
+  const meets = (from: number, to: number) => bottom > from && top < to
+  /** The lift that ends the toast `CLEAR_PX` above `edge`, if it is in the window then. */
+  const above = (edge: number): number | null => {
+    const by = bottom - (edge - CLEAR_PX)
+    return top - by >= CLEAR_PX ? by : null
+  }
+  if (!meets(box.top - room, box.bottom + room)) return 0
+  const overThree = above(box.top - room)
+  if (overThree !== null) return overThree
+  if (!meets(box.top - CLEAR_PX, box.bottom + CLEAR_PX)) return 0
+  const over = above(box.top)
+  if (over !== null) return over
+  const by = top - (box.bottom + CLEAR_PX)
+  return bottom - by <= floorUnder(bottom) - CLEAR_PX ? by : 0
+}
+
+/**
+ * How far down the toast may go: to the bottom navigation where that is under it, else to the
+ * window's end. Not at all on a screen with a floating action, which is right under the toast.
+ */
+function floorUnder(bottom: number): number {
+  if (document.documentElement.hasAttribute('data-fab')) return bottom
+  const nav = document.querySelector('.bottom-nav')?.getBoundingClientRect()
+  return nav && nav.height > 0 && nav.top >= bottom ? nav.top : window.innerHeight
 }
 
 /** Pill-shaped status message. Auto-dismisses, pauses on hover and focus, and can be dismissed by keyboard. */

@@ -40,6 +40,68 @@ describe('FocusKeeper', () => {
     expect(focused()).toBe('name')
   })
 
+  it('leaves focus that the person has put on the page: the control they left goes later, and nothing moves', async () => {
+    const { rerender, container } = render(<Page pressed={false} />)
+    const stop = container.querySelector<HTMLElement>('#stop')!
+    stop.focus()
+    // A click on the page's text: focus leaves the button for nothing, and the button stays.
+    stop.blur()
+    await wait(20)
+    rerender(<Page pressed />)
+    await wait(80)
+    expect(focused()).toBe('BODY')
+  })
+
+  it('still parks focus on the heading for a control that kept focus while the window had none, and then left', async () => {
+    const { rerender, container } = render(<Page pressed={false} />)
+    const stop = container.querySelector<HTMLElement>('#stop')!
+    stop.focus()
+    // The window is left for another: the control is told that it lost focus, and is still
+    // the page's focused element.
+    stop.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }))
+    await wait(20)
+    expect(focused()).toBe('stop')
+    rerender(<Page pressed />)
+    await wait(80)
+    expect(focused()).toBe('H1')
+  })
+
+  it('still parks focus on the heading where the browser reports the loss of focus of a control as it is taken away', async () => {
+    const { rerender, container } = render(<Page pressed={false} />)
+    const stop = container.querySelector<HTMLElement>('#stop')!
+    stop.focus()
+    stop.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }))
+    rerender(<Page pressed />)
+    await wait(80)
+    expect(focused()).toBe('H1')
+  })
+
+  it('still parks focus on the heading where a control lost focus because it was turned off, and then left', async () => {
+    const { rerender, container } = render(<Page pressed={false} />)
+    const stop = container.querySelector<HTMLButtonElement>('#stop')!
+    stop.focus()
+    // (The browser takes focus from a control that is turned off or in a part that is going.)
+    stop.disabled = true
+    stop.blur()
+    await wait(20)
+    rerender(<Page pressed />)
+    await wait(80)
+    expect(focused()).toBe('H1')
+  })
+
+  it('and where it lost focus because its part of the page was going', async () => {
+    const { rerender, container } = render(<Page pressed={false} />)
+    const stop = container.querySelector<HTMLElement>('#stop')!
+    stop.focus()
+    container.querySelector('main')!.setAttribute('inert', '')
+    stop.blur()
+    await wait(20)
+    container.querySelector('main')!.removeAttribute('inert')
+    rerender(<Page pressed />)
+    await wait(80)
+    expect(focused()).toBe('H1')
+  })
+
   it('does not take focus to the heading while a screen is about to focus what replaced the control', async () => {
     const { rerender, container } = render(<Page pressed={false} />)
     container.querySelector<HTMLElement>('#stop')!.focus()

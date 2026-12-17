@@ -263,8 +263,16 @@ export function LinkState({
   // and is never gone in one frame. One that comes with the link's box (a first share, sharing
   // again) is there when the box is first drawn, and is revealed with it as one part: two
   // parts unfolding one under the other would let what follows glide down through the lower one.
-  const saidShown = send === 'rotate' || resultSaid(list, result, over, send)
-  const said = <SendSaid summary={resultShown(list, summary) ? summary : null} kind={kind} sending={send === 'rotate'} part={part} />
+  // While a new link goes out, "Sending the new link…" stands where the last result was, in the
+  // room that result had. Where nothing was said, no line comes for it (the pressed button below
+  // would move down for the line and again for the result): the button is busy, and the
+  // result is the one thing that comes.
+  const resultThere = resultSaid(list, result, over, send)
+  const [saidBefore, setSaidBefore] = useState(resultThere)
+  if (send !== 'rotate' && saidBefore !== resultThere) setSaidBefore(resultThere)
+  const sendingSaid = send === 'rotate' && saidBefore
+  const saidShown = sendingSaid || resultThere
+  const said = <SendSaid summary={resultShown(list, summary) ? summary : null} kind={kind} sending={sendingSaid} part={part} />
   // What the press brought (the link's box in place of the button, the result under it) unfolds;
   // what follows glides to make room in step with it, and does not jump. The same when the
   // link's box comes later by itself, after a send that was tried again.
@@ -396,22 +404,21 @@ function LinkBoxPart({ className, stays, children }: { className: string; stays:
 
 /**
  * What is said of a send of a link, where that link is: that a new link is being sent (the box
- * shows it already, and no server has it yet; after a while, that it is taking long), or the
+ * shows it already, and no server has it yet), or the
  * result of the last send (`summary`, of `kind`). `part`: the link it speaks of. It is put in an
  * `Unfold`, which reveals it and wipes it away.
  */
 function SendSaid({ summary, kind, sending, part }: { summary: SyncSummary | null; kind: FeedbackKind; sending: boolean; part?: LinkPart }) {
-  const slow = useHeld(sending, SLOW_SEND_MS)
   // One place, and what is in it changes: the last result, then the words that a new link is
   // going out, then that link's result. Each fades into the next, and while the new link goes
   // out the place keeps the height the last result had, so what follows (the pressed "Make a
   // new link" among it) does not move up for one line and down again for the result.
-  // (Any other send that takes long says so in its own button: `BusyLabel`.)
+  // (A send that takes long says so in its own button: `BusyLabel`.)
   return (
     <HeldSwap stage={sending ? 'sending' : summary !== null ? `${kind} ${notSent(summary)}` : 'none'} hold={sending}>
       {sending ? (
         <p className="app-note" role="status">
-          {slow ? 'Still sending the new link…' : 'Sending the new link…'}
+          Sending the new link…
         </p>
       ) : summary !== null ? (
         <SyncFeedback summary={summary} kind={kind} part={part} />

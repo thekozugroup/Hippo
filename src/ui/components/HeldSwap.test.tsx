@@ -58,6 +58,53 @@ describe('HeldSwap', () => {
     expect(parts()[0]).toHaveTextContent('Sharing stopped.')
   })
 
+  it('a second change within the fade takes nothing away in one frame: what was leaving goes on, and what was still coming in leaves from the strength it had', () => {
+    const view = (stage: string, words: string) => (
+      <HeldSwap stage={stage}>
+        <Result words={words} h={140} />
+      </HeldSwap>
+    )
+    const { container, rerender } = render(view('sent', 'Sent.'))
+    const parts = () => Array.from(container.querySelectorAll<HTMLElement>('.held-swap__part'))
+    rerender(view('sending', 'Sending the new link…'))
+    const [sent, sending] = parts()
+    expect(sent?.style.getPropertyValue('--held-from')).toBe('1')
+    // 80 ms later the new link is out. "Sending…" has come in half way by then.
+    act(() => vi.advanceTimersByTime(80))
+    const style = window.getComputedStyle.bind(window)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => (el === sending ? ({ opacity: '0.5' } as CSSStyleDeclaration) : style(el, pseudo)))
+    rerender(view('rotated false', 'New link ready.'))
+    expect(parts().map((p) => [p.textContent, p.classList.contains('is-leaving')])).toEqual([
+      ['Sent.', true],
+      ['Sending the new link…', true],
+      ['New link ready.', false],
+    ])
+    // The same nodes: "Sent." goes on with the fade it had, and "Sending…" starts its own
+    // from where it was, not from full strength.
+    expect(parts()[0]).toBe(sent)
+    expect(parts()[1]).toBe(sending)
+    expect(sending?.style.getPropertyValue('--held-from')).toBe('0.5')
+    expect(parts().slice(0, 2).every((p) => p.hasAttribute('inert') && p.getAttribute('aria-hidden') === 'true')).toBe(true)
+    act(() => vi.advanceTimersByTime(300))
+    expect(parts().map((p) => p.textContent)).toEqual(['New link ready.'])
+  })
+
+  it('a stage that comes back while it was leaving is shown once', () => {
+    const view = (stage: string, words: string) => (
+      <HeldSwap stage={stage}>
+        <Result words={words} h={140} />
+      </HeldSwap>
+    )
+    const { container, rerender } = render(view('sent', 'Sent.'))
+    rerender(view('sending', 'Sending the new link…'))
+    rerender(view('sent', 'Sent.'))
+    const parts = Array.from(container.querySelectorAll<HTMLElement>('.held-swap__part'))
+    expect(parts.map((p) => [p.textContent, p.classList.contains('is-leaving')])).toEqual([
+      ['Sending the new link…', true],
+      ['Sent.', false],
+    ])
+  })
+
   it('new words in the same stage are a change of the content, not a swap', () => {
     const view = (words: string) => (
       <HeldSwap stage="sending">

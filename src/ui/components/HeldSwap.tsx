@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { cx } from '../cx.ts'
 import { durationToken, motionOff } from '../motion.ts'
 import './HeldSwap.css'
@@ -18,11 +18,26 @@ export interface HeldSwapProps {
 /** Past the end of the fade, for where its end is not reported. */
 const LEAVE_SPARE_MS = 50
 
+/** Content that is leaving: the stage it showed, and how strongly it was drawn when it began to leave. */
+interface Leaving {
+  stage: string
+  node: ReactNode
+  from: number
+}
+
+/** How strongly a part is drawn now (it may itself still be fading in). */
+function strength(el: Element | null): number {
+  const opacity = el ? Number.parseFloat(getComputedStyle(el).opacity) : 1
+  return Number.isFinite(opacity) ? opacity : 1
+}
+
 /**
  * One place whose content changes with a state (the result of a send, then the next one): the
  * old content is not taken out in one frame. It stays for `--dur-exit`, laid over the place and
  * fading, while the new content fades in under it (opacity only; nothing moves). Meanwhile the
- * old content cannot be used or read (`inert`, hidden from assistive technology).
+ * old content cannot be used or read (`inert`, hidden from assistive technology). A second change
+ * within that time takes nothing away in one frame: what was leaving goes on leaving, and what
+ * was still coming in leaves from the strength it had reached.
  *
  * The place has the new content's height at once, or keeps its height (`hold`). What follows it
  * is moved by the part it is in (`useFollowMotion`), once, when the height does change.
@@ -35,21 +50,25 @@ export function HeldSwap({ stage, hold = false, children }: HeldSwapProps) {
   // What the stage that shows holds, as of the render before (kept as state, set while
   // rendering, as `Unfold` does: the component runs once more with the same children).
   const [held, setHeld] = useState<ReactNode>(children)
-  const [leaving, setLeaving] = useState<{ stage: string; node: ReactNode } | null>(null)
+  const [leaving, setLeaving] = useState<readonly Leaving[]>([])
   const [came, setCame] = useState(false)
+  const id = useId()
+  const place = useRef<HTMLDivElement>(null)
   if (stage !== now) {
     setNow(stage)
     setCame(true)
-    setLeaving(motionOff() ? null : { stage: now, node: held })
+    // (Read off the page while rendering: once this render is on it, the part's fade-in is gone.)
+    const from = strength(document.getElementById(id)?.querySelector(':scope > .held-swap__part:not(.is-leaving)') ?? null)
+    setLeaving(motionOff() ? [] : [...leaving.filter((l) => l.stage !== now && l.stage !== stage), { stage: now, node: held, from }])
     setHeld(children)
   } else if (held !== children) setHeld(children)
+  // (One time for all that is leaving, from the last change: the ones before it have faded.)
   useEffect(() => {
-    if (!leaving) return
-    const t = setTimeout(() => setLeaving((l) => (l === leaving ? null : l)), durationToken('--dur-exit', 160) + LEAVE_SPARE_MS)
+    if (leaving.length === 0) return
+    const t = setTimeout(() => setLeaving((l) => (l === leaving ? [] : l)), durationToken('--dur-exit', 160) + LEAVE_SPARE_MS)
     return () => clearTimeout(t)
   }, [leaving])
 
-  const place = useRef<HTMLDivElement>(null)
   // The place's height at rest, read while nothing is held (its size can change with no render
   // of it: "Details" opened in a result).
   const rest = useRef(0)
@@ -70,15 +89,22 @@ export function HeldSwap({ stage, hold = false, children }: HeldSwapProps) {
   }, [hold])
 
   return (
-    <div ref={place} className="held-swap">
-      {leaving && leaving.stage !== stage ? (
-        <div key={leaving.stage} className="held-swap__part is-leaving" inert aria-hidden="true">
-          {leaving.node}
-        </div>
-      ) : null}
-      <div key={stage} className={cx('held-swap__part', came && 'is-in')}>
-        {children}
-      </div>
+    <div ref={place} id={id} className="held-swap">
+      {/* (One list, keyed by stage: the part that showed keeps its node when it starts to leave.) */}
+      {[
+        ...leaving.flatMap((l) =>
+          l.stage === stage
+            ? []
+            : [
+                <div key={l.stage} className="held-swap__part is-leaving" inert aria-hidden="true" style={{ '--held-from': l.from } as CSSProperties}>
+                  {l.node}
+                </div>,
+              ],
+        ),
+        <div key={stage} className={cx('held-swap__part', came && 'is-in')}>
+          {children}
+        </div>,
+      ]}
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createCore, createItem, createSharedList, MemoryTransport, openDb, publishList, retryPendingSync, syncList, type Core } from '../core/index.ts'
 import { App } from './App.tsx'
 import { CoreProvider } from './core/CoreProvider.tsx'
@@ -332,6 +332,54 @@ describe('owner list editor sharing state', () => {
     })()
   }
 
+  /** The buttons that are busy now, by their words. */
+  const busy = () => Array.from(document.querySelectorAll('button[aria-busy="true"]')).map((b) => b.querySelector('.label-swap__label:not([aria-hidden])')?.textContent ?? b.textContent)
+
+  it('a new link made while a result shows says that it is being sent in that result\'s place; with nothing said there, no line comes and the button is busy', async () => {
+    const slow = queuedTransport()
+    const core = testCore(slow)
+    const item = await createItem(core.db, { title: 'Kite' })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [item.id] })
+    await publishList(core, list.id)
+    window.location.hash = `#/list/${list.id}`
+    render(<App core={core} />)
+    const press = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Make a new link' }))
+      fireEvent.click(within(await screen.findByRole('dialog', { name: 'Make a new link?' })).getByRole('button', { name: 'Make a new link' }))
+      await waitFor(() => expect(busy()).toEqual(['Make a new link']))
+    }
+    // Nothing is said under the link: no line comes for the send.
+    slow.waits = true
+    // (The five seconds after which a send is called slow are run by hand.)
+    const realSet = globalThis.setTimeout
+    const slowAfter: (() => void)[] = []
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => (ms === 5000 ? (slowAfter.push(fn), -1) : realSet(fn, ms, ...rest))) as typeof setTimeout
+    try {
+      await press()
+    } finally {
+      globalThis.setTimeout = realSet
+    }
+    await waitFor(async () => expect((await core.db.sharedLists.get(list.id))?.linkPending).toBe(true))
+    expect(screen.queryByText('Sending the new link…')).toBeNull()
+    // A send that takes long says so in the pressed button, as every button of a link does.
+    const swap = screen.getByRole('button', { name: /Make a new link/ }).querySelector('.label-swap')
+    expect(swap).not.toHaveAttribute('data-swapped')
+    expect(slowAfter.length).toBeGreaterThan(0)
+    act(() => slowAfter.forEach((run) => run()))
+    expect(swap).toHaveAttribute('data-swapped')
+    expect(screen.queryByText('Sending the new link…')).toBeNull()
+    await slow.flow()
+    const result = await screen.findByText('New link sent. The old link no longer shows the list.')
+    const place = result.closest('.held-swap')
+    expect(place).not.toBeNull()
+    // The next one, with that result showing: the words stand in its place while it is sent.
+    await press()
+    expect((await screen.findByText('Sending the new link…')).closest('.held-swap')).toBe(place)
+    await slow.flow()
+    await waitFor(() => expect(screen.queryByText('Sending the new link…')).toBeNull())
+    expect(await screen.findByText('New link sent. The old link no longer shows the list.')).toBeInTheDocument()
+  })
+
   it('a change to the list that ends while a new link is being sent does not end what the page says of the link', async () => {
     const slow = queuedTransport()
     const core = testCore(slow)
@@ -348,17 +396,17 @@ describe('owner list editor sharing state', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Make a new link' }))
     const sheet = await screen.findByRole('dialog', { name: 'Make a new link?' })
     fireEvent.click(within(sheet).getByRole('button', { name: 'Make a new link' }))
-    expect(await screen.findByText('Sending the new link…')).toBeInTheDocument()
+    await waitFor(() => expect(busy()).toEqual(['Make a new link']))
     // The change ends first (the new link waits its turn behind it).
     slow.held.shift()?.()
     await waitFor(async () => expect((await core.db.sharedLists.get(list.id))?.linkPending).toBe(true))
     await waitFor(() => expect(slow.held.length).toBeGreaterThan(0))
     // The page is still busy with the link, and says nothing of the change in its place.
-    expect(screen.getByText('Sending the new link…').closest('.list-own__body')).not.toBeNull()
+    expect(busy()).toEqual(['Make a new link'])
     expect(screen.queryByText('Sent. Friends with the link can see it.')).toBeNull()
     await slow.flow()
     expect(await screen.findByText('New link sent. The old link no longer shows the list.')).toBeInTheDocument()
-    expect(screen.queryByText('Sending the new link…')).toBeNull()
+    expect(busy()).toEqual([])
   })
 
   it('what the last send said is gone when the next one breaks off with an error', async () => {
@@ -635,7 +683,7 @@ describe('owner list editor sharing state', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Make a new link' }))
     const sheet = await screen.findByRole('dialog', { name: 'Make a new link?' })
     fireEvent.click(within(sheet).getByRole('button', { name: 'Make a new link' }))
-    await screen.findByText('Sending the new link…')
+    await waitFor(() => expect(busy()).toEqual(['Make a new link']))
     await waitFor(async () => expect((await core.db.sharedLists.get(list.id))?.linkPending).toBe(true))
     // The box shows the new link, which no server has yet.
     fireEvent.click(await screen.findByRole('button', { name: /^Cop/ }))
@@ -657,9 +705,9 @@ describe('owner list editor sharing state', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Make a new link' }))
     const sheet = await screen.findByRole('dialog', { name: 'Make a new link?' })
     fireEvent.click(within(sheet).getByRole('button', { name: 'Make a new link' }))
-    await screen.findByText('Sending the new link…')
+    await waitFor(() => expect(busy()).toEqual(['Make a new link']))
     window.location.hash = '#/lists'
-    await waitFor(() => expect(screen.queryByText('Sending the new link…')).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Make a new link/ })).toBeNull())
     await slow.flow()
     await waitFor(() => expect(toasts()).toEqual(['Kites: New link ready. The old link no longer works.']))
   })

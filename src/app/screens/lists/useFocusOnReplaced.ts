@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 import { expectReplacement } from '../../../ui/focusExpected.ts'
-import { focusOnNothing, focusReplacement } from '../../../ui/focusReplacement.ts'
+import { focusReplacement, takeFocusFromNothing } from '../../../ui/focusReplacement.ts'
 
 const WATCH_MS = 1000
 const sheetOpen = () => document.querySelector('dialog[open]') !== null
@@ -51,12 +51,7 @@ export function useFocusOnReplaced(area: RefObject<HTMLElement | null>, gone: bo
       typeof MutationObserver === 'function'
         ? new MutationObserver(() => {
             if (performance.now() >= until) return watch?.disconnect()
-            if (sheetOpen()) return
-            if (!focusOnNothing()) return
-            const now = target()
-            if (!now) return
-            expectReplacement(WATCH_MS)
-            now.focus({ preventScroll: true })
+            takeFocusFromNothing(target, WATCH_MS)
           })
         : null
     watch?.observe(document.body, { childList: true, subtree: true })
@@ -68,10 +63,6 @@ export function useFocusOnReplaced(area: RefObject<HTMLElement | null>, gone: bo
   // In the commit that takes the button away, while focus is on nothing, and in this part's
   // later commits while the hand-over is watched for.
   useLayoutEffect(() => {
-    if (performance.now() >= watched.current || sheetOpen() || !focusOnNothing()) return
-    const now = area.current?.querySelector<HTMLElement>(selector)
-    if (!now) return
-    expectReplacement(WATCH_MS)
-    now.focus({ preventScroll: true })
+    if (performance.now() < watched.current) takeFocusFromNothing(() => area.current?.querySelector<HTMLElement>(selector), WATCH_MS)
   })
 }

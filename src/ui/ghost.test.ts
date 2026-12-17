@@ -1,16 +1,16 @@
 import { leaveGhost } from './ghost.ts'
 
-let fades: { el: Element; frames: Keyframe[]; finish: () => void }[] = []
+let fades: { el: Element; frames: Keyframe[]; options: KeyframeAnimationOptions; finish: () => void }[] = []
 
 beforeEach(() => {
   vi.useFakeTimers()
   fades = []
   document.body.innerHTML = ''
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 })
-  Element.prototype.animate = function (this: Element, frames: Keyframe[]) {
+  Element.prototype.animate = function (this: Element, frames: Keyframe[], options: KeyframeAnimationOptions) {
     let finish = () => {}
     const finished = new Promise<void>((resolve) => (finish = resolve))
-    fades.push({ el: this, frames, finish })
+    fades.push({ el: this, frames, options, finish })
     return { finished } as never
   } as never
   window.matchMedia = ((q: string) => ({ matches: false, media: q })) as never
@@ -30,6 +30,10 @@ function page(top: number): HTMLElement {
     // The copy is drawn where its own `top` and `left` put it.
     if (this.classList.contains('ghost')) return new DOMRect(Number.parseFloat(this.style.left), Number.parseFloat(this.style.top), 358, 315)
     return this === box ? new DOMRect(16, top, 358, 315) : new DOMRect(0, 0, 0, 0)
+  })
+  // (jsdom lays nothing out: a part is drawn unless it is `hidden`.)
+  vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) {
+    return (this.closest('[hidden]') ? [] : [new DOMRect()]) as unknown as DOMRectList
   })
   return box
 }
@@ -57,6 +61,59 @@ describe('leaveGhost', () => {
     fades[0]?.finish()
     await vi.advanceTimersByTimeAsync(0)
     expect(document.querySelector('.ghost')).toBeNull()
+  })
+
+  it('what takes the part\'s place in the same commit is held back while the copy goes, and fades in then; what was there before is left alone', async () => {
+    const box = page(200)
+    const section = box.parentElement!
+    section.insertAdjacentHTML('afterbegin', '<h2 id="title">Sharing</h2><div id="note" hidden><p>Sharing is stopped.</p></div>')
+    section.insertAdjacentHTML('beforeend', '<div id="result" hidden></div><div id="going" inert hidden></div><div id="closed" hidden></div>')
+    leaveGhost(box)
+    // The commit goes on: the box is taken out, a button is put in, and two parts that were
+    // closed open (one of them is a part that is itself leaving).
+    box.remove()
+    section.querySelector('#note')!.removeAttribute('hidden')
+    section.querySelector('#result')!.removeAttribute('hidden')
+    section.querySelector('#going')!.removeAttribute('hidden')
+    section.querySelector('#note')!.insertAdjacentHTML('afterend', '<button id="again">Share again</button>')
+    await Promise.resolve()
+    const ghost = document.querySelector('.ghost')!
+    const late = fades.filter((f) => f.el !== ghost)
+    expect(late.map((f) => f.el.id)).toEqual(['note', 'again', 'result'])
+    for (const f of late) {
+      expect(f.frames).toEqual([{ opacity: 0 }, { opacity: 1 }])
+      // Held back (at no strength: `backwards`) for half the copy's fade.
+      expect(f.options).toMatchObject({ delay: 80, duration: 180, fill: 'backwards' })
+    }
+    // The copy fades fast at first: it is below half strength when the others begin.
+    expect(fades.find((f) => f.el === ghost)?.options).toMatchObject({ duration: 160, easing: 'ease-out' })
+  })
+
+  it('where what takes the part\'s place begins lower than the part did, the copy is cut off above it; not where it begins at the same place or higher', async () => {
+    const cutFor = async (replacementTop: number | null) => {
+      const box = page(200)
+      const section = box.parentElement!
+      leaveGhost(box)
+      box.remove()
+      if (replacementTop !== null) {
+        section.insertAdjacentHTML('beforeend', '<p id="note">Sharing is stopped.</p><button id="again">Share again</button>')
+        const rect = HTMLElement.prototype.getBoundingClientRect
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+          if (this.id === 'note') return new DOMRect(16, replacementTop, 358, 40)
+          if (this.id === 'again') return new DOMRect(16, replacementTop + 56, 358, 56)
+          return rect.call(this)
+        })
+      }
+      await Promise.resolve()
+      return document.querySelector<HTMLElement>('.ghost')!.style.getPropertyValue('clip-path')
+    }
+    // The page came down by 118: the copy's top 118 would lie on what was above the part.
+    expect(await cutFor(318)).toMatch(/^inset\(118px 0(px)? /)
+    expect(await cutFor(200)).toBe('')
+    expect(await cutFor(150)).toBe('')
+    // Nothing takes its place, or what does is past the copy's end: the copy is whole.
+    expect(await cutFor(null)).toBe('')
+    expect(await cutFor(600)).toBe('')
   })
 
   it('the copy goes after the fade\'s time also where the end of the fade is not reported', () => {

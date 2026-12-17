@@ -5,6 +5,9 @@ import { useFocusAfterShare } from './useFocusAfterShare.ts'
 
 type State = 'draft' | 'sending' | 'shared-sending' | 'waiting' | 'shared'
 
+/** How the share that was pressed ends: set by a test before the page comes up (a share that goes on by default). */
+let shareEnds: () => Promise<void> = () => new Promise(() => undefined)
+
 function Link({ state, press = true, note = '' }: { state: State; press?: boolean; note?: string }) {
   const area = useRef<HTMLDivElement>(null)
   const arm = useFocusAfterShare(area, state === 'sending' || state === 'shared-sending' ? 'publish' : null, state === 'waiting' || state === 'shared' || state === 'shared-sending', state === 'waiting')
@@ -13,7 +16,7 @@ function Link({ state, press = true, note = '' }: { state: State; press?: boolea
   useEffect(() => {
     if (!press || armed.current) return
     armed.current = true
-    arm()
+    arm(shareEnds).catch(() => undefined)
   })
   return (
     <main>
@@ -41,6 +44,7 @@ function Link({ state, press = true, note = '' }: { state: State; press?: boolea
 
 const frames = () => new Promise((resolve) => setTimeout(resolve, 60))
 const focused = () => document.activeElement?.id || document.activeElement?.tagName
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 afterEach(() => {
   expectReplacement(0)
@@ -71,7 +75,7 @@ function PageWithPart({ shared }: { shared: boolean }) {
   useEffect(() => {
     if (armed.current) return
     armed.current = true
-    arm()
+    void arm(() => new Promise(() => undefined))
   })
   return (
     <main>
@@ -132,6 +136,22 @@ describe('useFocusAfterShare', () => {
     await frames()
     expect(focused()).toBe('BODY')
     expect(replacementExpected()).toBe(0)
+  })
+
+  it('a share that fails before the list is shared is not watched for any longer: a share made elsewhere later takes no focus', async () => {
+    shareEnds = () => Promise.reject(new Error('not saved'))
+    try {
+      const { rerender } = render(<Link state="draft" />)
+      rerender(<Link state="sending" />)
+      rerender(<Link state="draft" />)
+      await wait(20)
+      // The list is shared from another device a while later.
+      rerender(<Link state="shared" />)
+      await wait(60)
+      expect(focused()).toBe('BODY')
+    } finally {
+      shareEnds = () => new Promise(() => undefined)
+    }
   })
 
   it('leaves focus that the person has put on a field', async () => {

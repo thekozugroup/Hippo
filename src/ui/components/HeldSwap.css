@@ -16,7 +16,12 @@
   animation: held-swap-in var(--dur) var(--ease) backwards;
 }
 
+/* (From the strength it had: content that was still coming in when it is replaced.) */
 @keyframes held-swap-out {
+  from {
+    opacity: var(--held-from, 1);
+  }
+
   to {
     opacity: 0;
   }

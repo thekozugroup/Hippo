@@ -71,16 +71,20 @@ export function useUnsentAnswer(db: Core['db'], say: (words: string, options?: N
     const stillWaiting = async () => (await db.sharedLists.bulkGet([...listIds])).flatMap((l) => (l?.syncPending ? [l.id] : []))
     const waiting = await stillWaiting()
     const seen = await waitingLineSeen(waiting)
+    // The toast of the press before, where it said that press was not sent: it may say the
+    // opposite of the control now, and goes when this press is answered without a toast. (A
+    // toast about something else stays its time.)
+    const before = unsentSaid.current
+    const stale = before !== null && before.toast ? { replace: before.words } : {}
     // Sent while the page was drawn: "not sent" is not said of it any more.
     // (The line that came for it goes at the same moment, and says so in a sentence of its own
     // before or after these words: that one is not said beside them.)
     if (waiting.length > 0 && (await stillWaiting()).length === 0) {
       unsentSaid.current = { words, sent, lists: new Set(waiting), toast: false, at: Date.now(), asSent: true }
-      return say(sent, { quiet: true, replace: true, unsay: REACHED })
+      return say(sent, { quiet: true, ...stale, unsay: REACHED })
     }
     unsentSaid.current = { words, sent, lists: new Set(waiting), toast: !seen, at: Date.now(), asSent: false }
-    // (Only said: a toast of the press before, which may say the opposite of the control now, goes.)
-    say(words, seen ? { quiet: true, replace: true } : undefined)
+    say(words, seen ? { quiet: true, ...stale } : undefined)
   }
   /**
    * A list's changes are with friends now, and "not sent" was last said of no other list that

@@ -130,6 +130,107 @@ describe('a share that no sync server has yet', () => {
     expect(notFound).toBe(false)
   })
 
+  it('a deleted list whose cut-off gets no answer is said to be not stopped yet after five seconds, once; a late answer that it has stopped is said then; an answer in time says nothing more', async () => {
+    const { core, transport } = device()
+    const item = await createItem(core.db, { title: 'Kite' })
+    const toast = () => document.querySelector('.toast:not(.is-leaving) .toast__message')?.textContent
+    const toasts = () => document.querySelectorAll('.toast').length
+    // The five second wait is taken from the clock here, and run by hand.
+    const realSet = window.setTimeout
+    const realClear = window.clearTimeout
+    const waits: { run: () => void; id: number; cleared: boolean }[] = []
+    window.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms !== 5000) return realSet(fn, ms, ...rest)
+      const wait = { run: fn, id: -1 - waits.length, cleared: false }
+      waits.push(wait)
+      return wait.id
+    }) as typeof window.setTimeout
+    window.clearTimeout = ((id?: number) => {
+      const wait = waits.find((w) => w.id === id)
+      if (wait) wait.cleared = true
+      else realClear(id)
+    }) as typeof window.clearTimeout
+    try {
+      const deleteNow = async (name: string) => {
+        const list = await createSharedList(core, { name, itemIds: [item.id] })
+        expect((await publishList(core, list.id)).ok).toBe(true)
+        let open = (_ok: boolean) => {}
+        const gate = new Promise<boolean>((resolve) => (open = resolve))
+        const real = transport.publish.bind(transport)
+        transport.publish = async (...args) => ((await gate) ? real(...args) : { ok: false, relays: [{ relay: 'memory', ok: false, message: 'offline' }] })
+        window.location.hash = `#/list/${list.id}`
+        const view = render(<App core={core} />)
+        fireEvent.click(await screen.findByRole('button', { name: 'Delete list' }))
+        const sheet = await screen.findByRole('dialog', { name: 'Delete this list?' })
+        fireEvent.click(within(sheet).getByRole('button', { name: 'Delete list' }))
+        await waitFor(() => expect(toast()).toBe(`Deleted ${name}. Wishes stay in your wishlist.`))
+        await waitFor(() => expect(waits.filter((w) => !w.cleared)).toHaveLength(1))
+        return { open, view, wait: waits.filter((w) => !w.cleared)[0]!, restore: () => (transport.publish = real) }
+      }
+      // No answer in five seconds: it is said. The answer that then comes, a refusal, is not said again.
+      const silent = await deleteNow('Kites')
+      silent.wait.run()
+      await waitFor(() => expect(toast()).toBe('Deleted Kites. Its link stops working once Hippo reaches the sync servers.'))
+      // (The same words said again would be a new node in the toast.)
+      const node = document.querySelector('.toast:not(.is-leaving) .toast__message')
+      silent.open(false)
+      await waitFor(() => expect(silent.wait.cleared).toBe(true))
+      await new Promise((resolve) => realSet(resolve, 60))
+      expect(document.querySelector('.toast:not(.is-leaving) .toast__message')).toBe(node)
+      silent.restore()
+      silent.view.unmount()
+      // No answer in five seconds, and then the servers take the cut-off: that is said in its place.
+      const slow = await deleteNow('Planes')
+      slow.wait.run()
+      await waitFor(() => expect(toast()).toBe('Deleted Planes. Its link stops working once Hippo reaches the sync servers.'))
+      slow.open(true)
+      await waitFor(() => expect(toast()).toBe('Deleted Planes. Its link no longer works.'))
+      expect(document.querySelectorAll('.toast:not(.is-leaving)')).toHaveLength(1)
+      slow.restore()
+      slow.view.unmount()
+      // An answer in time: the wait is given up, and nothing more is said.
+      const quick = await deleteNow('Boats')
+      const before = toasts()
+      quick.open(true)
+      await waitFor(() => expect(quick.wait.cleared).toBe(true))
+      await new Promise((resolve) => realSet(resolve, 60))
+      expect(toast()).toBe('Deleted Boats. Wishes stay in your wishlist.')
+      expect(toasts()).toBe(before)
+      quick.restore()
+    } finally {
+      window.setTimeout = realSet
+      window.clearTimeout = realClear
+    }
+  })
+
+  it('deleting a list whose new link waits says at once that the link before it has not stopped yet, in one toast', async () => {
+    const { core, transport } = device()
+    const item = await createItem(core.db, { title: 'Kite' })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [item.id] })
+    expect((await publishList(core, list.id)).ok).toBe(true)
+    transport.offline = true
+    await rotateList(core, list.id)
+    expect(await core.db.sharedLists.get(list.id)).toMatchObject({ linkPending: true })
+    window.location.hash = `#/list/${list.id}`
+    render(<App core={core} />)
+    const said: string[] = []
+    const watch = new MutationObserver(() => {
+      const words = document.querySelector('.toast:not(.is-leaving) .toast__message')?.textContent
+      if (words && said[said.length - 1] !== words) said.push(words)
+    })
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true })
+    await screen.findByText(/New link not sent/)
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete list' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Delete this list?' })
+    await waitFor(() => expect(sheet).toHaveTextContent('Its own link stops working and the list is deleted.'))
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Delete list' }))
+    await waitFor(() => expect(window.location.hash).toBe('#/lists'))
+    await waitFor(async () => expect(await core.db.sharedLists.get(list.id)).toBeUndefined())
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    watch.disconnect()
+    expect(said).toEqual(['Deleted Kites. Its link stops working once Hippo reaches the sync servers.'])
+  })
+
   it('the page shows the deleted list, not "Not found", for as long as it takes to leave', async () => {
     const { core } = device()
     const item = await createItem(core.db, { title: 'Kite' })

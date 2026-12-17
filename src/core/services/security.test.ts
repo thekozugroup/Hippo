@@ -164,44 +164,120 @@ describe('deleting a list whose link no server has yet', () => {
 })
 
 describe('the check a list\'s page makes when it opens (repairOwnerList)', () => {
-  it('does not hold a change\'s send up while the relays take their time to answer what they hold', async () => {
+  /**
+   * A shared list whose relays answer a question at once, while the answer reaches the device
+   * only after `open()`: by then it is an old answer.
+   */
+  async function oldAnswer() {
     const clock = testClock()
     const net = network(clock)
     const owner = testDevice(net, clock, 'owner')
     const item = await createItem(owner.db, { title: 'Kite' }, clock.now())
     const list = await createSharedList(owner, { name: 'Kites', itemIds: [item.id] })
     expect((await publishList(owner, list.id)).ok).toBe(true)
-    // The relays are slow to answer a question (as when they are away); a send is refused at once.
     let open: () => void = () => undefined
     const gate = new Promise<void>((resolve) => (open = resolve))
-    let asked = 0
+    const asked = { count: 0 }
     const fetch = owner.transport.fetch.bind(owner.transport)
-    owner.transport.fetch = async (...args) => {
-      asked += 1
-      await gate
-      return fetch(...args)
+    const hold = () => {
+      owner.transport.fetch = async (...args) => {
+        asked.count += 1
+        const answer = await fetch(...args)
+        await gate
+        return answer
+      }
     }
-    const check = repairOwnerList(owner, list.id)
-    await waitFor(() => asked > 0)
-    await updateSharedList(owner, list.id, { name: 'Kites and more' })
-    const sent = await Promise.race([syncList(owner, list.id), new Promise<'held'>((resolve) => setTimeout(() => resolve('held'), 300))])
-    expect(sent).not.toBe('held')
-    expect(sent).toMatchObject({ ok: true })
-    // The check then goes on with an answer that is older than that send. It takes nothing
-    // back, and does not send again what a relay took after the question was put.
-    let again = 0
+    // What is sent from `count()` on.
+    const sent = { count: 0 }
     const publish = owner.transport.publish.bind(owner.transport)
-    owner.transport.publish = async (...args) => {
-      again += 1
-      return publish(...args)
+    const count = () => {
+      owner.transport.publish = async (...args) => {
+        sent.count += 1
+        return publish(...args)
+      }
     }
+    return { clock, net, owner, list, open, asked, hold, sent, count }
+  }
+
+  it('does not hold a change\'s send up while the relays\' answer is on its way, and does not send again what a relay took meanwhile', async () => {
+    const { clock, net, owner, list, open, asked, hold, sent, count } = await oldAnswer()
+    hold()
+    const check = repairOwnerList(owner, list.id)
+    await waitFor(() => asked.count > 0)
+    await updateSharedList(owner, list.id, { name: 'Kites and more' })
+    const change = await Promise.race([syncList(owner, list.id), new Promise<'held'>((resolve) => setTimeout(() => resolve('held'), 300))])
+    expect(change).not.toBe('held')
+    expect(change).toMatchObject({ ok: true })
+    // The check then goes on with an answer that is older than that send: the changed list is
+    // not in it. It takes nothing back, and does not send the change a second time.
+    count()
     open()
     expect((await check).ok).toBe(true)
-    expect(again).toBe(0)
+    expect(sent.count).toBe(0)
+    expect(asked.count).toBe(1)
     expect(await owner.db.sharedLists.get(list.id)).toMatchObject({ name: 'Kites and more' })
     expect((await owner.db.sharedLists.get(list.id))?.syncPending).toBeUndefined()
     const g = await openAsGiver(net, buildShareLink(list, BASE), 'g', clock)
     await waitFor(() => g.session.getSnapshot().meta?.name === 'Kites and more')
+  })
+
+  it('does not send again a change that waited when the relays were asked and went out before the answer came', async () => {
+    const { owner, list, open, asked, hold, sent, count } = await oldAnswer()
+    // A change made offline waits, signed, on the device.
+    owner.transport.offline = true
+    await updateSharedList(owner, list.id, { name: 'Kites and more' })
+    expect((await syncList(owner, list.id)).ok).toBe(false)
+    owner.transport.offline = false
+    hold()
+    const check = repairOwnerList(owner, list.id)
+    await waitFor(() => asked.count > 0)
+    // The retry sends that same event, and a relay takes it.
+    expect((await syncList(owner, list.id, { pendingOnly: true })).ok).toBe(true)
+    count()
+    open()
+    expect((await check).ok).toBe(true)
+    expect(sent.count).toBe(0)
+    expect((await owner.db.sharedLists.get(list.id))?.syncPending).toBeUndefined()
+  })
+
+  it('still sends what no relay has: an event that waits when the answer comes', async () => {
+    const { owner, list, open, asked, hold, sent, count } = await oldAnswer()
+    owner.transport.offline = true
+    await updateSharedList(owner, list.id, { name: 'Kites and more' })
+    expect((await syncList(owner, list.id)).ok).toBe(false)
+    owner.transport.offline = false
+    hold()
+    const check = repairOwnerList(owner, list.id)
+    await waitFor(() => asked.count > 0)
+    count()
+    open()
+    expect((await check).ok).toBe(true)
+    expect(sent.count).toBeGreaterThan(0)
+    expect((await owner.db.sharedLists.get(list.id))?.syncPending).toBeUndefined()
+  })
+
+  it('drops an answer about a link that was replaced meanwhile, and asks about the new one', async () => {
+    const { clock, net, owner, list, open, asked, hold } = await oldAnswer()
+    hold()
+    const check = repairOwnerList(owner, list.id)
+    await waitFor(() => asked.count > 0)
+    const before = asked.count
+    owner.transport.fetch = Object.getPrototypeOf(owner.transport).fetch.bind(owner.transport)
+    expect((await rotateList(owner, list.id)).published.ok).toBe(true)
+    let again = 0
+    const fetch = owner.transport.fetch.bind(owner.transport)
+    owner.transport.fetch = async (...args) => {
+      again += 1
+      return fetch(...args)
+    }
+    open()
+    expect((await check).ok).toBe(true)
+    expect(before).toBe(1)
+    // (The old answer was about the old link's events: the new link's are asked for.)
+    expect(again).toBe(1)
+    const fresh = await owner.db.sharedLists.get(list.id)
+    const g = await openAsGiver(net, buildShareLink(fresh!, BASE), 'g', clock)
+    await waitFor(() => g.session.getSnapshot().meta?.name === 'Kites')
   })
 })
 

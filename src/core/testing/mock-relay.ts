@@ -26,8 +26,12 @@ export interface MockRelay {
   /** Simulates an outage: drops every connection and refuses new ones until `resume()`. Stored events are kept. */
   pause(): void
   resume(): void
-  /** Simulates a relay that accepts connections but never answers a request (no events, no EOSE) until `speak()`. */
-  silence(): void
+  /**
+   * Simulates a relay that accepts connections but never answers a request (no events, no EOSE)
+   * until `speak()`. An event it is sent is still taken and answered, unless `all` is true: then
+   * that is not taken and gets no answer either.
+   */
+  silence(all?: boolean): void
   speak(): void
   /** Delays every answer by `ms` (0: answer at once), keeping their order on each connection. For timing tests. */
   setLatency(ms: number): void
@@ -74,7 +78,7 @@ export function startMockRelay(port = 0): Promise<MockRelay> {
   }
 
   let paused = false
-  let silent = false
+  let silent: false | 'requests' | 'all' = false
   wss.on('connection', (ws) => {
     if (paused) {
       ws.terminate()
@@ -95,6 +99,7 @@ export function startMockRelay(port = 0): Promise<MockRelay> {
         return
       }
       const [type, ...rest] = msg as [string, ...unknown[]]
+      if (type === 'EVENT' && silent === 'all') return
       if (type === 'EVENT') {
         const event = toEvent(rest[0])
         if (!event) {
@@ -176,8 +181,8 @@ export function startMockRelay(port = 0): Promise<MockRelay> {
         resume: () => {
           paused = false
         },
-        silence: () => {
-          silent = true
+        silence: (all = false) => {
+          silent = all ? 'all' : 'requests'
         },
         speak: () => {
           silent = false

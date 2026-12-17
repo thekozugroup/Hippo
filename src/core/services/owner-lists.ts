@@ -986,14 +986,16 @@ export function repairOwnerList(deps: CoreDeps, listId: string, options: { timeo
     const list = await requireList(deps.db, listId)
     if (list.status === 'draft') return null
     const ctx = ownerContext(deps, list)
-    const had = new Map((await getCachedEvents(deps.db, ctx.topic)).map((row) => [row.d, row.event.id]))
+    const had = new Map((await getCachedEvents(deps.db, ctx.topic)).map((row) => [row.d, { id: row.event.id, pending: row.pending === true }]))
     return { topic: ctx.topic, had, events: await ctx.channel.fetchOwnEvents(options.timeoutMs) }
   })()
   // The relays are asked before the list's turn is taken: with the relays away the answer
   // takes seconds, and a change's send would wait behind it for that long (a switch pressed on
   // a page that has just been opened). The answer can be a moment old by then. It says nothing
-  // of an event that a relay took after the question was put (`had`: what this device held
-  // then), so such an event is not judged by it, and is not sent a second time.
+  // of an event that a relay took after the question was put, so such an event is not judged
+  // by it, and is not sent a second time (`had`: what this device held then, and whether it
+  // still waited for a relay: an event that is not waiting now, and is new since or waited
+  // then, was taken in between).
   const run = asked.then((answer) =>
     serialize(lockKey(deps, listId), async () => {
       let list = await requireList(deps.db, listId)
@@ -1024,8 +1026,10 @@ export function repairOwnerList(deps: CoreDeps, listId: string, options: { timeo
         if (list.status === 'published' && expiresSoon(row.event, now)) continue // re-signed below
         const r = newestRemote.get(row.d)
         const present = r !== undefined && (r.id === row.event.id || r.created_at > row.event.created_at)
-        const sentSince = asked !== null && !row.pending && asked.had.get(row.d) !== row.event.id
-        if ((!present && !sentSince) || row.pending) out.push(await publishAndCache(deps, ctx, row.d, row.event, 'republish'))
+        const then = asked?.had.get(row.d)
+        // Not what the answer could tell of: new, another event, or still waiting when it was asked for.
+        const newSince = asked !== null && (then === undefined || then.id !== row.event.id || then.pending)
+        if ((!present && !newSince) || row.pending) out.push(await publishAndCache(deps, ctx, row.d, row.event, 'republish'))
       }
       if (list.status !== 'published') {
         await recordSyncState(deps, listId, ctx.topic)

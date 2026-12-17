@@ -79,6 +79,13 @@ function MessageField({ value, onChange }: { value: string; onChange: (v: string
   )
 }
 
+/**
+ * How long a deleted list's link may go without the sync servers' answer before the person is
+ * told that it has not stopped yet. A send that takes this long is called slow elsewhere too
+ * ("Still sending…").
+ */
+const CUT_OFF_SAID_WITHIN_MS = 5000
+
 function DetailsFields({ value, onChange, errors }: { value: DetailsState; onChange: (v: DetailsState) => void; errors: DetailsErrors }) {
   return (
     <>
@@ -88,7 +95,7 @@ function DetailsFields({ value, onChange, errors }: { value: DetailsState; onCha
         aria-required="true"
         value={value.name}
         maxLength={LIMITS.name}
-        placeholder="Birthday 2027"
+        placeholder="For example, Birthday 2027"
         onChange={(e) => onChange({ ...value, name: e.target.value })}
         {...(errors.name ? { error: errors.name } : {})}
       />
@@ -418,7 +425,7 @@ function LinkManagement({ list, actions, setConfirm, entering = false }: { list:
         </Button>
       </Unfold>
       <Button key="new" variant="secondary" fullWidth icon={<RefreshCw />} onClick={() => setConfirm('rotate')} loading={send === 'rotate'}>
-        Make a new link
+        <BusyLabel busy={send === 'rotate'}>Make a new link</BusyLabel>
       </Button>
     </div>
   )
@@ -693,17 +700,11 @@ function ListEditor({ list, onDeleted }: { list: SharedList; onDeleted: (list: S
   // unfold and fold away as one.
   const wishlistPart = useRef<HTMLDivElement>(null)
   const ownArea = useRef<HTMLDivElement>(null)
-  const armWishlist = useFocusAfterShare(wishlistArea, actions.sendOf('main'), main?.status === 'published', main?.linkPending === true)
-  const armOwn = useFocusAfterShare(ownArea, actions.sendOf('own'), list.status === 'published', list.linkPending === true)
+  const watchWishlist = useFocusAfterShare(wishlistArea, actions.sendOf('main'), main?.status === 'published', main?.linkPending === true)
+  const watchOwn = useFocusAfterShare(ownArea, actions.sendOf('own'), list.status === 'published', list.linkPending === true)
 
-  const shareInWishlist = async (before = '') => {
-    armWishlist()
-    await actions.sharedNotice(await shareWishlist(core), before)
-  }
-  const shareOwn = async (before = '') => {
-    armOwn()
-    await actions.sharedNotice(await publishList(core, list.id), before)
-  }
+  const shareInWishlist = async (before = '') => actions.sharedNotice(await watchWishlist(() => shareWishlist(core)), before)
+  const shareOwn = async (before = '') => actions.sharedNotice(await watchOwn(() => publishList(core, list.id)), before)
   const startShare = (which: 'own' | 'wishlist') =>
     run(
       'publish',
@@ -720,21 +721,45 @@ function ListEditor({ list, onDeleted }: { list: SharedList; onDeleted: (list: S
   const remove = () =>
     run('delete', async () => {
       setConfirm(null)
-      const r = await deleteSharedList(core, list.id, {
-        // The page leaves when the list is off this device. The cut-off of its link is answered
-        // by the sync servers later (after seconds on a slow connection), and the page would
-        // have no list to show until then.
-        removed: () => {
-          onDeleted(list)
-          notify(`Deleted ${list.name}. Wishes stay in your wishlist.`)
-          navigate('/lists')
-        },
-      })
-      if (r.wishlistPending) void syncAfterChange(core, list.id).then((rs) => rs.every((x) => x.ok) || nudgeSyncRetry())
-      if (r.cutOff === null || r.cutOff.ok) return
-      // The sheet said the link stops working. It has not stopped yet, so that is said too.
-      nudgeSyncRetry()
-      notify(`Deleted ${list.name}. Its link stops working once Hippo reaches the sync servers.`)
+      // The sheet said the link stops working. Where it has not stopped yet, that is said too:
+      // when the sync servers refuse or cannot be reached, and also when they have given no
+      // answer by `CUT_OFF_SAID_WITHIN_MS` (servers that take a connection and then say
+      // nothing answer after minutes; a slow connection answers a moment later).
+      const waits = `Deleted ${list.name}. Its link stops working once Hippo reaches the sync servers.`
+      let said = false
+      const notYet = () => {
+        if (said) return
+        said = true
+        notify(waits)
+      }
+      let late: number | undefined
+      try {
+        const r = await deleteSharedList(core, list.id, {
+          // The page leaves when the list is off this device. The cut-off of its link is answered
+          // by the sync servers later (after seconds on a slow connection), and the page would
+          // have no list to show until then.
+          removed: () => {
+            onDeleted(list)
+            // A new link that waits keeps the link before it on, and that one is cut off only
+            // after the new link is out: this is known now, so it is not said as a correction.
+            if (list.status === 'published' && list.linkPending === true && oldLinkOn) notYet()
+            else notify(`Deleted ${list.name}. Wishes stay in your wishlist.`)
+            navigate('/lists')
+            late = window.setTimeout(notYet, CUT_OFF_SAID_WITHIN_MS)
+          },
+        })
+        if (r.wishlistPending) void syncAfterChange(core, list.id).then((rs) => rs.every((x) => x.ok) || nudgeSyncRetry())
+        if (r.cutOff === null || r.cutOff.ok) {
+          // An answer that came after that was said (a slow connection): the link has stopped,
+          // and the words that say it has not are taken back for the ones that say it has.
+          if (said) notify(`Deleted ${list.name}. Its link no longer works.`, { replace: waits })
+          return
+        }
+        nudgeSyncRetry()
+        notYet()
+      } finally {
+        window.clearTimeout(late)
+      }
     })
 
   // On the front page, a list on the wishlist goes as the wishlist's link opening this list; the
@@ -929,7 +954,7 @@ function MainListEditor({ list, stored = true }: { list: SharedList; stored?: bo
   const [guide, setGuide] = useState(false)
   const [sheet, setSheet] = useState(false)
   const area = useRef<HTMLElement>(null)
-  const arm = useFocusAfterShare(area, actions.sendOf('main'), list.status === 'published', list.linkPending === true)
+  const watchShare = useFocusAfterShare(area, actions.sendOf('main'), list.status === 'published', list.linkPending === true)
   // "Manage" is there when it has something to offer (`LinkManagement`).
   const manage = useManageShown(list, actions)
   // "Manage" that comes after the page was opened (with a share, or once a stop is sent) is revealed.
@@ -943,11 +968,7 @@ function MainListEditor({ list, stored = true }: { list: SharedList; stored?: bo
   useRowsMotion(leftOutRows, wishesArea, active === undefined ? undefined : leftOut)
 
   // Sharing does not touch the front page: "Show on this site's front page" below does that.
-  const share = async (before = '') => {
-    arm()
-    const id = ensure ? (await ensure()).id : list.id
-    await actions.sharedNotice(await publishList(core, id), before)
-  }
+  const share = async (before = '') => actions.sharedNotice(await watchShare(async () => publishList(core, ensure ? (await ensure()).id : list.id)), before)
   const startShare = () =>
     run(
       'publish',
