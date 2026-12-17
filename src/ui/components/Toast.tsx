@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { ComponentPropsWithoutRef, ReactNode } from 'react'
+import type { ComponentPropsWithoutRef, CSSProperties, FocusEvent, ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { cx } from '../cx.ts'
 import { durationToken, easingToken, motionOff } from '../motion.ts'
-import { lastPressed } from '../lastInput.ts'
+import { lastInput, lastPressed } from '../lastInput.ts'
 import './Toast.css'
 
 export interface ToastProps extends Omit<ComponentPropsWithoutRef<'div'>, 'children' | 'role'> {
@@ -33,6 +33,11 @@ const PRESS_MS = 10_000
 const GONE_SPARE_MS = 60
 /** Room kept between the toast and what it keeps clear of. */
 const CLEAR_PX = 8
+/** How a toast comes (as `toast-in` in Toast.css): it rises by the room it keeps, and fades in. */
+const COMES: Keyframe[] = [
+  { opacity: 0, transform: `translateY(${CLEAR_PX}px)` },
+  { opacity: 1, transform: 'translateY(0)' },
+]
 
 /**
  * How far the toast is lifted from its place (lowered, where the number is below 0) so that it
@@ -69,15 +74,32 @@ function liftClearOf(region: HTMLElement, lift: number): number {
    * The lift that keeps the toast clear of `of`: at its own place, or above it, or under it,
    * whichever of the two is nearer to its own place (a toast 4 px under a row is put 4 px
    * lower, not a window's height higher).
+   *
+   * The other switches on the page are kept clear too, where a place allows it (the next
+   * press is often on the switch beside the one just pressed, and a toast over it takes the
+   * tap): the nearest place that is clear of `of` and of every one of them, which may be
+   * right above or under one of them. Where there is none, they do not count.
    */
   const clearOf = (of: DOMRect): number | null => {
-    if (!meets(of.top - CLEAR_PX, of.bottom + CLEAR_PX)) return 0
-    const over = above(of.top)
-    const by = top - (of.bottom + CLEAR_PX)
-    const under = bottom - by <= floorUnder(bottom) - CLEAR_PX ? by : null
-    if (over === null || under === null) return over ?? under
-    return Math.abs(under) < Math.abs(over) ? under : over
+    const on = (o: DOMRect, by: number) => bottom - by > o.top - CLEAR_PX && top - by < o.bottom + CLEAR_PX
+    const beside = (o: DOMRect): number[] => {
+      const by = top - (o.bottom + CLEAR_PX)
+      const under = bottom - by <= floorUnder(bottom) - CLEAR_PX ? by : null
+      return [above(o.top), under].filter((x) => x !== null)
+    }
+    // (In this order: of two places as near, the one above.)
+    const nearest = (places: number[]) => places.reduce<number | null>((a, b) => (a === null || Math.abs(b) < Math.abs(a) ? b : a), null)
+    const own = [0, ...beside(of)].filter((by) => !on(of, by))
+    // (A switch that is scrolled out of the window has no place beside it.)
+    const within = (by: number) => top - by >= CLEAR_PX && bottom - by <= floorUnder(bottom) - CLEAR_PX
+    const free = [...own, ...others.flatMap(beside).filter(within)].filter((by) => !on(of, by) && others.every((o) => !on(o, by)))
+    return nearest(free) ?? nearest(own)
   }
+  // The parts of rows that are pressed (their switches), where they are drawn. (The pressed
+  // row's own is among them: a place that is clear of the row is clear of it. One that is not
+  // drawn has an empty box at the window's corner: the place under it is the top of the
+  // window, which is free only where a nearer place above is.)
+  const others = [...document.querySelectorAll('[data-press-target]')].filter((el) => el.closest('.toast, dialog') === null).map((el) => el.getBoundingClientRect())
   if (!meets(box.top - room, box.bottom + room)) return 0
   const overThree = above(box.top - room)
   if (overThree !== null) return overThree
@@ -106,6 +128,56 @@ interface Gone {
   stays: boolean
   /** It was already leaving when the next one came: how long it had been, in milliseconds. */
   since?: number
+  /**
+   * It was leaving from part of the way in (dismissed while it came in): what it had got to
+   * when the next one came. It goes on from there, for the rest of the exit's time.
+   */
+  from?: { opacity: string; transform: string }
+  /**
+   * The next one came a few px from it, still on its place: it is under that one (`offset` 0),
+   * and comes with it from this far off (px, where it was seen), as one surface.
+   */
+  glide?: number
+}
+
+/**
+ * How a toast that is put a few px from where it was gets there: it glides, with the copy of
+ * the old words under it, so the words dissolve in one place and the page never shows between
+ * the two. Added to what else moves it (its entrance, when that is still running).
+ */
+function glides(el: HTMLElement | null, from: number): void {
+  el?.animate([{ transform: `translateY(${from}px)` }, { transform: 'translateY(0px)' }], { duration: durationToken('--dur', 180), easing: easingToken('--ease-move', 'ease-out'), composite: 'add' })
+}
+
+/** A copy of a toast that was showing when the next one came (`Gone`). */
+function GoneCopy({ g }: { g: Gone }) {
+  const el = useRef<HTMLDivElement>(null)
+  const from = useRef(g.glide)
+  useLayoutEffect(() => {
+    if (from.current !== undefined) glides(el.current, from.current)
+  }, [])
+  return (
+    <div ref={el} className={cx('toast-gone', g.stays && 'toast-gone--stays')} inert aria-hidden="true" style={{ transform: `translateY(${g.offset}px)` }}>
+      <div className="toast is-leaving" style={leavingFrom(g)}>
+        <span className="toast__message">{g.message}</span>
+        <span className="toast__close">
+          <X aria-hidden="true" />
+        </span>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * How a copy of a toast that was already leaving goes on (the stylesheet's exit, `toast-out`,
+ * which has no first keyframe of its own): one that left from full strength, as if it had begun
+ * when the toast was dismissed; one that left from part of the way in, from what it had got to
+ * and for the time that was left.
+ */
+function leavingFrom(g: Gone): CSSProperties | undefined {
+  if (g.since === undefined) return undefined
+  if (g.from === undefined) return { animationDelay: `${-Math.round(g.since)}ms` }
+  return { opacity: g.from.opacity, transform: g.from.transform, animationDuration: `${Math.max(1, Math.round(durationToken('--dur-exit', 160) - g.since))}ms` }
 }
 
 /** Pill-shaped status message. Auto-dismisses, pauses on hover and focus, and can be dismissed by keyboard. */
@@ -169,8 +241,12 @@ export function Toast({ open, message, onDismiss, again = 0, duration = 8000, di
   const coming = useRef<Animation | null>(null)
   // When the toast was last closed, and with which words.
   const closed = useRef<{ at: number; message: ReactNode } | null>(null)
-  // The stylesheet's entrance of a toast that came where none was showing.
-  const entrance = useRef<Animation | null>(null)
+  // Where a toast that left from part of the way in (the script exit below) had got to when it
+  // was opened again.
+  const leftAt = useRef<{ opacity: string; transform: string } | null>(null)
+  const cameFrom = useRef<HTMLElement | null>(null)
+  // How tall the toast was when it was last put in its place: the toast before this one.
+  const tall = useRef(0)
   useLayoutEffect(() => {
     const el = region.current
     const before = shown.current
@@ -180,12 +256,21 @@ export function Toast({ open, message, onDismiss, again = 0, duration = 8000, di
     const was = lifted.current
     const lift = inline ? 0 : liftClearOf(el, was)
     const moves = Math.abs(lift - was) >= 0.5
+    const height = el.getBoundingClientRect().height
+    const heightBefore = tall.current > 0 ? tall.current : height
+    tall.current = height
+    const partWay = leftAt.current
+    leftAt.current = null
     if (moves) {
       lifted.current = lift
       el.style.setProperty('--toast-lift', `${lift}px`)
     }
     if (!before.open) {
-      entrance.current = pill.current?.getAnimations?.().find((a) => (a as CSSAnimation).animationName === 'toast-in') ?? null
+      // A toast that comes has its entrance from the stylesheet (`toast-in`), and the same
+      // again as a script animation over it: where that has got to can be read at any moment,
+      // so a toast that is dismissed on its way in leaves from there (the stylesheet's own is
+      // ended by the class that makes the toast leave, and cannot be asked then).
+      if (!motionOff()) coming.current = pill.current?.animate(COMES, { duration: durationToken('--dur', 180), easing: easingToken('--ease-sheet', 'ease-out') }) ?? null
       // A toast that comes is drawn in its place, and has its own entrance. Where the one
       // before it was still leaving, the pill is the same one and starts anew: a copy goes on
       // leaving in its stead, from where it had got to, so the old words are not gone in one frame.
@@ -193,7 +278,7 @@ export function Toast({ open, message, onDismiss, again = 0, duration = 8000, di
       const since = left === null ? Infinity : performance.now() - left.at
       if (left !== null && since < durationToken('--dur-exit', 160) && !motionOff()) {
         const key = (goneKey.current += 1)
-        setGone((g) => [...g.map((x) => ({ ...x, offset: x.offset + lift - was })), { key, message: left.message, offset: lift - was, stays: false, since }])
+        setGone((g) => [...g.map((x) => ({ ...x, offset: x.offset + lift - was })), { key, message: left.message, offset: lift - was, stays: false, since, ...(partWay ? { from: partWay } : {}) }])
       }
       return
     }
@@ -213,85 +298,84 @@ export function Toast({ open, message, onDismiss, again = 0, duration = 8000, di
     }
     // Another place is one where the toast no longer lies on the place it had. A toast that
     // is put a few px lower to clear a row is still on it: there the old words would be read
-    // through the new ones if each came and went as a toast does.
-    const apart = moves && Math.abs(lift - was) >= el.getBoundingClientRect().height
+    // through the new ones if each came and went as a toast does. (Toasts stand on their lower
+    // edge. One that is put lower is clear of the old one by its own height; one that is put
+    // higher, by the height of the old one, which may have been taller.)
+    const apart = moves && Math.abs(lift - was) >= (lift > was ? heightBefore : height)
     const key = (goneKey.current += 1)
-    setGone((g) => [...g.map((x) => ({ ...x, offset: x.offset + lift - was })), { key, message: before.message, offset: lift - was, stays: !apart }])
+    // (Still on its place, a few px off: the copy is under the toast, and the two glide there
+    // together. The copies that were leaving before stay where they were.)
+    const near = moves && !apart
+    setGone((g) => [...g.map((x) => ({ ...x, offset: x.offset + lift - was })), { key, message: before.message, offset: near ? 0 : lift - was, stays: !apart, ...(near ? { glide: lift - was } : {}) }])
     // In the same place the dark surface stays and the words dissolve: the toast comes in over
     // the copy at once (opacity only), and covers it as it does. In another place it comes in
     // as a toast does, while the copy leaves as one.
     coming.current = pill.current?.animate(
-      apart
-        ? [
-            { opacity: 0, transform: `translateY(${CLEAR_PX}px)` },
-            { opacity: 1, transform: 'translateY(0)' },
-          ]
-        : [{ opacity: 0 }, { opacity: 1 }],
+      apart ? COMES : [{ opacity: 0 }, { opacity: 1 }],
       { duration: durationToken('--dur', 180), easing: easingToken(apart ? '--ease-sheet' : '--ease', 'ease-out') },
     ) ?? null
+    if (near) glides(pill.current, lift - was)
   }, [open, message, again, inline])
 
-  // A toast that is dismissed while it is still coming in leaves from where it is. After a
-  // change (or while it pulses) its script animation would otherwise go on over the exit (a
-  // script animation is above the stylesheet's), and the toast would come in to the end and
-  // then drop. In its first entrance, the stylesheet's, the exit would begin at full strength:
-  // a step up. Where that entrance had got to is read from the same keyframes, held at the
-  // time the entrance was at in the last frame that was drawn. (That time is asked of the
-  // entrance before anything asks for the page's styles: with them it ends, replaced by the exit.)
+  // A toast that is dismissed while it is still coming in leaves from where it is: its script
+  // animation (its entrance, or its pulse) would otherwise go on over the exit (a script
+  // animation is above the stylesheet's), and the toast would come in to the end and then
+  // drop. It is ended at the frame it is at, and the exit starts from what that frame shows.
+  // A toast that is dismissed before a frame of it was drawn leaves from nothing, and is never seen.
   useLayoutEffect(() => {
     const el = pill.current
+    if (!leaving || !el) return
     const was = coming.current
     coming.current = null
-    const first = leaving ? (entrance.current?.currentTime ?? null) : null
-    if (leaving) entrance.current = null
-    if (!leaving || !el) return
+    if (was === null || was.playState !== 'running') return
     const seen = () => {
       const now = getComputedStyle(el)
       return { opacity: now.opacity, transform: now.transform === 'none' ? 'translateY(0)' : now.transform }
     }
-    let from: Keyframe | null = null
-    if (was !== null && was.playState === 'running') {
-      from = seen()
-      was.cancel()
-    } else {
-      const whole = durationToken('--dur', 180)
-      if (typeof first === 'number' && first < whole) {
-        const held = el.animate([{ opacity: 0, transform: `translateY(${CLEAR_PX}px)` }, { opacity: 1, transform: 'translateY(0)' }], { duration: whole, easing: easingToken('--ease-sheet', 'ease-out') })
-        held.pause()
-        held.currentTime = Math.max(0, first)
-        from = seen()
-        held.cancel()
-      }
-    }
-    if (from === null) return
+    const from = seen()
+    was.cancel()
     const out = el.animate([from, { opacity: 0, transform: `translateY(${CLEAR_PX}px)` }], { duration: durationToken('--dur-exit', 160), easing: easingToken('--ease-in', 'ease-in'), fill: 'forwards' })
-    // (Opened again while it leaves: the pill starts anew.)
-    return () => out.cancel()
+    // Opened again while it leaves: the pill starts anew (this exit would hold it at nothing),
+    // and the copy that goes on leaving in its stead starts from what this exit had got to.
+    return () => {
+      leftAt.current = seen()
+      out.cancel()
+    }
   }, [leaving])
+
+  // Where focus was before it came to the toast: dismissed with focus on its button, the toast
+  // gives focus back there, so someone using the keyboard keeps their place on the page (the
+  // button goes with the toast, and focus on nothing would be parked on the page's heading).
+  // Brought into view only for the keyboard: a click on the button scrolls nothing.
+  const focused = (e: FocusEvent<HTMLElement>) => {
+    setPaused(true)
+    const from = e.relatedTarget
+    if (from instanceof HTMLElement && !e.currentTarget.contains(from)) cameFrom.current = from
+  }
+  const dismissed = () => {
+    const from = cameFrom.current
+    cameFrom.current = null
+    // (What has left the page, is turned off or is inert takes no focus: nothing happens then.)
+    if (from !== null && pill.current?.contains(document.activeElement)) from.focus({ preventScroll: lastInput() !== 'keyboard' })
+    onDismiss()
+  }
 
   return (
     <div {...rest} ref={region} className={cx('toast-region', inline && 'toast-region--inline', className)} role="status">
       {present ? (
-        <div ref={pill} className={cx('toast', leaving && 'is-leaving')} aria-hidden={leaving || undefined} onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
+        <div ref={pill} className={cx('toast', leaving && 'is-leaving')} aria-hidden={leaving || undefined} onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={focused} onBlur={() => setPaused(false)}>
           {/* (A new node each time the message is shown, so that the same words are said again: `again`.) */}
           <span key={open ? again : lastAgain} ref={words} className="toast__message">
             {open ? message : lastMessage}
           </span>
-          <button type="button" className="toast__close" aria-label={dismissLabel} onClick={onDismiss} tabIndex={leaving ? -1 : undefined}>
+          <button type="button" className="toast__close" aria-label={dismissLabel} onClick={dismissed} tabIndex={leaving ? -1 : undefined}>
             <X aria-hidden="true" />
           </button>
         </div>
       ) : null}
       {/* (After the toast in the page, so that the first toast found there is the one that shows.) */}
       {gone.map((g) => (
-        <div key={g.key} className={cx('toast-gone', g.stays && 'toast-gone--stays')} inert aria-hidden="true" style={{ transform: `translateY(${g.offset}px)` }}>
-          <div className="toast is-leaving" style={g.since === undefined ? undefined : { animationDelay: `${-Math.round(g.since)}ms` }}>
-            <span className="toast__message">{g.message}</span>
-            <span className="toast__close">
-              <X aria-hidden="true" />
-            </span>
-          </div>
-        </div>
+        <GoneCopy key={g.key} g={g} />
       ))}
     </div>
   )

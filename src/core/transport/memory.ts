@@ -101,6 +101,12 @@ export class MemoryTransport implements Transport {
     return this.network.store.query(filter)
   }
 
+  /** (Through `fetch`, so that a test that holds `fetch` back holds this back too.) */
+  async fetchAnswered(filter: Filter): Promise<{ events: NostrEvent[]; answered: boolean }> {
+    const events = await this.fetch(filter)
+    return { events, answered: !this.offline }
+  }
+
   close(): void {
     for (const d of [...this.detachers]) d()
   }

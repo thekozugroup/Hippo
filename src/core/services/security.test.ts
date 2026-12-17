@@ -16,6 +16,7 @@ import { receiveEvent } from '../protocol/receive.ts'
 import { claimSlot, metaSlot } from '../protocol/slots.ts'
 import { testClock, testDevice, waitFor, type TestClock } from '../testing/fixtures.ts'
 import { MemoryNetwork } from '../transport/memory.ts'
+import { TIMED_OUT_MESSAGE, type PublishResult } from '../transport/types.ts'
 import { RelayStore } from '../transport/relay-store.ts'
 import { exportData, importData } from './backup.ts'
 import { addGuestListFromLink, buildGuestShareLink, openGuestList, type GiverListSession } from './giver-lists.ts'
@@ -28,9 +29,11 @@ import {
   publishList,
   repairOwnerList,
   repairRetiredLists,
+  resendUnpublished,
   retryPendingSync,
   rotateList,
   sharedItemIdFor,
+  stopStaysUnsent,
   syncList,
   topicOfList,
   unpublishList,
@@ -143,19 +146,295 @@ describe('the sends of a deleted list\'s cut-off', () => {
     const clock = testClock()
     const net = network(clock)
     const { owner, list } = await ownerWithList(net, clock)
-    // (One wish: the cut-off is its tombstone and then the list's own event.) The first is not taken.
+    // (One wish: the cut-off is its tombstone and then the list's own event.) The first is
+    // refused by the server.
     const real = owner.transport.publish.bind(owner.transport)
     let nth = 0
     const told: string[] = []
     owner.transport.publish = async (...args) => {
       nth += 1
       told.push(`send ${nth}`)
-      return nth === 1 ? { ok: false, relays: [{ relay: 'memory', ok: false, message: 'offline' }] } : real(...args)
+      return nth === 1 ? { ok: false, relays: [{ relay: 'memory', ok: false, message: 'blocked: too many events' }] } : real(...args)
     }
     const r = await deleteSharedList(owner, list.id, { sent: (ok) => told.push(ok ? 'taken' : 'not taken') })
     expect(told).toEqual(['send 1', 'not taken', 'send 2', 'taken'])
     expect(r.cutOff?.ok).toBe(false)
     owner.transport.publish = real
+  })
+
+  it('end with the first that no server answers: the rest is not tried then, and is sent by the next pass', async () => {
+    const clock = testClock()
+    const net = network(clock)
+    const { owner, list, link } = await ownerWithList(net, clock)
+    const real = owner.transport.publish.bind(owner.transport)
+    const told: string[] = []
+    owner.transport.publish = async () => {
+      told.push('send')
+      return { ok: false, relays: [{ relay: 'memory', ok: false, message: TIMED_OUT_MESSAGE }] }
+    }
+    const r = await deleteSharedList(owner, list.id, { sent: (ok) => told.push(ok ? 'taken' : 'not taken') })
+    // (The wish's tombstone. The list's own event would wait as long for nothing.)
+    expect(told).toEqual(['send', 'not taken'])
+    expect(r.cutOff?.ok).toBe(false)
+    expect((await owner.db.retiredLists.get(topicOfList(list)))?.pending).toBeDefined()
+    owner.transport.publish = real
+    await repairRetiredLists(owner)
+    const g = await openAsGiver(net, link, 'g')
+    await waitFor(() => g.session.getSnapshot().status === 'unpublished')
+    expect((await owner.db.retiredLists.get(topicOfList(list)))?.pending).toBeUndefined()
+  })
+})
+
+describe('a run of sends ends at the first that no server answers', () => {
+  const gaveUp: PublishResult = { ok: false, relays: [{ relay: 'memory', ok: false, message: TIMED_OUT_MESSAGE }] }
+  const refused: PublishResult = { ok: false, relays: [{ relay: 'memory', ok: false, message: 'blocked: too many events' }] }
+  /** A device with a list of six wishes, not shared yet, and its sends counted. */
+  async function six() {
+    const clock = testClock()
+    const net = network(clock)
+    const owner = testDevice(net, clock, 'owner')
+    const wishes = []
+    for (const title of ['Scarf', 'Hat', 'Reel', 'Kite', 'Mug', 'Lamp']) wishes.push(await createItem(owner.db, { title }, clock.now()))
+    const list = await createSharedList(owner, { name: 'Birthday', itemIds: wishes.map((w) => w.id) })
+    const real = owner.transport.publish.bind(owner.transport)
+    const sends = { count: 0, flying: 0, most: 0, answer: undefined as PublishResult | ((nth: number) => PublishResult | undefined) | undefined }
+    owner.transport.publish = async (...args) => {
+      sends.count += 1
+      const nth = sends.count
+      sends.flying += 1
+      sends.most = Math.max(sends.most, sends.flying)
+      // (A send takes a moment: those that go out together are in flight together.)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      sends.flying -= 1
+      return (typeof sends.answer === 'function' ? sends.answer(nth) : sends.answer) ?? real(...args)
+    }
+    return { clock, net, owner, list, sends, link: buildShareLink(list, BASE) }
+  }
+
+  it('a stop: the cut-offs of the wishes go out four at a time and the list\'s own event last, alone', async () => {
+    const { owner, list, sends, net, link } = await six()
+    expect((await publishList(owner, list.id)).ok).toBe(true)
+    sends.count = 0
+    sends.most = 0
+    const kinds: number[] = []
+    sends.answer = () => (kinds.push(sends.flying + 1), undefined)
+    const r = await unpublishList(owner, list.id)
+    expect(r.ok).toBe(true)
+    expect(r.events.map((e) => e.kind)).toEqual(['tombstone', 'tombstone', 'tombstone', 'tombstone', 'tombstone', 'tombstone', 'meta'])
+    expect(sends.count).toBe(7)
+    expect(sends.most).toBe(4)
+    // (How many were in flight as each was answered: four, then two, then one.)
+    expect(kinds.slice(4).every((n) => n <= 2)).toBe(true)
+    expect(kinds.at(-1)).toBe(1)
+    const g = await openAsGiver(net, link, 'g')
+    await waitFor(() => g.session.getSnapshot().status === 'unpublished')
+  })
+
+  it('a stop that no server answers is given up after its first four sends, and stays a stop that waits; the next run sends all of it', async () => {
+    const { owner, list, sends, net, link } = await six()
+    expect((await publishList(owner, list.id)).ok).toBe(true)
+    sends.count = 0
+    sends.answer = gaveUp
+    const r = await unpublishList(owner, list.id)
+    expect(r.ok).toBe(false)
+    expect(sends.count).toBe(4)
+    expect(r.events.map((e) => e.kind)).toEqual(['tombstone', 'tombstone', 'tombstone', 'tombstone'])
+    expect(await stopStaysUnsent(owner.db, list.id)).toBe(true)
+    expect((await owner.db.sharedLists.get(list.id))?.syncPending).toBe(true)
+    // The same for "Try again", and for the pass in the background.
+    sends.count = 0
+    expect((await resendUnpublished(owner, list.id)).ok).toBe(false)
+    expect(sends.count).toBe(4)
+    sends.count = 0
+    sends.answer = undefined
+    const again = await retryPendingSync(owner)
+    expect(again.pending).toBe(false)
+    expect(again.reports.flatMap((x) => x.events.map((e) => e.kind))).toEqual(['republish', 'republish', 'republish', 'republish', 'tombstone', 'tombstone', 'meta'])
+    expect(await stopStaysUnsent(owner.db, list.id)).toBe(false)
+    const g = await openAsGiver(net, link, 'g')
+    await waitFor(() => g.session.getSnapshot().status === 'unpublished')
+  })
+
+  it('a stop that the servers refused is no stop taken: a wish put on the list since is cut off with the rest (another device may have sent it to the list that is still open)', async () => {
+    const { clock, owner, list, sends } = await six()
+    expect((await publishList(owner, list.id)).ok).toBe(true)
+    sends.answer = refused
+    const r = await unpublishList(owner, list.id)
+    expect(r.ok).toBe(false)
+    // (A refusal is an answer: the run goes on to the list's own event, which waits now.)
+    expect(r.events.map((e) => e.kind)).toEqual(['tombstone', 'tombstone', 'tombstone', 'tombstone', 'tombstone', 'tombstone', 'meta'])
+    const late = await createItem(owner.db, { title: 'Bell' }, clock.now())
+    await addWishToList(owner, list.id, late.id)
+    sends.answer = undefined
+    const again = await retryPendingSync(owner)
+    expect(again.pending).toBe(false)
+    const kinds = again.reports.flatMap((x) => x.events.map((e) => e.kind))
+    expect(kinds.filter((k) => k === 'tombstone')).toHaveLength(1)
+    expect(kinds.filter((k) => k === 'republish')).toHaveLength(7)
+    expect(await stopStaysUnsent(owner.db, list.id)).toBe(false)
+  })
+
+  it('a stop that was taken while one cut-off was not: that cut-off is sent again, and nothing else', async () => {
+    const { owner, list, sends } = await six()
+    expect((await publishList(owner, list.id)).ok).toBe(true)
+    sends.count = 0
+    sends.answer = (nth) => (nth === 2 ? refused : undefined)
+    const r = await unpublishList(owner, list.id)
+    expect(r.ok).toBe(false)
+    expect(r.events.filter((e) => !e.result.ok)).toHaveLength(1)
+    sends.answer = undefined
+    sends.count = 0
+    const again = await retryPendingSync(owner)
+    expect(again.reports.flatMap((x) => x.events.map((e) => e.kind))).toEqual(['republish'])
+    expect(sends.count).toBe(1)
+    expect((await owner.db.events.toArray()).filter((row) => row.pending)).toEqual([])
+  })
+
+  it('a sync that no server answers is not sent again at once for a change made while it was under way', async () => {
+    const { owner, list, sends } = await six()
+    expect((await publishList(owner, list.id)).ok).toBe(true)
+    await updateSharedList(owner, list.id, { name: 'Birthday 2027' })
+    sends.count = 0
+    const counted = owner.transport.publish
+    owner.transport.publish = async (...args) => {
+      // (The list is changed again while its event is on its way.)
+      if (sends.count === 0) await updateSharedList(owner, list.id, { name: 'Birthday 2028' })
+      return counted(...args)
+    }
+    sends.answer = gaveUp
+    const r = await syncList(owner, list.id)
+    expect(r.ok).toBe(false)
+    // One send: the pass in the background sends the newer state, when a server answers.
+    expect(sends.count).toBe(1)
+    expect((await owner.db.sharedLists.get(list.id))?.syncPending).toBe(true)
+    // (A refusal is an answer: the newer state is sent at once, as ever.)
+    await updateSharedList(owner, list.id, { name: 'Birthday 2029' })
+    sends.count = 0
+    owner.transport.publish = async (...args) => {
+      if (sends.count === 0) await updateSharedList(owner, list.id, { name: 'Birthday 2030' })
+      return counted(...args)
+    }
+    sends.answer = refused
+    await syncList(owner, list.id)
+    expect(sends.count).toBeGreaterThan(1)
+  })
+
+  it('a first share that no server answers is given up after its first four wishes: the list\'s own event is not sent after wishes that are not out', async () => {
+    const { owner, list, sends, net, link } = await six()
+    sends.answer = gaveUp
+    const r = await publishList(owner, list.id)
+    expect(r.ok).toBe(false)
+    expect(sends.count).toBe(4)
+    expect(r.events.map((e) => e.kind)).toEqual(['item', 'item', 'item', 'item'])
+    const waits = await owner.db.sharedLists.get(list.id)
+    expect([waits?.linkPending, waits?.syncPending]).toEqual([true, true])
+    // "Try again" with the servers back: everything goes out, the list's own event last.
+    sends.count = 0
+    sends.answer = undefined
+    const again = await syncList(owner, list.id, { pendingOnly: true })
+    expect(again.ok).toBe(true)
+    expect(again.events.map((e) => e.kind)).toEqual(['republish', 'republish', 'republish', 'republish', 'item', 'item', 'meta'])
+    const g = await openAsGiver(net, link, 'g')
+    await waitFor(() => g.session.getSnapshot().items.length === 6)
+  })
+
+  it('a send that a server refused was answered: the run goes on, also where the others of its batch got no answer', async () => {
+    const { owner, list, sends } = await six()
+    expect((await publishList(owner, list.id)).ok).toBe(true)
+    // Of the first four, one is refused and three get no answer; the rest is taken.
+    sends.count = 0
+    sends.answer = (nth) => (nth === 2 ? refused : nth <= 4 ? gaveUp : undefined)
+    const r = await unpublishList(owner, list.id)
+    expect(r.ok).toBe(false)
+    expect(sends.count).toBe(7)
+    // The list's own event is with the server: the link says "no longer shared".
+    expect(await stopStaysUnsent(owner.db, list.id)).toBe(false)
+    // And a batch in which one send is taken is no reason to stop either.
+    const other = await six()
+    other.sends.answer = (nth) => (nth === 1 ? undefined : nth <= 4 ? gaveUp : undefined)
+    expect((await publishList(other.owner, other.list.id)).ok).toBe(false)
+    expect(other.sends.count).toBe(7)
+  })
+
+  it('offline is the same: one batch is tried, and not every send in turn', async () => {
+    const { owner, list, sends } = await six()
+    expect((await publishList(owner, list.id)).ok).toBe(true)
+    sends.count = 0
+    owner.transport.offline = true
+    sends.answer = undefined
+    expect((await unpublishList(owner, list.id)).ok).toBe(false)
+    expect(sends.count).toBe(4)
+  })
+})
+
+describe('the cut-off of a deleted list whose sharing was stopped', () => {
+  async function counted() {
+    const clock = testClock()
+    const net = network(clock)
+    const made = await ownerWithList(net, clock)
+    const real = made.owner.transport.publish.bind(made.owner.transport)
+    const sends: boolean[] = []
+    made.owner.transport.publish = async (...args) => {
+      const r = await real(...args)
+      sends.push(r.ok)
+      return r
+    }
+    return { ...made, clock, sends }
+  }
+
+  it('tells of each send also where an event that no server took is sent again as it is', async () => {
+    const { owner, list, sends } = await counted()
+    owner.transport.offline = true
+    expect((await unpublishList(owner, list.id)).ok).toBe(false)
+    owner.transport.offline = false
+    sends.length = 0
+    const told: boolean[] = []
+    const r = await deleteSharedList(owner, list.id, { sent: (ok) => told.push(ok) })
+    // (The wish's tombstone, as it was signed for the stop, and the list's own event.)
+    expect(sends).toEqual([true, true])
+    expect(told).toEqual([true, true])
+    // (The stop was given up at its first send: the list's own event is signed now.)
+    expect(r.cutOff?.events.map((e) => e.kind)).toEqual(['republish', 'meta'])
+  })
+
+  it('sends nothing for a wish that was put on the list after its stop was taken: no server has anything of it', async () => {
+    const { owner, list, clock, sends } = await counted()
+    expect((await unpublishList(owner, list.id)).ok).toBe(true)
+    const hat = await createItem(owner.db, { title: 'Hat' }, clock.now())
+    await addWishToList(owner, list.id, hat.id)
+    sends.length = 0
+    const told: boolean[] = []
+    owner.transport.offline = true
+    const r = await deleteSharedList(owner, list.id, { sent: (ok) => told.push(ok) })
+    expect(sends).toEqual([])
+    expect(told).toEqual([])
+    expect(r.cutOff?.ok).toBe(true)
+  })
+
+  it('still cuts off a wish that was put on the list while its stop waited: the stop is not with a server', async () => {
+    const { owner, list, clock, sends } = await counted()
+    owner.transport.offline = true
+    expect((await unpublishList(owner, list.id)).ok).toBe(false)
+    const hat = await createItem(owner.db, { title: 'Hat' }, clock.now())
+    await addWishToList(owner, list.id, hat.id)
+    owner.transport.offline = false
+    sends.length = 0
+    await deleteSharedList(owner, list.id)
+    // (The first wish's tombstone again, the new wish's, and the list's own event.)
+    expect(sends).toEqual([true, true, true])
+  })
+
+  it('cuts off every wish of a list that is shared, also one that this device has no event of: a send of it that was under way may have reached a server', async () => {
+    const { owner, list, clock, sends } = await counted()
+    // (Put on the list, and the list deleted before the send of it has written anything.)
+    const hat = await createItem(owner.db, { title: 'Hat' }, clock.now())
+    await addWishToList(owner, list.id, hat.id)
+    sends.length = 0
+    const told: boolean[] = []
+    const r = await deleteSharedList(owner, list.id, { sent: (ok) => told.push(ok) })
+    expect(sends).toEqual([true, true, true])
+    expect(told).toEqual([true, true, true])
+    expect(r.cutOff?.events.map((e) => e.kind)).toEqual(['tombstone', 'tombstone', 'meta'])
   })
 })
 
@@ -307,6 +586,24 @@ describe('the check a list\'s page makes when it opens (repairOwnerList)', () =>
     expect(sent.count).toBeGreaterThan(0)
     const g = await openAsGiver(net, buildShareLink(list, BASE), 'g', clock)
     await waitFor(() => g.session.getSnapshot().status === 'unpublished')
+  })
+
+  it('judges nothing missing where no relay answers: what a relay took is not sent again, and a stop that was taken does not come to wait', async () => {
+    const { net, owner, list, sent, count } = await oldAnswer()
+    expect((await unpublishList(owner, list.id)).ok).toBe(true)
+    expect(await stopStaysUnsent(owner.db, list.id)).toBe(false)
+    owner.transport.offline = true
+    count()
+    const before = sent.count
+    await repairOwnerList(owner, list.id)
+    expect(sent.count).toBe(before)
+    expect(await stopStaysUnsent(owner.db, list.id)).toBe(false)
+    expect((await owner.db.events.toArray()).filter((row) => row.pending)).toEqual([])
+    // With an answer that lacks them, they are sent again.
+    owner.transport.offline = false
+    net.store.clear()
+    await repairOwnerList(owner, list.id)
+    expect(sent.count).toBeGreaterThan(before)
   })
 
   it('drops an answer about a link that was replaced meanwhile, and asks about the new one', async () => {

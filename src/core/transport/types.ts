@@ -10,6 +10,11 @@ export interface RelayResult {
   message?: string
 }
 
+/** What a send that gave up says while the device is offline (`RelayResult.message`). */
+export const OFFLINE_MESSAGE = 'offline'
+/** What a send says that gave up waiting for a relay's answer: the relay may have the event all the same. */
+export const TIMED_OUT_MESSAGE = 'publish timed out'
+
 export interface PublishResult {
   /** True when at least one relay accepted the event. */
   ok: boolean
@@ -57,6 +62,13 @@ export interface Transport {
    */
   subscribe(filter: Filter, onEvent: (e: NostrEvent) => void, onEose?: (info: EoseInfo) => void, onStored?: () => void, onLate?: () => void): Unsubscribe
   fetch(filter: Filter, opts?: { timeoutMs?: number }): Promise<NostrEvent[]>
+  /**
+   * As `fetch`, and whether any relay answered at all. A relay that was reached and holds
+   * nothing for the filter has answered; no events and no answer says nothing of what the
+   * relays hold (the device is offline, the relays are away or slow). A transport that cannot
+   * tell leaves it out, and its `fetch` is taken for an answer.
+   */
+  fetchAnswered?(filter: Filter, opts?: { timeoutMs?: number }): Promise<{ events: NostrEvent[]; answered: boolean }>
   close(): void
 }
 

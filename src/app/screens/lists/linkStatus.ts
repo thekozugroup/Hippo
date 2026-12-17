@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { isMainList, oldLinkStaysOn, stopStaysUnsent, type SharedList } from '../../../core/index.ts'
+import { isMainList, oldLinkStaysOn, stopStaysUnsent, type Core, type SharedList } from '../../../core/index.ts'
 import { useCore } from '../../core/context.ts'
 import { useHeld } from '../../lib/useHeld.ts'
 import type { SyncSummary } from '../../lib/format.ts'
@@ -52,10 +52,39 @@ export function useShownStatus(list: SharedList, actions: Pick<Actions, 'sendOf'
   return held ? settled : list.status
 }
 
+/** What the device said of a list's link, and when it was asked (`performance.now()`, before it looked). */
+export interface LinkFact {
+  fact: boolean
+  at: number
+}
+
+/**
+ * What the device says of a list's link (`ask`), for as long as the list is on the device. A
+ * list that was deleted on its own page is shown there until the page has left, and the device
+ * has nothing of it any more: what it said last stands. (Else a warning on that page would go
+ * by itself with the delete, and "Sharing stopped." would be said of a link that is still on.)
+ * Undefined until the device has answered.
+ */
+function useListFact(list: SharedList, ask: (db: Core['db'], id: string) => Promise<boolean>, deps: readonly unknown[]): LinkFact | undefined {
+  const { db } = useCore()
+  // (The fact first, then whether the list is there: a delete between the two is seen.)
+  const now = useLiveQuery(async () => {
+    const at = performance.now()
+    const fact = await ask(db, list.id)
+    return { id: list.id, fact, at, there: (await db.sharedLists.get(list.id)) !== undefined }
+  }, [db, list.id, ...deps])
+  const [last, setLast] = useState<({ id: string } & LinkFact) | null>(null)
+  const known = now !== undefined && now.id === list.id ? now : undefined
+  if (known?.there && (last === null || last.id !== known.id || last.fact !== known.fact)) setLast({ id: known.id, fact: known.fact, at: known.at })
+  if (known === undefined) return undefined
+  if (known.there) return { fact: known.fact, at: known.at }
+  // (What was last said of the list while it was there.)
+  return last !== null && last.id === list.id ? { fact: last.fact, at: last.at } : undefined
+}
+
 /** Whether the link a list had before "Make a new link" is still on (`oldLinkStaysOn`). */
 export function useOldLinkOn(list: SharedList): boolean {
-  const { db } = useCore()
-  return useLiveQuery(() => oldLinkStaysOn(db, list.id), [db, list.id, list.linkPending]) === true
+  return useListFact(list, oldLinkStaysOn, [list.linkPending])?.fact === true
 }
 
 /**
@@ -83,12 +112,19 @@ export const NOT_HEARD = 'Hippo has not heard back from the sync servers yet.'
 /**
  * Whether a stop of this list's link has reached no server yet (`stopStaysUnsent`): friends who
  * have the link still open the list. `status`: the status the page shows.
+ *
+ * The page asks the device, and is told again whenever the answer may have changed. That takes
+ * a moment: when a stop ends, the answer the page holds can be from while the stop was going
+ * out ("no server has it"). The stop itself asked as it ended (`actions.stopEnded`). Of the
+ * two answers the one that was asked later stands: a stop that a server took is never shown
+ * for a moment as one that no server took, with its warning in place of "Share again".
  */
-export function useStopUnsent(list: SharedList, status: SharedList['status']): boolean {
-  const { db } = useCore()
-  const known = useLiveQuery(() => stopStaysUnsent(db, list.id), [db, list.id, list.status, list.syncPending])
+export function useStopUnsent(list: SharedList, status: SharedList['status'], actions: Pick<Actions, 'stopEnded'>): boolean {
+  const known = useListFact(list, stopStaysUnsent, [list.status, list.syncPending])
+  const ended = actions.stopEnded[list.id]
+  const fact = ended !== undefined && (known === undefined || ended.at >= known.at) ? ended.fact : known?.fact
   // Until the device has answered, what the list itself says of its sends stands in.
-  return status === 'unpublished' && (known ?? list.syncPending === true)
+  return status === 'unpublished' && (fact ?? list.syncPending === true)
 }
 
 /**
@@ -161,7 +197,7 @@ export function resultSaid(list: SharedList, result: SendResult, over: boolean, 
 /** Whether a page has anything to offer under "Manage" for this link (`LinkManagement`). */
 export function useManageShown(list: SharedList, actions: Actions): boolean {
   const status = useShownStatus(list, actions)
-  const stopUnsent = useStopUnsent(list, status)
+  const stopUnsent = useStopUnsent(list, status, actions)
   const { warns } = useLinkWarning(list, actions, status)
   // A link no server has yet has nothing to stop or replace, and a stop that no server has is
   // not over: "Try again", where the link is, is the one thing to do. That holds for as long as

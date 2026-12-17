@@ -45,15 +45,17 @@ describe('NotifyProvider', () => {
       act(() => notify('Prices are hidden.'))
       const first = words()
       expect(first?.textContent).toBe('Prices are hidden.')
-      expect(animate).not.toHaveBeenCalled()
+      // (Its way in, and nothing else.)
+      expect(animate).toHaveBeenCalledTimes(1)
       act(() => vi.advanceTimersByTime(6000))
       act(() => notify('Prices are hidden.'))
       // The words are put into the live region anew (a new node), so they are read out again.
       expect(words()).not.toBe(first)
       expect(first?.isConnected).toBe(false)
       expect(words()?.textContent).toBe('Prices are hidden.')
-      expect(animate).toHaveBeenCalledTimes(1)
-      expect((animate.mock.contexts[0] as Element).className).toContain('toast')
+      expect(animate).toHaveBeenCalledTimes(2)
+      expect((animate.mock.contexts[1] as Element).className).toContain('toast')
+      expect((animate.mock.calls[1] as unknown as [Keyframe[]])[0]).toEqual([{ transform: 'scale(1)' }, { transform: 'scale(1.04)' }, { transform: 'scale(1)' }])
       // Six seconds after the second time it still shows; eight after it, it has gone.
       act(() => vi.advanceTimersByTime(6000))
       expect(screen.getByRole('status')).toHaveTextContent('Prices are hidden.')
@@ -62,8 +64,8 @@ describe('NotifyProvider', () => {
       // old words leave in a copy that cannot be read, and the toast comes in over it (in the
       // same place: opacity only).
       act(() => notify('Link copied.'))
-      expect(animate).toHaveBeenCalledTimes(2)
-      expect((animate.mock.calls[1] as unknown as [Keyframe[]])[0]).toEqual([{ opacity: 0 }, { opacity: 1 }])
+      expect(animate).toHaveBeenCalledTimes(3)
+      expect((animate.mock.calls[2] as unknown as [Keyframe[]])[0]).toEqual([{ opacity: 0 }, { opacity: 1 }])
       expect(document.querySelector('.toast-gone')?.textContent).toBe('Prices are hidden.')
       expect(document.querySelector('.toast-gone')?.getAttribute('aria-hidden')).toBe('true')
       expect(words()?.textContent).toBe('Link copied.')

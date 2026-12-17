@@ -33,7 +33,7 @@ import {
 } from '../protocol/build.ts'
 import { receiveEvent } from '../protocol/receive.ts'
 import { itemSlot, metaSlot, parseSlot } from '../protocol/slots.ts'
-import type { NostrEvent, PublishResult } from '../transport/types.ts'
+import { OFFLINE_MESSAGE, TIMED_OUT_MESSAGE, type NostrEvent, type PublishResult } from '../transport/types.ts'
 import type { CoreDeps } from './deps.ts'
 import { OwnerChannel } from './owner-channel.ts'
 import { serialize, stableStringify } from './util.ts'
@@ -437,14 +437,27 @@ function report(listId: string, events: PublishedEventReport[]): SyncReport {
   return { listId, ok: events.every((e) => e.result.ok), events }
 }
 
-/** How many wishes are sent to the sync servers at the same time. */
+/** How many wishes (or the cut-offs of that many) are sent to the sync servers at the same time. */
 const PUBLISH_BATCH = 4
+
+/**
+ * Whether no relay answered any send of a batch before it gave up, or the device was offline.
+ * The relays are away or silent then, and the next sends would wait as long for nothing: a run
+ * of sends ends there. What it has not sent stays marked as waiting, and the retry pass sends
+ * it. (A press is then answered when its first sends are given up, and not when all of them
+ * are: a stop of a list with six wishes is seven sends.) A send that a relay refused was
+ * answered: the next one may well be taken, and the run goes on.
+ */
+function noneHeard(batch: readonly PublishedEventReport[]): boolean {
+  return batch.length > 0 && batch.every(({ result }) => !result.ok && result.relays.length > 0 && result.relays.every((r) => !r.ok && (r.message === TIMED_OUT_MESSAGE || r.message === OFFLINE_MESSAGE)))
+}
 
 /**
  * Publishes the payloads that differ from what this device last published,
  * events close to expiry (re-signed so the list does not lapse), and any of
  * its events that no relay has accepted yet. Items go before the meta event
- * so a giver who sees the new item order can find every item.
+ * so a giver who sees the new item order can find every item. The run ends at the first batch
+ * that no relay answered (`noneHeard`): the meta event is not sent after wishes that are not out.
  *
  * `beforeFirst`: run once, before the first event leaves (never when there is nothing to send).
  */
@@ -488,7 +501,9 @@ async function syncPublished(deps: CoreDeps, ctx: OwnerContext, list: SharedList
         return publishIfChanged(itemSlot(topic, sharedId), itemPayloadFor(item, list, sharedId), 'item')
       }),
     )
-    for (const r of batch) if (r) out.push(r)
+    const sent = batch.filter((r) => r !== undefined)
+    out.push(...sent)
+    if (noneHeard(sent)) return out
   }
   const { ownerName } = await getSettings(deps.db)
   const meta = isMainList(list)
@@ -573,7 +588,8 @@ const EXTRA_ROUNDS = 2
 async function finishSync(deps: CoreDeps, listId: string, topic: string, mark: string, events: PublishedEventReport[]): Promise<SyncReport> {
   for (let round = 0; ; round++) {
     const settled = await recordSyncState(deps, listId, topic, mark)
-    if (settled || round >= EXTRA_ROUNDS) return report(listId, events)
+    // (Nor after sends that nobody answered: the retry pass sends the newer state.)
+    if (settled || round >= EXTRA_ROUNDS || noneHeard(events.slice(-1))) return report(listId, events)
     const list = await deps.db.sharedLists.get(listId)
     if (!list || list.status !== 'published' || topicForSecret(list.listSecret) !== topic) return report(listId, events)
     mark = await changeMark(deps.db, list)
@@ -657,7 +673,9 @@ function isUnpublishedMeta(ctx: Pick<OwnerContext, 'contentKey'>, row: CachedEve
  * PROTOCOL.md section 9: an empty tombstone for every item slot (the given
  * ids plus every item slot in the cache) and meta with status 'unpublished'
  * and no items. Idempotent: what is already cut off is left alone, and what
- * no relay accepted yet is sent again.
+ * no relay accepted yet is sent again. The tombstones go out a few at a time, as wishes do,
+ * and the meta event last, alone. The run ends at the first batch that no relay answered
+ * (`noneHeard`); the next run sends what is left.
  */
 async function publishUnpublished(deps: CoreDeps, ctx: OwnerContext, content: UnpublishContent, each?: (ok: boolean) => void): Promise<PublishedEventReport[]> {
   const cached = await getCachedEvents(deps.db, ctx.topic)
@@ -669,20 +687,30 @@ async function publishUnpublished(deps: CoreDeps, ctx: OwnerContext, content: Un
   }
   const now = deps.now()
   const out: PublishedEventReport[] = []
-  const settle = async (d: string, prev: CachedEvent | undefined, done: boolean, build: () => NostrEvent, kind: 'tombstone' | 'meta') => {
-    if (done && prev && !isExpired(prev.event, now)) {
-      if (!prev.pending) return
-      out.push(await publishAndCache(deps, ctx, d, prev.event, 'republish'))
-    } else out.push(await publishAndCache(deps, ctx, d, build(), kind))
-    each?.(out[out.length - 1]!.result.ok)
-  }
-  for (const itemId of itemIds) {
-    const d = itemSlot(ctx.topic, itemId)
-    const prev = byD.get(d)
-    await settle(d, prev, prev?.event.content === '', () => buildItemTombstone(itemId, signOptions(deps, ctx, prev)), 'tombstone')
+  const settle = async (d: string, prev: CachedEvent | undefined, done: boolean, build: () => NostrEvent, kind: 'tombstone' | 'meta'): Promise<PublishedEventReport | undefined> => {
+    const again = done && prev !== undefined && !isExpired(prev.event, now)
+    if (again && !prev.pending) return undefined
+    const sent = again ? await publishAndCache(deps, ctx, d, prev.event, 'republish') : await publishAndCache(deps, ctx, d, build(), kind)
+    each?.(sent.result.ok)
+    return sent
   }
   const d = metaSlot(ctx.topic)
   const prev = byD.get(d)
+  // The stop is with a relay already: a wish put on the list since then was never sent (a list
+  // that is not shared sends nothing), so no relay has anything of it to cut off.
+  const stopTaken = prev !== undefined && !prev.pending && !isExpired(prev.event, now) && isUnpublishedMeta(ctx, prev)
+  const slots = [...itemIds].map((itemId) => ({ itemId, d: itemSlot(ctx.topic, itemId) })).filter((slot) => byD.has(slot.d) || !stopTaken)
+  for (let i = 0; i < slots.length; i += PUBLISH_BATCH) {
+    const batch = await Promise.all(
+      slots.slice(i, i + PUBLISH_BATCH).map(({ itemId, d }) => {
+        const prev = byD.get(d)
+        return settle(d, prev, prev?.event.content === '', () => buildItemTombstone(itemId, signOptions(deps, ctx, prev)), 'tombstone')
+      }),
+    )
+    const sent = batch.filter((r) => r !== undefined)
+    out.push(...sent)
+    if (noneHeard(sent)) return out
+  }
   const meta: ListMetaPayload = {
     v: 1,
     name: content.name,
@@ -692,7 +720,8 @@ async function publishUnpublished(deps: CoreDeps, ctx: OwnerContext, content: Un
     status: 'unpublished',
     updatedAt: content.updatedAt,
   }
-  await settle(d, prev, isUnpublishedMeta(ctx, prev), () => buildMetaEvent(meta, ctx.contentKey, signOptions(deps, ctx, prev)), 'meta')
+  const sentMeta = await settle(d, prev, isUnpublishedMeta(ctx, prev), () => buildMetaEvent(meta, ctx.contentKey, signOptions(deps, ctx, prev)), 'meta')
+  if (sentMeta) out.push(sentMeta)
   return out
 }
 
@@ -996,7 +1025,7 @@ export function repairOwnerList(deps: CoreDeps, listId: string, options: { timeo
     if (list.status === 'draft') return null
     const ctx = ownerContext(deps, list)
     const had = new Map((await getCachedEvents(deps.db, ctx.topic)).map((row) => [row.d, { id: row.event.id, pending: row.pending === true }]))
-    return { topic: ctx.topic, had, events: await ctx.channel.fetchOwnEvents(options.timeoutMs) }
+    return { topic: ctx.topic, had, ...(await ctx.channel.askOwnEvents(options.timeoutMs)) }
   })()
   // The relays are asked before the list's turn is taken: with the relays away the answer
   // takes seconds, and a change's send would wait behind it for that long (a switch pressed on
@@ -1012,7 +1041,7 @@ export function repairOwnerList(deps: CoreDeps, listId: string, options: { timeo
       const ctx = ownerContext(deps, list)
       // (A new link made meanwhile: the answer was about the old one.)
       const asked = answer !== null && answer.topic === ctx.topic ? answer : null
-      const remote = asked ? asked.events : await ctx.channel.fetchOwnEvents(options.timeoutMs)
+      const { events: remote, answered } = asked ?? (await ctx.channel.askOwnEvents(options.timeoutMs))
       await cacheVerifiedOwnEvents(deps, ctx, remote)
       if (isMainList(list)) {
         // What the relays hold may differ from what this device would publish (a device on 0.2.2
@@ -1038,9 +1067,16 @@ export function repairOwnerList(deps: CoreDeps, listId: string, options: { timeo
         const then = asked?.had.get(row.d)
         // Not what the answer could tell of: new, another event, or still waiting when it was asked for.
         const newSince = asked !== null && (then === undefined || then.id !== row.event.id || then.pending)
-        if ((!present && !newSince) || row.pending) out.push(await publishAndCache(deps, ctx, row.d, row.event, 'republish'))
+        // Where no relay answered, nothing is known to be missing: an event that a relay took
+        // is not sent again for that (the send would fail too, and mark as waiting what does
+        // not wait: a stop that was taken would read as "not stopped yet" on a device that is
+        // offline). What waited already is tried.
+        if ((answered && !present && !newSince) || row.pending) out.push(await publishAndCache(deps, ctx, row.d, row.event, 'republish'))
       }
       if (list.status !== 'published') {
+        // A stop whose run ended before all of it was sent (`noneHeard`): what is left of it
+        // is sent now. (Nothing, where the stop is out.)
+        if (list.status === 'unpublished') out.push(...(await publishUnpublished(deps, ctx, unpublishContent(list, ctx.slotKey))))
         await recordSyncState(deps, listId, ctx.topic)
         return report(listId, out)
       }

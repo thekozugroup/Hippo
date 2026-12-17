@@ -636,7 +636,7 @@ function ListEditor({ list, onDeleted }: { list: SharedList; onDeleted: (list: S
   // (A new link that no server has yet, while the one friends hold still opens the list.)
   const oldLinkOn = useOldLinkOn(list)
   // A stop that no sync server has taken: the link still opens the list.
-  const stopUnsent = useStopUnsent(list, list.status)
+  const stopUnsent = useStopUnsent(list, list.status, actions)
 
   const stored: DetailsState = { name: list.name, eventDate: list.eventDate ?? '', message: list.message ?? '' }
   const [details, setDetails] = useState<DetailsState>(stored)
@@ -716,6 +716,10 @@ function ListEditor({ list, onDeleted }: { list: SharedList; onDeleted: (list: S
       which === 'own' ? 'own' : 'main',
     )
 
+  // Whether a link of this list still opens it: what the question before the delete says of the
+  // link, and whether anything is said of the link after it. A link that is out, an old link
+  // that is still on while a new one waits, or a stop that no sync server has taken yet.
+  const linkNamed = (list.status === 'published' && (!list.linkPending || oldLinkOn)) || stopUnsent
   const remove = () =>
     run('delete', async () => {
       setConfirm(null)
@@ -726,12 +730,15 @@ function ListEditor({ list, onDeleted }: { list: SharedList; onDeleted: (list: S
       // is told nothing that would have to be taken back, however long all of them take. The
       // words give no reason (the servers may be slow, away or silent), and are true of each.
       // (A list whose link never reached a sync server has no cut-off to send here, so nothing
-      // is said of a link: nobody has it, and the sheet did not speak of one.)
+      // is said of a link: nobody has it, and the sheet did not speak of one. Nor is anything
+      // said of the link of a list whose stop the servers took: `linkNamed`.)
       let said = false
+      // (Offline the reason is known, and is given as everywhere on this page.)
+      const offline = navigator.onLine === false
       const notYet = () => {
         if (said) return
         said = true
-        notify(`Deleted ${list.name}. Its link has not stopped yet. Hippo keeps trying.`)
+        notify(offline ? `Deleted ${list.name}. Its link stops working once you are back online.` : `Deleted ${list.name}. Its link has not stopped yet. Hippo keeps trying.`)
       }
       const r = await deleteSharedList(core, list.id, {
         // The page leaves when the list is off this device. The cut-off of its link is answered
@@ -741,12 +748,15 @@ function ListEditor({ list, onDeleted }: { list: SharedList; onDeleted: (list: S
           onDeleted(list)
           // A new link that waits keeps the link before it on, and that one is cut off only
           // after the new link is out: this is known now, so it is not said as a correction.
-          if (list.status === 'published' && list.linkPending === true && oldLinkOn) notYet()
+          // So is a device that says it is offline (the cut-off cannot go out now), and a stop
+          // that no sync server has taken (the page said so a moment ago, and the cut-off is
+          // that stop sent again).
+          if (linkNamed && (offline || stopUnsent || (list.linkPending === true && oldLinkOn))) notYet()
           else notify(`Deleted ${list.name}. Wishes stay in your wishlist.`)
           navigate('/lists')
         },
         sent: (ok) => {
-          if (!ok) notYet()
+          if (!ok && linkNamed) notYet()
         },
       })
       if (r.wishlistPending) void syncAfterChange(core, list.id).then((rs) => rs.every((x) => x.ok) || nudgeSyncRetry())
@@ -921,7 +931,7 @@ function ListEditor({ list, onDeleted }: { list: SharedList; onDeleted: (list: S
           void run('publish', () => (which === 'own' ? shareOwn(before) : shareInWishlist(before)), which === 'own' ? 'own' : 'main')
         }}
       />
-      <ConfirmSheets confirm={confirm} setConfirm={setConfirm} actions={actions} onDelete={() => void remove()} linkOut={(list.status === 'published' && (!list.linkPending || oldLinkOn)) || stopUnsent} />
+      <ConfirmSheets confirm={confirm} setConfirm={setConfirm} actions={actions} onDelete={() => void remove()} linkOut={linkNamed} />
     </div>
   )
 }

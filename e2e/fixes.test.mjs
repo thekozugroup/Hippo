@@ -100,6 +100,20 @@ test('fixes: at 200% text size the main screens keep everything readable, with n
   // The importance choices stack instead of overlapping.
   const boxes = await Promise.all(['Nice to have', 'Want', 'Would love'].map((n) => page.getByText(n, { exact: true }).boundingBox()))
   assert.ok(boxes[0] && boxes[1] && boxes[2] && boxes[0].y + boxes[0].height <= boxes[1].y + 1 && boxes[1].y + boxes[1].height <= boxes[2].y + 1, 'importance options stack')
+  // Lists: the line that says where friends see a list is shown whole, not cut with an
+  // ellipsis ("On your wishlist, not…" says something else than the whole line).
+  await addItem(page, baseUrl, { title: 'Lamp' })
+  await page.goto(baseUrl + '#/list/new')
+  await page.getByRole('heading', { level: 1, name: 'New list' }).waitFor()
+  await page.getByRole('textbox', { name: 'List name' }).fill('Birthday 2027')
+  await page.getByRole('button', { name: 'Create list' }).click()
+  await page.waitForURL((url) => /^#\/list\/[0-9a-f]{32}$/.test(url.hash))
+  await page.goto(baseUrl + '#/lists')
+  const place = page.locator('.list-row', { hasText: 'Birthday 2027' }).locator('.list-row__secondary')
+  await place.waitFor()
+  await noSideScroll('lists')
+  assert.match(await place.textContent(), /On your wishlist, not shared$/)
+  assert.deepEqual(await place.evaluate((el) => [el.scrollHeight <= el.clientHeight + 1, getComputedStyle(el).display]), [true, 'block'], 'the line about where friends see the list is not cut')
   // The giver view and its name chip: the label wraps instead of being cut off.
   await page.goto(need(state, 'fx.link', 'fixes: after "Share list" with the keyboard'))
   await page.getByRole('heading', { level: 1, name: 'Focus list' }).waitFor()
@@ -303,6 +317,98 @@ test('fixes: a list shared for the first time during an outage and changed under
   await g.page.waitForTimeout(800)
   assert.deepEqual(await g.page.locator('.giver-items > article h3').allTextContents(), ['Lamp', 'Socks', 'Mug'])
   assert.equal(await g.page.getByText('12', { exact: false }).count(), 0, 'no price shows')
+  await g.context.close()
+  assertNoProblems(u.problems)
+  await u.context.close()
+})
+
+test('fixes: sync servers that take the connection and never answer: a stop and a first share of a list of six wishes are answered when the first sends are given up, not after every send', async ({ browser, relay, baseUrl, state }) => {
+  const u = await newUser(browser, relay, 'fx-none', state)
+  const { page } = u
+  await page.goto(baseUrl)
+  await skipSetup(page)
+  const wishes = ['Lamp', 'Socks', 'Mug', 'Kite', 'Bell', 'Drum']
+  for (const title of wishes) await addItem(page, baseUrl, { title })
+  const make = async (name) => {
+    await page.goto(baseUrl + '#/list/new')
+    await page.getByRole('heading', { level: 1, name: 'New list' }).waitFor()
+    await page.getByRole('textbox', { name: 'List name' }).fill(name)
+    await page.getByRole('radio', { name: 'Chosen' }).check()
+    for (const title of wishes) await page.getByRole('checkbox', { name: title }).check()
+    await page.getByRole('button', { name: 'Create list' }).click()
+    await page.waitForURL((url) => /^#\/list\/[0-9a-f]{32}$/.test(url.hash))
+    return ownLinkButton(page)
+  }
+  const warning = page.locator('main [data-share-retry]')
+  const box = page.getByRole('textbox', { name: 'Link on its own' })
+  // The words of the button that is busy, as long as it is.
+  const busyWords = () =>
+    page.evaluate(() => {
+      const seen = new Set()
+      window.__busy = seen
+      const look = () => {
+        const b = document.querySelector('main button[aria-busy="true"]')
+        if (b) seen.add((b.querySelector('.label-swap__label:not([aria-hidden])')?.textContent ?? '').trim())
+        if (window.__busy === seen) requestAnimationFrame(look)
+      }
+      look()
+    })
+  const saidBusy = () => page.evaluate(() => [...window.__busy])
+
+  // 1. A stop. The cut-off of six wishes is seven sends, four at a time: every send of the
+  // first four is given up after 8.5 seconds, and the run ends there. (One send after the
+  // other, each waited for, was a minute with the button busy.)
+  await (await make('Boats')).click()
+  await box.waitFor({ timeout: 20000 })
+  // (What the share sent is with the servers before they fall silent.)
+  await page.waitForTimeout(1500)
+  relay.silence(true)
+  try {
+    await page.getByRole('button', { name: 'Stop sharing' }).click()
+    const yes = page.getByRole('dialog').getByRole('button', { name: 'Stop sharing' })
+    await yes.waitFor()
+    await busyWords()
+    await yes.click()
+    const pressed = Date.now()
+    await warning.waitFor({ timeout: 60000 })
+    const after = Date.now() - pressed
+    assert.ok(after >= 7000 && after <= 14000, `the stop is answered when its first sends are given up (${after} ms)`)
+    assert.ok((await saidBusy()).includes('Still sending…'), `and after five seconds its button says that it is still sending (${(await saidBusy()).join(' | ')})`)
+    await page.getByText('Sharing not stopped yet').first().waitFor({ timeout: 2000 })
+  } finally {
+    relay.speak()
+  }
+  // With the servers back, the stop goes out with no press.
+  await warning.waitFor({ state: 'detached', timeout: 45000 })
+  await page.locator('main [data-share-start]').waitFor()
+
+  // 2. A first share: six wishes and the list itself, and the run ends at the first four.
+  const share = await make('Rafts')
+  await page.waitForTimeout(1500)
+  relay.silence(true)
+  try {
+    await busyWords()
+    await share.click()
+    const pressed = Date.now()
+    await warning.waitFor({ timeout: 60000 })
+    const after = Date.now() - pressed
+    assert.ok(after >= 7000 && after <= 14000, `the first share is answered when its first sends are given up (${after} ms)`)
+    assert.ok((await saidBusy()).includes('Still sending…'), `and after five seconds its button says that it is still sending (${(await saidBusy()).join(' | ')})`)
+    assert.equal(await box.count(), 0, 'no link shows: nobody could open it')
+  } finally {
+    relay.speak()
+  }
+  // With the servers back, the link comes with no press, and a friend who opens it sees all
+  // six wishes.
+  await box.waitFor({ timeout: 45000 })
+  const link = await box.inputValue()
+  const g = await newUser(browser, relay, 'fx-none-g', state)
+  await g.page.goto(baseUrl)
+  await skipSetup(g.page)
+  await g.page.goto(link)
+  await g.page.locator('.giver-items > article').first().waitFor({ timeout: 20000 })
+  await g.page.waitForTimeout(800)
+  assert.deepEqual((await g.page.locator('.giver-items > article h3').allTextContents()).sort(), [...wishes].sort())
   await g.context.close()
   assertNoProblems(u.problems)
   await u.context.close()

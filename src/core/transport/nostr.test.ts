@@ -246,6 +246,27 @@ describe('NostrTransport against the mock relay', () => {
     }
   })
 
+  it('a question says whether any relay answered it: nothing from a relay that answers is an answer, nothing from a silent or a dead one is not', async () => {
+    const filter = { '#d': ['nothing-here'] }
+    // A relay that holds nothing says so: that is an answer.
+    expect(await transport([relay.url]).fetchAnswered(filter)).toEqual({ events: [], answered: true })
+    // No relay can be reached: nothing was heard.
+    expect(await transport([DEAD]).fetchAnswered(filter, { timeoutMs: 400 })).toEqual({ events: [], answered: false })
+    // One answers, one is dead: heard.
+    const e = event('slot', 1000)
+    const both = transport([DEAD, relay.url])
+    await both.publish(e)
+    expect(await both.fetchAnswered({ '#d': ['slot'] })).toMatchObject({ events: [{ id: e.id }], answered: true })
+    // The relay takes the question and says nothing until the time is up: nothing was heard.
+    const silent = transport([relay.url])
+    relay.silence()
+    try {
+      expect(await silent.fetchAnswered({ '#d': ['slot'] }, { timeoutMs: 400 })).toEqual({ events: [], answered: false })
+    } finally {
+      relay.speak()
+    }
+  })
+
   it('ends a send when its connection is lost before the answer, and the next send opens a new one', async () => {
     const t = transport([relay.url])
     expect((await t.publish(event('warm', 1000))).ok).toBe(true)

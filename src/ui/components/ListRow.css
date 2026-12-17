@@ -68,8 +68,15 @@
 .list-row[data-lines='1'] .list-row__secondary {
   --lines: 1;
 }
+.list-row[data-secondary-lines='1'] .list-row__secondary {
+  --lines: 1;
+}
+.list-row[data-secondary-lines='2'] .list-row__secondary {
+  --lines: 2;
+}
 .list-row[data-lines='full'] .list-row__title,
-.list-row[data-lines='full'] .list-row__secondary {
+.list-row[data-lines='full'] .list-row__secondary,
+.list-row[data-secondary-lines='full'] .list-row__secondary {
   display: block;
   overflow: visible;
 }

@@ -17,10 +17,12 @@ export interface ListRowProps extends Omit<ComponentPropsWithRef<'li'>, 'title' 
   onClick?: MouseEventHandler<HTMLElement>
   /** Maximum lines for the title and secondary text before they are clipped; the full text stays in the DOM. Default 2. */
   lines?: 1 | 2 | 'full'
+  /** The same for the secondary text alone, where it says something the row is read for and must not be cut (default: as `lines`). */
+  secondaryLines?: 1 | 2 | 'full'
 }
 
 /** One row of a `List`: leading visual, title, secondary line and trailing value. */
-export function ListRow({ leading, title, secondary, trailing, href, onClick, lines = 2, className, ...rest }: ListRowProps) {
+export function ListRow({ leading, title, secondary, trailing, href, onClick, lines = 2, secondaryLines, className, ...rest }: ListRowProps) {
   const body = (
     <>
       {leading ? <span className="list-row__leading">{leading}</span> : null}
@@ -32,7 +34,7 @@ export function ListRow({ leading, title, secondary, trailing, href, onClick, li
     </>
   )
   return (
-    <li {...rest} className={cx('list-row', className)} data-lines={lines}>
+    <li {...rest} className={cx('list-row', className)} data-lines={lines} data-secondary-lines={secondaryLines}>
       {href ? (
         <a className="list-row__inner list-row__inner--action" href={href} onClick={onClick}>
           {body}

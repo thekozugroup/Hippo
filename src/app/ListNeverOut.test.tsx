@@ -1,7 +1,7 @@
 // A share that no sync server has yet (`linkPending`): the link is not out, so the app does not
 // speak or count as if it were.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { createCore, createItem, createSharedList, ensureMainList, MemoryTransport, publishList, retryPendingSync, rotateList, setOnboarding, unpublishList } from '../core/index.ts'
+import { addWishToList, createCore, createItem, createSharedList, ensureMainList, MemoryTransport, publishList, retryPendingSync, rotateList, setOnboarding, stopStaysUnsent, unpublishList } from '../core/index.ts'
 import { App } from './App.tsx'
 import { newFlow, toStored } from './core/onboarding.ts'
 
@@ -153,8 +153,8 @@ describe('a share that no sync server has yet', () => {
     const toast = () => document.querySelector('.toast:not(.is-leaving) .toast__message')?.textContent
     const node = () => document.querySelector('.toast:not(.is-leaving) .toast__message')
     const no = { ok: false, relays: [{ relay: 'memory', ok: false, message: 'offline' }] }
-    // The cut-off of a list with two wishes is three sends, one after the other. Each waits
-    // here until it is answered by hand: `true` lets the server take it.
+    // The cut-off of a list with two wishes is three sends: the two wishes' together, then the
+    // list's own. Each waits here until it is answered by hand: `true` lets the server take it.
     const deleteNow = async (name: string) => {
       const list = await createSharedList(core, { name, itemIds: items.map((i) => i.id) })
       expect((await publishList(core, list.id)).ok).toBe(true)
@@ -168,22 +168,26 @@ describe('a share that no sync server has yet', () => {
       fireEvent.click(within(sheet).getByRole('button', { name: 'Delete list' }))
       await waitFor(() => expect(toast()).toBe(`Deleted ${name}. Wishes stay in your wishlist.`))
       const answer = async (nth: number, ok: boolean) => {
-        await waitFor(() => expect(asked).toHaveLength(nth))
+        await waitFor(() => expect(asked.length).toBeGreaterThanOrEqual(nth))
         asked[nth - 1]!(ok)
       }
       return { answer, asked, done: () => ((transport.publish = real), view.unmount()) }
     }
-    // The first send is given up: that is said then, while the other two are still to be tried.
+    // The first send is given up: that is said then, while the second is still to be answered.
     const silent = await deleteNow('Kites')
     await silent.answer(1, false)
     await waitFor(() => expect(toast()).toBe('Deleted Kites. Its link has not stopped yet. Hippo keeps trying.'))
     await waitFor(() => expect(silent.asked).toHaveLength(2))
     // (The same words said again would be a new node in the toast.) Not said again for the
-    // next send that fails, or for the end of the cut-off.
+    // next send that fails, or for the end of the cut-off. (No server answered either send:
+    // the list's own event is not tried after them, and the cut-off ends there. The pass that
+    // waited behind it tries the same two again.)
     const first = node()
     await silent.answer(2, false)
-    await silent.answer(3, false)
-    await new Promise((resolve) => setTimeout(resolve, 80))
+    for (let answered = 2, waited = 0; waited < 3; waited++) {
+      await new Promise((resolve) => setTimeout(resolve, 80))
+      while (answered < silent.asked.length) silent.asked[answered++]!(false)
+    }
     expect(node()).toBe(first)
     silent.done()
     // The first send is taken, the second is not: said with the second.
@@ -234,6 +238,151 @@ describe('a share that no sync server has yet', () => {
     const second = await screen.findByRole('dialog', { name: 'Delete this list?' })
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect(second).toHaveTextContent('The list is deleted. Its wishes stay in your wishlist.')
+  })
+
+  /** Every toast that shows from now on, in order. */
+  function toasts() {
+    const said: string[] = []
+    const watch = new MutationObserver(() => {
+      const words = document.querySelector('.toast:not(.is-leaving) .toast__message')?.textContent
+      if (words && said[said.length - 1] !== words) said.push(words)
+    })
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true })
+    return { said, stop: () => watch.disconnect() }
+  }
+
+  it('a list whose stop the servers took, opened where they cannot be reached: the page does not say the stop waits, and its delete says nothing of a link, also with a wish put on it since', async () => {
+    const { core, transport } = device()
+    const item = await createItem(core.db, { title: 'Kite' })
+    const reel = await createItem(core.db, { title: 'Reel' })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [item.id] })
+    expect((await publishList(core, list.id)).ok).toBe(true)
+    expect((await unpublishList(core, list.id)).ok).toBe(true)
+    await addWishToList(core, list.id, reel.id)
+    transport.offline = true
+    window.location.hash = `#/list/${list.id}`
+    render(<App core={core} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete list' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Delete this list?' })
+    // (The check the page makes when it opens has been made by then: it reached no server.)
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(screen.queryByText('Sharing not stopped yet')).toBeNull()
+    expect(await stopStaysUnsent(core.db, list.id)).toBe(false)
+    expect(sheet).toHaveTextContent('The list is deleted. Its wishes stay in your wishlist.')
+    const seen = toasts()
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Delete list' }))
+    await waitFor(() => expect(window.location.hash).toBe('#/lists'))
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    seen.stop()
+    expect(seen.said).toEqual(['Deleted Kites. Wishes stay in your wishlist.'])
+  })
+
+  it('a stopped list whose link says "no longer shared" while one of its wishes is not cut off yet: its delete says nothing of a link either', async () => {
+    const { core, transport } = device()
+    const item = await createItem(core.db, { title: 'Kite' })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [item.id] })
+    expect((await publishList(core, list.id)).ok).toBe(true)
+    // The stop: the wish's own event is refused by the server, the list's is taken.
+    const publish = transport.publish.bind(transport)
+    let nth = 0
+    transport.publish = async (...args) => {
+      nth += 1
+      return nth === 1 ? { ok: false, relays: [{ relay: 'memory', ok: false, message: 'blocked: too many events' }] } : publish(...args)
+    }
+    expect((await unpublishList(core, list.id)).ok).toBe(false)
+    expect(await stopStaysUnsent(core.db, list.id)).toBe(false)
+    transport.publish = async () => ({ ok: false, relays: [{ relay: 'memory', ok: false, message: 'offline' }] })
+    window.location.hash = `#/list/${list.id}`
+    render(<App core={core} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete list' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Delete this list?' })
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(sheet).toHaveTextContent('The list is deleted. Its wishes stay in your wishlist.')
+    const seen = toasts()
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Delete list' }))
+    await waitFor(() => expect(window.location.hash).toBe('#/lists'))
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    seen.stop()
+    expect(seen.said).toEqual(['Deleted Kites. Wishes stay in your wishlist.'])
+  })
+
+  it('deleting a shared list on a device that says it is offline says at once that the link has not stopped yet, in one toast', async () => {
+    const { core, transport } = device()
+    const item = await createItem(core.db, { title: 'Kite' })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [item.id] })
+    expect((await publishList(core, list.id)).ok).toBe(true)
+    transport.offline = true
+    const offline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    try {
+      window.location.hash = `#/list/${list.id}`
+      render(<App core={core} />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Delete list' }))
+      const sheet = await screen.findByRole('dialog', { name: 'Delete this list?' })
+      await waitFor(() => expect(sheet).toHaveTextContent('Its own link stops working and the list is deleted.'))
+      const seen = toasts()
+      fireEvent.click(within(sheet).getByRole('button', { name: 'Delete list' }))
+      await waitFor(() => expect(window.location.hash).toBe('#/lists'))
+      await new Promise((resolve) => setTimeout(resolve, 800))
+      seen.stop()
+      expect(seen.said).toEqual(['Deleted Kites. Its link stops working once you are back online.'])
+    } finally {
+      offline.mockRestore()
+    }
+  })
+
+  it('deleting a list whose stop no server has taken says at once that the link has not stopped yet, in one toast, and nothing says "Sharing stopped."', async () => {
+    const { core, transport } = device()
+    const item = await createItem(core.db, { title: 'Kite' })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [item.id] })
+    expect((await publishList(core, list.id)).ok).toBe(true)
+    transport.offline = true
+    expect((await unpublishList(core, list.id)).ok).toBe(false)
+    window.location.hash = `#/list/${list.id}`
+    render(<App core={core} />)
+    await screen.findByText('Sharing not stopped yet')
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete list' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Delete this list?' })
+    await waitFor(() => expect(sheet).toHaveTextContent('Its own link stops working and the list is deleted.'))
+    const seen = toasts()
+    // Everything that is said to a screen reader without a toast, too.
+    const quiet: string[] = []
+    const heard = new MutationObserver(() => {
+      const words = document.querySelector('[data-notify-quiet]')?.textContent
+      if (words && quiet[quiet.length - 1] !== words) quiet.push(words)
+    })
+    heard.observe(document.body, { childList: true, subtree: true, characterData: true })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Delete list' }))
+    await waitFor(() => expect(window.location.hash).toBe('#/lists'))
+    await new Promise((resolve) => setTimeout(resolve, 1200))
+    seen.stop()
+    heard.disconnect()
+    // The link still opens the list: the delete says so, once, and the warning that left the
+    // page with the list did not turn into "Sharing stopped.".
+    expect(seen.said).toEqual(['Deleted Kites. Its link has not stopped yet. Hippo keeps trying.'])
+    expect(quiet.filter((words) => words.includes('Sharing stopped'))).toEqual([])
+  })
+
+  it('deleting a list that was never shared on a device that says it is offline says nothing of a link: it has none', async () => {
+    const { core, transport } = device()
+    const item = await createItem(core.db, { title: 'Kite' })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [item.id] })
+    transport.offline = true
+    const offline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    try {
+      window.location.hash = `#/list/${list.id}`
+      render(<App core={core} />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Delete list' }))
+      const sheet = await screen.findByRole('dialog', { name: 'Delete this list?' })
+      expect(sheet).toHaveTextContent('The list is deleted. Its wishes stay in your wishlist.')
+      const seen = toasts()
+      fireEvent.click(within(sheet).getByRole('button', { name: 'Delete list' }))
+      await waitFor(() => expect(window.location.hash).toBe('#/lists'))
+      await new Promise((resolve) => setTimeout(resolve, 800))
+      seen.stop()
+      expect(seen.said).toEqual(['Deleted Kites. Wishes stay in your wishlist.'])
+    } finally {
+      offline.mockRestore()
+    }
   })
 
   it('deleting a list whose new link waits says at once that the link before it has not stopped yet, in one toast', async () => {

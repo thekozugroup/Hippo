@@ -1976,6 +1976,36 @@ test('feel: on a shared list, focus never falls to the page after a first share,
   relay.setLatency(300)
   try {
     await watch(null)
+    // (And what the link's box shows of itself while the pressed button's copy fades: the
+    // field, which comes where the button was, and "Copy link", which comes under it.)
+    await page.evaluate(() => {
+      const seen = { on: true, frames: [] }
+      window.__first = seen
+      const main = document.querySelector('main')
+      const strength = (el) => {
+        let o = 1
+        for (let e = el; e && e !== main; e = e.parentElement) o *= Number(getComputedStyle(e).opacity)
+        return o
+      }
+      const look = () => {
+        if (!seen.on) return
+        const copy = document.querySelector('.ghost[data-share-start]')
+        const field = [...main.querySelectorAll('input')].find((i) => i.readOnly && i.closest('[inert]') === null) ?? null
+        const button = main.querySelector('[data-share-copy]')
+        if (copy !== null && field !== null && button !== null) {
+          const at = (el) => el.getBoundingClientRect()
+          seen.frames.push({
+            copy: Number(getComputedStyle(copy).opacity),
+            field: strength(field),
+            button: strength(button),
+            fieldUnder: at(field).bottom > at(copy).top + 2 && at(field).top < at(copy).bottom - 2,
+            buttonUnder: at(button).bottom > at(copy).top + 2 && at(button).top < at(copy).bottom - 2,
+          })
+        }
+        requestAnimationFrame(look)
+      }
+      requestAnimationFrame(look)
+    })
     await page.getByRole('button', { name: 'Make its own link' }).click()
     await page.getByRole('textbox', { name: 'Link on its own' }).waitFor({ timeout: 30000 })
     await page.waitForTimeout(700)
@@ -1983,6 +2013,17 @@ test('feel: on a shared list, focus never falls to the page after a first share,
     assert.deepEqual(frames.filter((f) => f.nowhere).map((f) => f.t), [], 'focus is on something that can be used in every frame of a first share')
     assert.deepEqual(frames.filter((f) => f.heading).map((f) => f.t), [], 'and never on the page\'s heading on its way from the button to the link')
     assert.ok(await page.locator('[data-share-copy]').first().evaluate((el) => el === document.activeElement), 'and ends on "Copy link"')
+    // The pressed button's copy holds back what comes under it, and nothing else: the field
+    // waits until the copy is weak, while "Copy link", which is clear of the copy, comes with
+    // the box as it unfolds (held back as well, the box would be a band of nothing under the
+    // copy while the page makes room for it).
+    const first = await page.evaluate(() => ((window.__first.on = false), window.__first.frames))
+    const told = first.map((f) => `${f.copy.toFixed(2)}:${f.field.toFixed(2)}/${f.button.toFixed(2)}`).join(' ')
+    assert.ok(first.length >= 2, `the button's copy is seen over the link's box while it fades (${first.length} frames)`)
+    assert.ok(first.every((f) => f.fieldUnder && !f.buttonUnder), 'the field is where the button was, and "Copy link" is clear of it')
+    assert.deepEqual(first.filter((f) => f.copy > 0.5 && f.field > 0.5).length, 0, `the field is not read through the copy (copy:field/button per frame: ${told})`)
+    assert.deepEqual(first.filter((f) => f.copy <= 0.45 && f.button < 0.6).length, 0, `"Copy link" has not waited for the copy: it is there when the copy is weak (${told})`)
+    assert.ok(first.some((f) => f.button > f.field + 0.3), `it comes before the field does (${told})`)
   } finally {
     relay.setLatency(0)
   }
@@ -2271,9 +2312,22 @@ test('feel: focus the person put on the page stays there when a failed share goe
       const yes = page.getByRole('dialog').getByRole('button', { name: 'Stop sharing' })
       await yes.waitFor()
       await watchCopy()
+      // (Whether the warning of a stop that no server took is put in the page at any time.)
+      await page.evaluate(() => {
+        window.__warned = false
+        window.__warnedBy = new MutationObserver(() => {
+          if (document.querySelector('main [data-share-retry]') !== null) window.__warned = true
+        })
+        window.__warnedBy.observe(document.querySelector('main'), { childList: true, subtree: true })
+      })
       await yes.click()
       await page.getByRole('button', { name: 'Share again' }).waitFor({ timeout: 30000 })
       await page.waitForTimeout(900)
+      // The stop was taken by the server: "Sharing not stopped yet" is at no time in the page,
+      // not for the moment between the send's end and the next answer from the device (it
+      // would be drawn under the box's copy, and "Share again" would come in its place at
+      // full strength a few frames later).
+      assert.equal(await page.evaluate(() => (window.__warnedBy.disconnect(), window.__warned)), false, `a stop that the server took is never shown as one that waits (box at ${top})`)
       const all = await page.evaluate(() => ((window.__copy.on = false), window.__copy.frames))
       const frames = all.filter((f) => !f.gone)
       // (Two frames: on a machine that is busy a fade of 160 ms is drawn in few frames. Without the copy there are none.)
@@ -2470,17 +2524,40 @@ test('feel: focus the person put on the page stays there when a failed share goe
       const seen = await page.evaluate(({ x, y }) => {
         const t = document.querySelector('.toast:not(.is-leaving)').getBoundingClientRect()
         const hit = document.elementFromPoint(x, y)
-        return { top: t.top, bottom: t.bottom, onToast: hit?.closest('.toast') != null, onRow: hit?.closest('label.switch') != null }
+        // The other switches in the window: whether a tap on one would land on the toast.
+        const others = [...document.querySelectorAll('label.switch [data-press-target]')]
+          .map((part) => ({ part, box: part.getBoundingClientRect() }))
+          .filter(({ part, box }) => part.closest('label') !== hit?.closest('label') && box.top >= 0 && box.bottom <= window.innerHeight)
+          .map(({ part, box }) => ({ top: Math.round(box.top), bottom: Math.round(box.bottom), under: document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest('.toast') != null, name: part.closest('label').textContent.slice(0, 12) }))
+        return { top: t.top, bottom: t.bottom, onToast: hit?.closest('.toast') != null, onRow: hit?.closest('label.switch') != null, others }
       }, row)
       const where = `${width} wide, row ${Math.round(row.top)} to ${Math.round(row.bottom)}, toast ${Math.round(seen.top)} to ${Math.round(seen.bottom)}`
+      // The other switches in the window are clear of it too (a tap on the next switch does
+      // not land on the toast), wherever a place for that exists.
+      const clearOf = (top, bottom) => seen.others.every((o) => bottom <= o.top - 7 || top >= o.bottom + 7)
+      const others = seen.others.map((o) => `${o.name.slice(0, 10)} ${o.top} to ${o.bottom}`).join(', ')
+      // (A place: right above the pressed row, or right under one of the other switches, in
+      // the window. At 320 wide the toast is 224 px of a 640 px window, and for a row in the
+      // middle there is none: the toast then keeps clear of the pressed row alone.)
+      const tall = seen.bottom - seen.top
+      const fits = row.top - 8 - tall >= 8 || seen.others.some((o) => o.bottom + 8 >= row.bottom + 8 && o.bottom + 8 + tall <= 632)
+      if (fits) assert.ok(seen.others.every((o) => !o.under) && clearOf(seen.top, seen.bottom), `a tap on another switch does not land on the toast, which keeps clear of it (${where}; ${others})`)
       assert.ok(seen.bottom <= row.top || seen.top >= row.bottom, `the toast is clear of the pressed row (${where})`)
       assert.ok(seen.onRow && !seen.onToast, `a second press at the same place lands on the switch (${where})`)
       assert.ok(seen.top >= 0 && seen.bottom <= 640, `and the toast is in the window (${where})`)
       if (width !== 360) continue
       if (y === 60) own = seen
-      else if (y < 320) assert.ok(Math.abs(seen.bottom - own.bottom) <= 1, `the toast stays at its own place (it ends at ${Math.round(own.bottom)}) where that is clear of the row (${where})`)
-      else if (y === 320) assert.ok(seen.top >= row.bottom + 7 && seen.top <= row.bottom + 9, `the toast is put just under a row that ends right above its own place, not a window higher (${where})`)
-      else assert.ok(seen.bottom <= row.top && seen.bottom < own.bottom - 1, `the toast is put above a row that lies under its own place (${where})`)
+      // (Its own place for the words it has now: it ends where it always ends.)
+      const ownClear = own !== null && clearOf(own.bottom - (seen.bottom - seen.top), own.bottom)
+      const underSwitch = seen.others.some((o) => Math.abs(seen.top - (o.bottom + 8)) <= 1)
+      if (y === 60) assert.ok(clearOf(seen.top, seen.bottom), `its own place is clear of every switch here (${where}; ${others})`)
+      else if (y < 320 && ownClear) assert.ok(Math.abs(seen.bottom - own.bottom) <= 1, `the toast stays at its own place (it ends at ${Math.round(own.bottom)}) where that is clear of the row and of the other switches (${where}; ${others})`)
+      else if (y < 320) assert.ok(clearOf(seen.top, seen.bottom) && Math.abs(seen.bottom - own.bottom) <= 80, `where its own place lies on another switch, the toast is put at the nearest place that is clear of it (${where}; ${others})`)
+      // (A row that ends right above the toast's own place. Just under it, the toast would lie
+      // on the next row's switch here, and under that switch is out of the window: it is put
+      // right above the pressed row. Where the next switch is out of the way, just under the row.)
+      else if (y === 320) assert.ok(clearOf(seen.top, seen.bottom) && ((seen.top >= row.bottom + 7 && seen.top <= row.bottom + 9) || underSwitch || (seen.bottom <= row.top - 7 && seen.bottom >= row.top - 9)), `the toast is put at the nearest place that is clear of the row and of the next switch: right under the row, under that switch, or right above the row (${where}; ${others})`)
+      else assert.ok(seen.bottom <= row.top && seen.bottom < own.bottom - 1, `the toast is put above a row that lies under its own place (${where}; ${others})`)
     }
     if (width === 320) {
       // The tallest row (a switch with three lines of words at this size). Where it lies on the
@@ -2525,7 +2602,8 @@ test('feel: focus the person put on the page stays there when a failed share goe
     // it is (it cannot be pressed), and the new one comes in at the nearest place that is
     // clear of the row.
     // ('lower': a row that ends 4 px above where the new toast would be, so the toast is put
-    // 4 px lower. It still lies on the place the old one has: the same hand-over as in place.)
+    // 4 px lower. It still lies on the place the old one has: the same hand-over as in place,
+    // while the two glide those 4 px together.)
     const notes = page.getByRole('switch', { name: /Show notes/ })
     for (const near of ['above', 'on', 'lower']) {
       // What the next press of "Show notes" says, and where its toast is at its own place (the
@@ -2628,8 +2706,21 @@ test('feel: focus the person put on the page stays there when a failed share goe
         // The old words go first: in no frame can both lines be read at once, one over the other.
         const both = after.filter((f) => f.toasts.some((t) => !t.leaving && t.read > 0.5) && f.toasts.some((t) => t.leaving && t.read > 0.5))
         assert.equal(both.length, 0, `the old words are gone before the new ones can be read (${both.length} frames with both above half strength)`)
-        const ends = showing.map((f) => Math.round(f[0].bottom))
-        assert.ok(Math.max(...ends) - Math.min(...ends) <= 1, `and the toast does not move (it ends at ${Math.min(...ends)} to ${Math.max(...ends)})`)
+        const ends = showing.map((f) => f[0].bottom)
+        const endsSaid = `it ends at ${Math.round(Math.min(...ends))} to ${Math.round(Math.max(...ends))}`
+        if (near === 'lower') {
+          // Put 4 px lower, it glides there from where the old words are, one way and once,
+          // with the old words under it all the way: the two are one surface in every frame
+          // (drawn 4 px apart, each line would be seen twice, and a strip of the page would
+          // show under the old toast's edge).
+          assert.ok(ends.every((y, i) => i === 0 || y >= ends[i - 1] - 0.5) && Math.min(...ends) >= first.bottom - 0.5 && Math.max(...ends) <= first.bottom + 4.5, `the toast glides the 4 px down to its place, one way (${endsSaid}, from ${Math.round(first.bottom)}: ${ends.slice(0, 12).map((y) => y.toFixed(1)).join(' ')})`)
+          const apart = after.flatMap((f) => {
+            const now = f.toasts.find((t) => !t.leaving)
+            const old = f.toasts.find((t) => t.leaving && t.words === first.words)
+            return old !== undefined && Math.abs(old.bottom - now.bottom) > 1 ? [`${old.bottom.toFixed(1)}/${now.bottom.toFixed(1)}`] : []
+          })
+          assert.deepEqual(apart, [], 'and the old words are under it in every frame: nothing is drawn twice, 4 px apart')
+        } else assert.ok(Math.max(...ends) - Math.min(...ends) <= 1, `and the toast does not move (${endsSaid})`)
       }
       const copies = after.filter((f) => f.toasts.some((t) => t.leaving && t.words === first.words && Math.abs(t.top - first.top) <= 10))
       assert.ok(copies.length >= 2, `while the old words leave where they were (${near}; ${copies.length} frames)`)
@@ -2677,14 +2768,14 @@ test('feel: focus the person put on the page stays there when a failed share goe
       await page.waitForTimeout(700)
       return page.evaluate(() => document.querySelector('.toast:not(.is-leaving) .toast__message').textContent)
     }
-    // Dismissed while it comes in: the press on the toast's own button some tens of ms after
-    // its words are there, where a toast was showing (the words change: `after`) and where
-    // none was (`first`). (Tried again, a little later each time, where the machine had not
-    // drawn the toast part of the way in by then, or had drawn it nearly whole.)
+    // Dismissed while it comes in: the press on the toast's own button in the first frame
+    // that draws it part of the way in, where a toast was showing (the words change: `after`)
+    // and where none was (`first`). (By frames, not by a timer: a machine that is busy draws
+    // the first frame late. Tried again where that frame had the toast nearly whole already.)
     for (const how of ['after', 'first']) {
       let tried = null
       const strengthsSeen = []
-      for (let i = 0; i < 8 && tried === null; i++) {
+      for (let i = 0; i < 10 && tried === null; i++) {
         const old = await showFirst()
         if (how === 'first') {
           await page.evaluate(() => document.querySelector('.toast__close')?.click())
@@ -2692,7 +2783,7 @@ test('feel: focus the person put on the page stays there when a failed share goe
         }
         await watchToasts()
         const at = await notes.evaluate(
-          (el, { old, wait }) =>
+          (el, { old, least }) =>
             new Promise((done) => {
               const at = { came: null, dismissed: null }
               const seen = new MutationObserver(() => {
@@ -2700,20 +2791,25 @@ test('feel: focus the person put on the page stays there when a failed share goe
                 if (now === null || now.textContent === old) return
                 seen.disconnect()
                 at.came = performance.now()
-                setTimeout(() => {
+                const look = () => {
+                  const toast = document.querySelector('.toast:not(.is-leaving)')
+                  if (toast === null) return done(at)
+                  // (How strong the toast is in this frame.)
+                  const strength = Number(getComputedStyle(toast).opacity)
+                  if (strength < least && performance.now() - at.came < 1000) return requestAnimationFrame(look)
                   at.dismissed = performance.now()
-                  // (How strong the toast is at the press.)
-                  at.strength = Number(getComputedStyle(document.querySelector('.toast')).opacity)
+                  at.strength = strength
                   document.querySelector('.toast__close').click()
                   setTimeout(() => done(at), 700)
-                }, wait)
+                }
+                requestAnimationFrame(look)
               })
               seen.observe(document.body, { childList: true, subtree: true, characterData: true })
               el.click()
               setTimeout(() => done(at), 6000)
             }),
-          // (A toast's first way in is fast at first, `--ease-sheet`: pressed sooner.)
-          { old, wait: how === 'first' ? 8 + 8 * i : 40 + 15 * i },
+          // (A toast's first way in is fast at first, `--ease-sheet`: pressed as soon as it is seen.)
+          { old, least: how === 'first' ? 0.1 : 0.2 },
         )
         const frames = await page.evaluate(() => ((window.__toasts.on = false), window.__toasts.frames))
         if (at.dismissed === null) continue
@@ -2734,10 +2830,14 @@ test('feel: focus the person put on the page stays there when a failed share goe
     let tried = null
     // A message while the last toast leaves: the switch is pressed, and the toast that shows
     // is dismissed a moment before the press is answered (how long an answer takes is learnt
-    // from the try before).
+    // from the try before). The servers take 120 ms an answer here: on a fast machine a
+    // press is otherwise answered within 30 to 50 ms, before a leaving toast (slow at first)
+    // has got any weaker, and no try could show a step up.
     let wait = 0
-    for (let i = 0; i < 8 && tried === null; i++) {
+    const gaps = []
+    for (let i = 0; i < 10 && tried === null; i++) {
       const old = await showFirst()
+      relay.setLatency(120)
       await watchToasts()
       const at = await notes.evaluate(
         (el, { old, wait }) =>
@@ -2763,26 +2863,141 @@ test('feel: focus the person put on the page stays there when a failed share goe
           }),
         { old, wait },
       )
+      relay.setLatency(0)
       const frames = await page.evaluate(() => ((window.__toasts.on = false), window.__toasts.frames))
       const gap = at.dismissed === null || at.came === null ? null : at.came - at.dismissed
-      if (gap !== null && gap >= 10 && gap <= 110) tried = { at, frames, old, gap }
-      // (The answer came after `took` ms: the next try dismisses 60 ms before that.)
-      else if (at.came !== null) wait = Math.max(0, Math.round(at.came - at.pressed - 60))
+      // (The old toast as it was last drawn before the message: a leaving toast is slow at
+      // first, so only a try in which it had got visibly weaker by then can show a step up.)
+      const last = at.came === null ? null : (frames.filter((f) => f.t < at.came).map((f) => f.toasts.find((t) => !t.copy && t.words === old)).filter((t) => t != null).at(-1) ?? null)
+      gaps.push(gap === null ? 'none' : `${Math.round(gap)} ms${last ? ` at ${last.strength.toFixed(2)}` : ''}`)
+      if (gap !== null && gap >= 10 && gap <= 150 && last !== null && last.leaving && last.strength >= 0.05 && last.strength < 0.9) tried = { at, frames, old, gap, last }
+      // (The answer came after `took` ms: the next try dismisses 90 ms before that.)
+      else if (at.came !== null) wait = Math.max(0, Math.round(at.came - at.pressed - 90))
       else wait = Math.max(0, wait - 40)
     }
-    assert.ok(tried !== null, 'a message comes while the last toast is leaving (10 to 110 ms after it was dismissed)')
+    assert.ok(tried !== null, `a message comes while the last toast is leaving and has got weaker (each try: ${gaps.join(', ')})`)
     {
-      const { at, frames, old, gap } = tried
+      const { at, frames, old, gap, last } = tried
       const after = frames.filter((f) => f.t >= at.came)
       const copies = after.map((f) => f.toasts.find((t) => t.copy && t.words === old) ?? null)
       const withBoth = after.filter((f, i) => copies[i] !== null && f.toasts.some((t) => !t.copy && !t.leaving && t.words !== old))
       assert.ok(withBoth.length >= 1, `the old words go on leaving while the new toast comes (${withBoth.length} frames; the message came ${Math.round(gap)} ms after the dismissal)`)
-      const last = frames.filter((f) => f.t < at.came).map((f) => f.toasts.find((t) => !t.copy && t.words === old)).filter((t) => t != null).at(-1)
       const first = copies.find((c) => c !== null)
-      // (Seen only where the toast had got weaker by then: a leaving toast is slow at first.)
-      if (last && last.strength < 0.9) assert.ok(first.strength <= last.strength + 0.05, `from the strength they had, not anew (${last.strength.toFixed(2)} before, ${first.strength.toFixed(2)} in the copy's first frame)`)
+      assert.ok(first.strength <= last.strength + 0.05, `from the strength they had, not anew (${last.strength.toFixed(2)} before, ${first.strength.toFixed(2)} in the copy's first frame)`)
       const end = frames.at(-1).toasts
       assert.ok(end.length === 1 && end[0].words !== old && end[0].strength > 0.99, 'and then the new toast is there alone')
+    }
+    // The two together: a toast is dismissed while it comes in, and the next message comes
+    // while it leaves. Its words go on leaving in a copy from what was left of them, not
+    // from full strength. (Offline, with the line about changes that wait out of the window:
+    // a change is then answered in a toast without a send, about 150 ms after the press, so
+    // the second message can be timed to some tens of ms after the dismissal. Online its
+    // answer waits for a send, which takes longer than a toast's exit on a slow machine.)
+    {
+      let tried = null
+      // When the second switch is pressed: so long after the first; at first, when the first
+      // one's toast comes. Learnt from the try before.
+      let lead = null
+      const tries = []
+      const [notesEl, pricesEl] = [await notes.elementHandle(), await prices.elementHandle()]
+      const top = () => prices.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 16))
+      const press = (el) => el.evaluate((el) => el.click())
+      const settled = async () => {
+        await page.evaluate(() => document.querySelector('.toast__close')?.click())
+        await page.waitForTimeout(500)
+      }
+      await settled()
+      // (A short window, scrolled so that the switches are at its top: the line, which comes
+      // right above them, is then not whole in it.)
+      await page.setViewportSize({ width: 390, height: 420 })
+      await page.waitForTimeout(300)
+      await top()
+      await page.context().setOffline(true)
+      try {
+        // The first change offline brings the line (and takes a "Sent." above it away).
+        await press(prices)
+        await page.locator('[data-waiting-line]').first().waitFor({ timeout: 8000 })
+        await page.waitForTimeout(1200)
+        await top()
+        await settled()
+        for (let i = 0; i < 10 && tried === null; i++) {
+          await settled()
+          await press(prices)
+          await page.locator('.toast:not(.is-leaving)').waitFor({ timeout: 8000 })
+          await page.waitForTimeout(700)
+          const old = await page.evaluate(() => document.querySelector('.toast:not(.is-leaving) .toast__message').textContent)
+          await watchToasts()
+          const at = await page.evaluate(
+            ([first, second, { old, lead }]) =>
+              new Promise((done) => {
+                const at = { began: performance.now(), came: null, dismissed: null, pressed: null, next: null, early: null, words: null, strength: null }
+                const pressSecond = () => {
+                  if (at.pressed !== null) return
+                  at.pressed = performance.now()
+                  second.click()
+                }
+                const seen = new MutationObserver(() => {
+                  const now = document.querySelector('.toast:not(.is-leaving) .toast__message')
+                  if (now === null || now.textContent === old) return
+                  if (at.came === null) {
+                    at.came = performance.now()
+                    at.words = now.textContent
+                    if (lead === null) pressSecond()
+                    const look = () => {
+                      const toast = document.querySelector('.toast:not(.is-leaving)')
+                      if (toast === null) return done(at)
+                      const strength = Number(getComputedStyle(toast).opacity)
+                      if (strength < 0.3 && performance.now() - at.came < 1000) return requestAnimationFrame(look)
+                      at.dismissed = performance.now()
+                      at.strength = strength
+                      document.querySelector('.toast__close').click()
+                    }
+                    requestAnimationFrame(look)
+                  } else if (at.dismissed !== null && now.textContent !== at.words) {
+                    seen.disconnect()
+                    at.next = performance.now()
+                    setTimeout(() => done(at), 700)
+                  } else if (at.dismissed === null && at.early === null && now.textContent !== at.words) {
+                    // (The second answer came before the first toast could be dismissed: a
+                    // frame was drawn late. Nothing to see in this try.)
+                    at.early = performance.now()
+                  }
+                })
+                seen.observe(document.body, { childList: true, subtree: true, characterData: true })
+                first.click()
+                if (lead !== null) setTimeout(pressSecond, lead)
+                setTimeout(() => done(at), 6000)
+              }),
+            [notesEl, pricesEl, { old, lead }],
+          )
+          const frames = await page.evaluate(() => ((window.__toasts.on = false), window.__toasts.frames))
+          const gap = at.dismissed === null || at.next === null ? null : at.next - at.dismissed
+          const last = at.next === null ? null : (frames.filter((f) => f.t < at.next).map((f) => f.toasts.find((t) => !t.copy && t.words === at.words)).filter((t) => t != null).at(-1) ?? null)
+          tries.push(gap === null ? `none (${JSON.stringify(at)})` : `${Math.round(gap)} ms, ${at.strength.toFixed(2)} at the press${last ? `, ${last.strength.toFixed(2)} before the message` : ''}`)
+          // (A copy is made while the exit runs, 160 ms: a message 168 ms after the dismissal
+          // finds a toast that has left, though the last frame drawn before it still showed it.)
+          if (gap !== null && gap <= 140 && at.strength <= 0.8 && last !== null && last.leaving && last.strength >= 0.05 && last.strength <= 0.6) tried = { at, frames, last, gap, old }
+          // (The next try has the second answer 70 ms after the dismissal.)
+          else if (gap !== null && at.pressed !== null && at.came !== null) lead = Math.max(0, Math.round(at.dismissed - at.began + 70 - (at.next - at.pressed)))
+          // (The same where the second answer came too early to be of use: pressed later.)
+          else if (at.early !== null && at.pressed !== null && at.dismissed !== null) lead = Math.max(0, Math.round(at.dismissed - at.began + 70 - (at.early - at.pressed)))
+        }
+      } finally {
+        await page.context().setOffline(false)
+        await page.setViewportSize({ width: 390, height: 844 })
+      }
+      // Back online, what was changed is sent, and the line about changes that wait goes.
+      await page.waitForFunction(() => document.querySelector('[data-waiting-line]') === null, null, { timeout: 30000 })
+      assert.ok(tried !== null, `a toast is dismissed while it comes in, and a message comes while it leaves (each try: ${tries.join('; ')})`)
+      const { at, frames, last, gap, old } = tried
+      const after = frames.filter((f) => f.t >= at.next)
+      const copies = after.map((f) => f.toasts.find((t) => t.copy && t.words === at.words) ?? null).filter((c) => c !== null)
+      const said = `${at.strength.toFixed(2)} at the press, ${last.strength.toFixed(2)} before the message ${Math.round(gap)} ms later, then ${copies.slice(0, 10).map((c) => c.strength.toFixed(2)).join(' ')}`
+      assert.ok(copies.length >= 1, `its words go on leaving in a copy while the next toast comes (${said})`)
+      assert.ok(copies[0].strength <= last.strength + 0.05, `from what was left of them, not from full strength (${said})`)
+      assert.ok(copies.every((c, i) => i === 0 || c.strength <= copies[i - 1].strength + 0.03), `and they only get weaker (${said})`)
+      const end = frames.at(-1).toasts
+      assert.ok(end.length === 1 && end[0].words !== at.words && end[0].words !== old && end[0].strength > 0.99, `and then the new toast is there alone (${end.map((t) => `${t.words} ${t.strength}`).join('; ')})`)
     }
     await page.evaluate(() => document.querySelector('.toast__close')?.click())
     await page.waitForTimeout(400)
@@ -2790,9 +3005,9 @@ test('feel: focus the person put on the page stays there when a failed share goe
 
   // 5. Deleting the shared list while the sync servers take the connection and never answer:
   // the page is left at once with the usual words, and when the first send of the cut-off is
-  // given up (the transport's limit, 8.5 seconds; the list has three wishes, so the cut-off is
-  // four sends and all of them take 34 seconds) the person is told that the link has not
-  // stopped yet, in words that give no reason.
+  // given up (the transport's limit, 8.5 seconds; the list has three wishes, whose cut-offs go
+  // out together, and the run ends there) the person is told that the link has not stopped
+  // yet, in words that give no reason.
   // (What the steps before sent is with the servers first: a send that is still under way when
   // they fall silent would be given up before the cut-off's first one, which waits its turn.)
   await page.waitForTimeout(1500)

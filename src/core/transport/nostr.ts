@@ -3,6 +3,7 @@
 import { SimplePool } from 'nostr-tools/pool'
 import { normalizeURL } from 'nostr-tools/utils'
 import { LIMITS } from '../model/limits.ts'
+import { OFFLINE_MESSAGE, TIMED_OUT_MESSAGE } from './types.ts'
 import type { EoseInfo, Filter, NostrEvent, PublishResult, RelayAnswer, RelayResult, Transport, TransportProvider, Unsubscribe } from './types.ts'
 
 export interface NostrTransportOptions {
@@ -38,10 +39,7 @@ const DEFAULT_OFFLINE_TIMEOUT = 1000
  */
 const DEFAULT_OFFLINE_KNOWN = 4000
 const browserOffline = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false
-/** What a send that gave up says while the device is offline (`RelayResult.message`). */
-export const OFFLINE_MESSAGE = 'offline'
-/** What a send says that gave up waiting for a relay's answer: the relay may have the event all the same. */
-export const TIMED_OUT_MESSAGE = 'publish timed out'
+export { OFFLINE_MESSAGE, TIMED_OUT_MESSAGE }
 /** How often a send that waits for its answer looks whether its connection is still there. */
 const CONNECTION_CHECK_MS = 200
 /**
@@ -395,18 +393,24 @@ export class NostrTransport implements Transport {
     return { relaysReached, relaysTotal: this.relays.length }
   }
 
-  fetch(filter: Filter, opts: { timeoutMs?: number } = {}): Promise<NostrEvent[]> {
+  async fetch(filter: Filter, opts: { timeoutMs?: number } = {}): Promise<NostrEvent[]> {
+    return (await this.fetchAnswered(filter, opts)).events
+  }
+
+  fetchAnswered(filter: Filter, opts: { timeoutMs?: number } = {}): Promise<{ events: NostrEvent[]; answered: boolean }> {
     const timeoutMs = opts.timeoutMs ?? this.fetchTimeoutMs
     return new Promise((resolve) => {
       const seen = new Map<string, NostrEvent>()
       let done = false
+      // (No relay had answered when the time ran out, or when all had been tried: nothing was heard.)
+      let answered = false
       let unsubscribe: Unsubscribe = () => undefined
       const finish = (): void => {
         if (done) return
         done = true
         clearTimeout(timer)
         unsubscribe()
-        resolve([...seen.values()])
+        resolve({ events: [...seen.values()], answered })
       }
       const timer = setTimeout(finish, timeoutMs)
       unsubscribe = this.subscribe(
@@ -415,7 +419,10 @@ export class NostrTransport implements Transport {
           // A hostile relay could stream events without end; keep a bounded set.
           if (!seen.has(e.id) && seen.size < LIMITS.eventsPerFetch) seen.set(e.id, e)
         },
-        () => queueMicrotask(finish),
+        (info) => {
+          answered = info.relaysAnswered > 0
+          queueMicrotask(finish)
+        },
       )
       if (done) unsubscribe()
     })

@@ -128,6 +128,30 @@ describe('FocusKeeper', () => {
     expect(focusIsPutOnPage()).toBe(false)
   })
 
+  it('a press gives focus at once: focus that comes to the heading 700 ms after a press on it, or later, is not the person\'s own', () => {
+    const { container } = render(<Page pressed={false} />)
+    const stop = container.querySelector<HTMLElement>('#stop')!
+    const heading = container.querySelector<HTMLElement>('h1')!
+    const now = vi.spyOn(performance, 'now')
+    try {
+      for (const [after, own] of [
+        [699, true],
+        [700, false],
+        [5000, false],
+      ] as const) {
+        stop.focus()
+        now.mockReturnValue(10_000)
+        heading.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+        now.mockReturnValue(10_000 + after)
+        heading.focus()
+        expect(focused()).toBe('H1')
+        expect([after, focusIsPutOnPage()]).toEqual([after, own])
+      }
+    } finally {
+      now.mockRestore()
+    }
+  })
+
   it('a field that loses focus to a press on a button (a browser that gives the button none) is not focus put on the page', async () => {
     const { container } = render(<Page pressed={false} />)
     const name = container.querySelector<HTMLElement>('#name')!

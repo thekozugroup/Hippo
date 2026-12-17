@@ -10,6 +10,9 @@ export function OwnedListRow({ list, liveCount, mainShared }: { list: SharedList
       href={`#/list/${list.id}`}
       leading={<Thumb name={list.name} size="sm" />}
       title={list.name}
+      // Where friends see the list is what this line is read for, and a cut changes what it
+      // says ("On your wishlist, not…"): it is shown whole at every text size.
+      secondaryLines="full"
       secondary={[plural(liveCount, 'wish', 'wishes'), list.eventDate ? eventShort(list.eventDate) : null, listPlaceLabel(list, mainShared)].filter(Boolean).join(' · ')}
       trailing={list.status === 'unpublished' ? <StatusPill status="draft" label="Sharing stopped" /> : undefined}
     />

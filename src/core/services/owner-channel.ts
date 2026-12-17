@@ -24,8 +24,17 @@ export class OwnerChannel {
   }
 
   async fetchOwnEvents(timeoutMs?: number): Promise<NostrEvent[]> {
-    const events = await this.transport.fetch(this.filter, timeoutMs === undefined ? undefined : { timeoutMs })
-    return events.filter((e) => e.pubkey === this.ownerPubkey)
+    return (await this.askOwnEvents(timeoutMs)).events
+  }
+
+  /**
+   * The owner's events, and whether any relay answered. With no answer the events are none, and
+   * that says nothing of what the relays hold: nothing may be judged missing by it.
+   */
+  async askOwnEvents(timeoutMs?: number): Promise<{ events: NostrEvent[]; answered: boolean }> {
+    const opts = timeoutMs === undefined ? undefined : { timeoutMs }
+    const { events, answered } = this.transport.fetchAnswered ? await this.transport.fetchAnswered(this.filter, opts) : { events: await this.transport.fetch(this.filter, opts), answered: true }
+    return { events: events.filter((e) => e.pubkey === this.ownerPubkey), answered }
   }
 
   publish(event: NostrEvent): Promise<PublishResult> {

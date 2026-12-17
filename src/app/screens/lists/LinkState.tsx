@@ -165,7 +165,7 @@ export function LinkState({
   const warned = !shared && status === 'published'
   // The warning is about a new link (the old one stays on until the new one is out).
   const newLinkWarned = warned && warns === 'new-link'
-  const stopUnsent = useStopUnsent(list, status)
+  const stopUnsent = useStopUnsent(list, status, actions)
   // While this page shows something that waits for the servers, the retry in the background
   // keeps a steady short pace: the person is watching for it.
   const pageWaits = list.syncPending === true || list.linkPending === true || oldOn

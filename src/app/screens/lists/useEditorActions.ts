@@ -27,7 +27,7 @@ import { requestPersistentStorage } from '../../core/storage.ts'
 import { useNotify, type NotifyOptions } from '../../core/notify.ts'
 import { summariseSync, type SyncSummary } from '../../lib/format.ts'
 import type { FeedbackKind } from './SyncFeedback.tsx'
-import { keepsResult, type LinkPart } from './linkStatus.ts'
+import { keepsResult, type LinkFact, type LinkPart } from './linkStatus.ts'
 import { LINK_WORDS, notSentWords } from './useLinkWords.ts'
 import { useUnsentAnswer } from './useUnsentAnswer.ts'
 
@@ -84,6 +84,17 @@ const LATE_ANSWER_MS = 1500
  * after 8.5: this is the rest of that time.)
  */
 const SLOW_ANSWER_MS = 12_000
+/**
+ * How many more tries follow one that gave up on sends while a server answered others. (A run
+ * of sends ends at the first that nobody answers: on servers that take ten seconds per answer,
+ * each try gets one batch further.)
+ */
+const MORE_TRIES = 3
+
+/** Whether a send in these reports gave up waiting for a server's answer. */
+function timedOut(reports: readonly SyncReport[]): boolean {
+  return reports.some((r) => r.events.some((e) => e.result.relays.some((x) => !x.ok && x.message === TIMED_OUT_MESSAGE)))
+}
 
 export type GuideFor = 'own' | 'wishlist' | null
 
@@ -106,6 +117,16 @@ export function useEditorActions(list: SharedList, ensure?: () => Promise<Shared
   // What the last send said of a list's link. It is known before the list is read again from the
   // device, so the page never shows the list as still waiting for a link a server just took.
   const [linkSent, setLinkSent] = useState<{ id: string; ok: boolean } | null>(null)
+  // What a stop found of a list's link as it ended (whether no server has it), and when it
+  // asked: the page's own answer from the device can be a moment older (`useStopUnsent`).
+  const [stopEnded, setStopEnded] = useState<Record<string, LinkFact>>({})
+  /** Whether the stop of this list is with no server, as the send of it ends. */
+  const stopStillUnsent = async (): Promise<boolean> => {
+    const at = performance.now()
+    const fact = await stopStaysUnsent(core.db, list.id)
+    setStopEnded((all) => ({ ...all, [list.id]: { fact, at } }))
+    return fact
+  }
   // Which link the action under way is on (none: no action, or one that is on no link).
   const [acting, setActing] = useState<LinkPart | null>(null)
   // The lists that the last change left waiting when its send ended: the line that says so comes
@@ -290,6 +311,11 @@ export function useEditorActions(list: SharedList, ensure?: () => Promise<Shared
    * several sends in a row on a connection that takes ten seconds per answer is then not
    * answered with "not sent" a second before its last answer comes. Servers that are silent
    * give no such sign, and are not waited for.
+   *
+   * A try ends at the first sends that no server answers, as every run of sends does. One that
+   * gave up on sends while a server answered others met servers that answer slowly: what it
+   * did not get to is due an answer as well, and another try follows (`MORE_TRIES` at most).
+   * A try that the servers refused, or that heard nothing, is not followed by one here.
    */
   const heardLate = async (reports: readonly SyncReport[], beganOffline: boolean, stillWaits: () => Promise<boolean>, began: number = sends.current.began): Promise<void> => {
     if (navigator.onLine === false) return
@@ -297,18 +323,35 @@ export function useEditorActions(list: SharedList, ensure?: () => Promise<Shared
     // still be sending it.
     const overtaken = reports.length > 0 && reports.every((r) => r.events.length === 0)
     if (!overtaken && reports.every((r) => r.ok)) return
-    const gaveUp = reports.some((r) => r.events.some((e) => e.result.relays.some((x) => !x.ok && x.message === TIMED_OUT_MESSAGE)))
-    if ((!gaveUp && !beganOffline && !overtaken) || !(await stillWaits())) return
-    const again = { over: false }
-    void retryPendingSync(core)
-      .catch(() => undefined)
-      .then(() => (again.over = true))
+    if ((!timedOut(reports) && !beganOffline && !overtaken) || !(await stillWaits())) return
+    const attempt = () => {
+      const now = { began: Date.now(), over: false, gaveUp: false }
+      void retryPendingSync(core)
+        .then(
+          (r) => {
+            now.gaveUp = timedOut(r.reports)
+          },
+          () => undefined,
+        )
+        .then(() => (now.over = true))
+      return now
+    }
+    let again = attempt()
+    let more = 0
     const from = Date.now()
     for (;;) {
       await new Promise((resolve) => window.setTimeout(resolve, 100))
       if (!(await stillWaits())) return
-      const slow = !again.over && lastSendAnswerAt() >= began
-      if (Date.now() - from >= (slow ? SLOW_ANSWER_MS : LATE_ANSWER_MS)) return
+      const heard = lastSendAnswerAt()
+      // (What a try gave up on is known when it has ended.)
+      if (again.gaveUp && heard >= again.began && more < MORE_TRIES) {
+        more += 1
+        again = attempt()
+        continue
+      }
+      const slow = !again.over && heard >= began
+      // (Servers that answer slowly are waited for from their last answer on.)
+      if (slow ? Date.now() - Math.max(from, Math.min(heard, Date.now())) >= SLOW_ANSWER_MS : Date.now() - from >= LATE_ANSWER_MS) return
     }
   }
   const { sayUnsent, takeUnsent } = useUnsentAnswer(core.db, say)
@@ -526,7 +569,7 @@ export function useEditorActions(list: SharedList, ensure?: () => Promise<Shared
         if (!r.ok) nudgeSyncRetry()
         // No server has the stop: friends still open the list, and the page says so where the
         // link was ("Sharing not stopped yet", with "Try again"). That is its result.
-        if (await stopStaysUnsent(core.db, list.id)) {
+        if (await stopStillUnsent()) {
           clearResults(partOf(list.id))
           answeredAt(partOf(list.id), `Sharing not stopped yet. ${trying()}`)
           return
@@ -545,7 +588,7 @@ export function useEditorActions(list: SharedList, ensure?: () => Promise<Shared
         const offline = navigator.onLine === false
         const r = await resendUnpublished(core, list.id)
         await heardLate([r], offline, () => stopStaysUnsent(core.db, list.id))
-        if (await stopStaysUnsent(core.db, list.id)) {
+        if (await stopStillUnsent()) {
           nudgeSyncRetry()
           say(`Sharing still not stopped. ${trying()}`)
           return
@@ -587,7 +630,7 @@ export function useEditorActions(list: SharedList, ensure?: () => Promise<Shared
   /** What the page says of the last send of one link, where that link is. */
   const resultOf = (part: LinkPart): SendResult => results[part] ?? NO_RESULT
 
-  return { sendOf, resultOf, updating: updates > 0, linkSent, changeUnsent, waitNow, forgetUnsent, takeUnsent, answer, giveAnswer, run, change, setWish, sharedNotice, retry, retryStop, unpublish, rotate }
+  return { sendOf, resultOf, updating: updates > 0, linkSent, stopEnded, changeUnsent, waitNow, forgetUnsent, takeUnsent, answer, giveAnswer, run, change, setWish, sharedNotice, retry, retryStop, unpublish, rotate }
 }
 
 export type Actions = ReturnType<typeof useEditorActions>
