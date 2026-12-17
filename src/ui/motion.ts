@@ -399,7 +399,10 @@ export function useListMotion(ref: RefObject<HTMLElement | null>, enabled = true
     const dur = durationToken('--dur-page', 280)
     const ease = easingToken('--ease-move', 'ease-out')
     // A glide starts where the element is seen at this moment: its old place, plus what is left
-    // of a glide that a second change interrupts (two changes a moment apart never jump).
+    // of a glide that a second change interrupts (two changes a moment apart never jump). That
+    // glide ends, and this one carries on at its speed (`startGlide`): one glide at a time is on
+    // an element, whichever hook began it (the page's end is moved by this list and by a notice
+    // that folds above it).
     const seenTop = el.getBoundingClientRect().top
     const from = new Map<HTMLElement, number>()
     // The window went with the change above it (`held`): what is before `seenFrom` is above the
@@ -409,7 +412,7 @@ export function useListMotion(ref: RefObject<HTMLElement | null>, enabled = true
       const midway = k.getBoundingClientRect().top - seenTop - now
       const start = Math.round((before - now + held + midway) * 100) / 100
       from.set(k, start)
-      k.animate([{ transform: `translateY(${start}px)` }, { transform: 'none' }], { duration: dur, easing: ease })
+      startGlide(k, start, dur, endGlide(k))
     }
     let entering = 0
     // A new child that has no entry of its own here (`enter: false`) is drawn in its place at
@@ -502,39 +505,66 @@ export function useShiftMotion(ref: RefObject<HTMLElement | null>, enabled = tru
 /** The glide each part is on, and how far off its place that one began: the next carries on from it. */
 const glides = new WeakMap<HTMLElement, { glide: Animation; from: number }>()
 
-/**
- * Glides `el` to its place from `by` pixels off it. `quick`: over the time a part takes to leave
- * (`--dur-exit`), for what moves into its place.
- *
- * A glide that is under way ends here, and this one carries on from where the part is, at the
- * speed it has: its curve begins as steep as the part is moving (a curve that began at rest
- * would hold the part for a moment in the middle of its way, each time a line comes or goes
- * under what it is gliding for). Only a part that has to turn back begins at rest. It takes at
- * least the time the first had left: left running under a quicker one, that one would show
- * again with what remained of it when the quick one was over.
- */
-export function glideFrom(el: HTMLElement, by: number, quick = false): void {
-  let duration = quick ? durationToken('--dur-exit', 160) : durationToken('--dur-page', 280)
-  let easing = easingToken('--ease-move', 'ease-out')
-  let from = by
+/** A glide that was under way when the next began: how far off its place the part was, how fast it was moving (px per ms, towards its place) and how long the glide had left. */
+interface Underway {
+  off: number
+  speed: number
+  left: number
+}
+
+/** Ends the glide `el` is on, if one is under way, and tells where it was (`Underway`). */
+function endGlide(el: HTMLElement): Underway | null {
   const before = glides.get(el)
-  if (before && before.glide.playState !== 'finished' && before.glide.playState !== 'idle') {
-    const { glide } = before
-    const at = Number(glide.currentTime ?? 0)
-    const timing = () => glide.effect?.getComputedTiming()
-    const done = () => Number(timing()?.progress ?? 1)
-    const here = done()
-    // How far it goes in the next millisecond.
-    glide.currentTime = at + 1
-    const speed = before.from * (done() - here)
-    duration = Math.max(duration, Number(timing()?.endTime ?? 0) - at)
-    glide.cancel()
-    from = Math.round((by + before.from * (1 - here)) * 100) / 100
-    // The curve's first slope, as a share of the new way per share of the new time.
-    const slope = Math.abs(from) > 0.5 ? Math.min((speed * duration) / from, 40) : 0
-    if (slope > 0) easing = slope > 10 / 3 ? `cubic-bezier(${(1 / slope).toFixed(3)},1,0,1)` : `cubic-bezier(.3,${(0.3 * slope).toFixed(3)},0,1)`
-  }
+  if (!before) return null
+  glides.delete(el)
+  const { glide, from } = before
+  if (glide.playState === 'finished' || glide.playState === 'idle') return null
+  const at = Number(glide.currentTime ?? 0)
+  const timing = () => glide.effect?.getComputedTiming()
+  const done = () => Number(timing()?.progress ?? 1)
+  const here = done()
+  // How far it goes in the next millisecond.
+  glide.currentTime = at + 1
+  const speed = from * (done() - here)
+  const left = Math.max(0, Number(timing()?.endTime ?? 0) - at)
+  glide.cancel()
+  return { off: from * (1 - here), speed, left }
+}
+
+/**
+ * Starts a glide of `el` to its place from `from` pixels off it, as the one the part is on.
+ * `under`: the glide it takes over from. The new one begins at the speed the part has: its
+ * curve begins as steep as the part is moving (a curve that began at rest would hold the part
+ * for a moment in the middle of its way, each time a line comes or goes under what it is
+ * gliding for). Only a part that has to turn back begins at rest. It takes at least the time
+ * the first had left: left running under a quicker one, that one would show again with what
+ * remained of it when the quick one was over.
+ */
+function startGlide(el: HTMLElement, from: number, ms: number, under: Underway | null): void {
+  const duration = Math.max(ms, under?.left ?? 0)
+  let easing = easingToken('--ease-move', 'ease-out')
+  // The curve's first slope, as a share of the new way per share of the new time.
+  const slope = under && Math.abs(from) > 0.5 ? Math.min((under.speed * duration) / from, 40) : 0
+  if (slope > 0) easing = slope > 10 / 3 ? `cubic-bezier(${(1 / slope).toFixed(3)},1,0,1)` : `cubic-bezier(.3,${(0.3 * slope).toFixed(3)},0,1)`
   const glide = el.animate([{ transform: `translateY(${from}px)` }, { transform: 'none' }], { duration, easing })
   // (A test's stand-in for `animate` may return nothing to keep.)
-  if (glide && typeof glide.cancel === 'function') glides.set(el, { glide, from })
+  if (!glide || typeof glide.cancel !== 'function') return
+  // A new animation begins with the next frame, and draws its first place there: the place the
+  // part had at the last frame, so it would stand still for one. One that carries on begins at
+  // the time the first was read at, and is a frame into its way when that frame is drawn. (A
+  // glide from rest keeps the browser's start, in step with a part that unfolds in the same commit.)
+  const now = under ? document.timeline?.currentTime : null
+  if (now !== null && now !== undefined) glide.startTime = now
+  glides.set(el, { glide, from })
+}
+
+/**
+ * Glides `el` to its place from `by` pixels off it. `quick`: over the time a part takes to leave
+ * (`--dur-exit`), for what moves into its place. A glide that is under way on it ends here,
+ * whichever hook began it (a list's own motion, a part's followers, a fold), and this one
+ * carries on from where the part is (`startGlide`).
+ */
+export function glideFrom(el: HTMLElement, by: number, quick = false): void {
+  const under = endGlide(el)
+  startGlide(el, Math.round((by + (under?.off ?? 0)) * 100) / 100, quick ? durationToken('--dur-exit', 160) : durationToken('--dur-page', 280), under)
 }

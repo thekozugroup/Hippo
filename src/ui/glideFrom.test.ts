@@ -12,15 +12,27 @@ function watched(el: HTMLElement, { done = 0, perMs = 0, left = 0 } = {}): Call[
     const call: Call = { from: String(frames[0]?.transform), easing: String(options.easing), duration: Number(options.duration), cancelled: false }
     calls.push(call)
     const glide = {
+      startTime: null as number | null,
       playState: 'running',
       currentTime: 100,
       effect: { getComputedTiming: () => ({ endTime: 100 + left, progress: done + (glide.currentTime - 100) * perMs }) },
       cancel: () => void (call.cancelled = true),
     }
+    started.push(glide)
     return glide as unknown as Animation
   }) as never
   return calls
 }
+/** The glides `watched` has handed out, in order. */
+const started: { startTime: number | null }[] = []
+
+beforeEach(() => {
+  started.length = 0
+  Object.defineProperty(document, 'timeline', { configurable: true, value: { currentTime: 5000 } })
+})
+afterEach(() => {
+  delete (document as { timeline?: unknown }).timeline
+})
 
 const MOVE = 'ease-out'
 
@@ -43,6 +55,10 @@ describe('glideFrom', () => {
     expect(calls[1]).toMatchObject({ from: 'translateY(26px)', duration: 280, cancelled: false })
     // 1.86px a millisecond is 20 times the 26px over the 280ms: a curve that begins that steep.
     expect(calls[1]?.easing).toBe('cubic-bezier(0.050,1,0,1)')
+    // The first began with the next frame, as any animation does. The second began at the time
+    // the first was read at: when the next frame is drawn it is a frame into its way, and the
+    // part has not stood still for one.
+    expect(started.map((g) => g.startTime)).toEqual([null, 5000])
   })
 
   it('begins less steep for a part that is moving slowly', () => {

@@ -445,8 +445,10 @@ const PUBLISH_BATCH = 4
  * events close to expiry (re-signed so the list does not lapse), and any of
  * its events that no relay has accepted yet. Items go before the meta event
  * so a giver who sees the new item order can find every item.
+ *
+ * `beforeFirst`: run once, before the first event leaves (never when there is nothing to send).
  */
-async function syncPublished(deps: CoreDeps, ctx: OwnerContext, list: SharedList, force: boolean): Promise<PublishedEventReport[]> {
+async function syncPublished(deps: CoreDeps, ctx: OwnerContext, list: SharedList, force: boolean, beforeFirst?: () => Promise<void>): Promise<PublishedEventReport[]> {
   const { topic, contentKey } = ctx
   const cached = new Map((await getCachedEvents(deps.db, topic)).map((r) => [r.d, r]))
   const items = (await deps.db.items.bulkGet(list.itemIds)).filter(
@@ -454,6 +456,12 @@ async function syncPublished(deps: CoreDeps, ctx: OwnerContext, list: SharedList
   )
   const now = deps.now()
   const out: PublishedEventReport[] = []
+  // (Wishes are sent several at a time: they share the one run.)
+  let begun: Promise<void> | undefined
+  const send = async (d: string, event: NostrEvent, kind: PublishedEventReport['kind']): Promise<PublishedEventReport> => {
+    if (beforeFirst) await (begun ??= beforeFirst())
+    return publishAndCache(deps, ctx, d, event, kind)
+  }
 
   const publishIfChanged = async (d: string, payload: ItemPayload | ListMetaPayload, kind: 'meta' | 'item'): Promise<PublishedEventReport | undefined> => {
     const prev = cached.get(d)
@@ -463,11 +471,11 @@ async function syncPublished(deps: CoreDeps, ctx: OwnerContext, list: SharedList
     if (isObject(prevPayload) && typeof prevPayload.updatedAt === 'number' && prevPayload.updatedAt > payload.updatedAt) return undefined
     const same = prev !== undefined && stableStringify(prevPayload) === stableStringify(payload)
     if (same && !force && !expiresSoon(prev.event, now)) {
-      return prev.pending ? publishAndCache(deps, ctx, d, prev.event, 'republish') : undefined
+      return prev.pending ? send(d, prev.event, 'republish') : undefined
     }
     const o = signOptions(deps, ctx, prev)
     const event = kind === 'meta' ? buildMetaEvent(payload as ListMetaPayload, contentKey, o) : buildItemEvent(payload as ItemPayload, contentKey, o)
-    return publishAndCache(deps, ctx, d, event, kind)
+    return send(d, event, kind)
   }
 
   // Wishes go out a few at a time (relays rate-limit bursts), so a long list does not wait on
@@ -585,10 +593,14 @@ export function syncList(deps: CoreDeps, listId: string, options: { force?: bool
     // `pendingOnly` ("Try again"): another send of this list may have ended while this one waited
     // its turn. With nothing left to send there is nothing to do, and no relay is asked again.
     if (options.pendingOnly && !list.syncPending && !list.linkPending) return report(listId, [])
-    if (!list.syncPending) await markSyncPending(deps, listId)
     const ctx = ownerContext(deps, list)
     const mark = await changeMark(deps.db, list)
-    const events = await syncPublished(deps, ctx, list, options.force ?? false)
+    // The list is marked as waiting before its first event leaves, so a send that is cut short
+    // (the app is closed) is taken up again. Not a send that finds nothing to send: a send of
+    // the same change that had waited its turn behind another one would mark a list that is
+    // with the servers as waiting for a moment, and the page would say for that moment that
+    // changes have not reached friends.
+    const events = await syncPublished(deps, ctx, list, options.force ?? false, list.syncPending ? undefined : () => markSyncPending(deps, listId))
     return finishSync(deps, listId, ctx.topic, mark, events)
   })
 }

@@ -38,11 +38,17 @@ describe('a link that goes out in parts', () => {
     expect(screen.getByText('Not shared yet')).toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: 'Link on its own' })).toBeNull()
     expect(screen.queryByText(/Some changes have not reached friends/)).toBeNull()
+    // "Try again" is the one thing to do: nothing to stop or replace is offered beside it.
+    expect(screen.getAllByRole('button', { name: /^Try again/ })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Stop sharing' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Make a new link' })).toBeNull()
 
     wishesHeld = false
     await retryPendingSync(core)
     await screen.findByRole('textbox', { name: 'Link on its own' })
     expect(screen.queryByText('Not shared yet')).toBeNull()
+    expect(await screen.findByRole('button', { name: 'Stop sharing' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Make a new link' })).toBeInTheDocument()
     await waitFor(() => expect(document.querySelector('[data-notify-quiet]')).toHaveTextContent('Shared. Copy the link and send it.'))
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(screen.queryByText(/Some changes have not reached friends/)).toBeNull()

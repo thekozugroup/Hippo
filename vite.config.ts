@@ -334,6 +334,8 @@ export default defineConfig(({ mode }) => {
       globals: true,
       setupFiles: ['./src/test-setup.ts'],
       include: ['src/**/*.test.{ts,tsx}'],
+      // (Room for the waits above; the default is 5 s.)
+      testTimeout: 20_000,
     },
   }
 })

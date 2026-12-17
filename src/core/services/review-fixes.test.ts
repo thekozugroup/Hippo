@@ -175,6 +175,31 @@ describe('owner sync tracking', () => {
     }
   })
 
+  it('a send that finds nothing to send never marks the list as waiting, and one with something to send does before it leaves', async () => {
+    const { owner, list, lamp } = await setup()
+    const marks: unknown[] = []
+    const note = (mods: object) => void ('syncPending' in mods && marks.push(mods.syncPending))
+    owner.db.sharedLists.hook('updating', note)
+    try {
+      // (A send of a change that waited its turn behind another one, which took the change.)
+      expect(await syncList(owner, list.id)).toEqual({ listId: list.id, ok: true, events: [] })
+      expect(marks).toEqual([])
+      // A wish that changed: the list is marked before the event is sent, and cleared after.
+      await updateItem(owner.db, lamp.id, { title: 'Desk lamp' })
+      await owner.db.sharedLists.update(list.id, { syncPending: undefined })
+      marks.length = 0
+      const publish = vi.spyOn(owner.transport, 'publish').mockImplementation(async (event) => {
+        expect((await getSharedList(owner.db, list.id))?.syncPending).toBe(true)
+        publish.mockRestore()
+        return owner.transport.publish(event)
+      })
+      expect((await syncList(owner, list.id)).ok).toBe(true)
+      expect(marks).toEqual([true, undefined])
+    } finally {
+      owner.db.sharedLists.hook('updating').unsubscribe(note)
+    }
+  })
+
   it('an item edit made offline reaches givers on the next retry, without opening the list', async () => {
     const { network, clock, owner, link, lamp, list } = await setup()
     owner.transport.offline = true

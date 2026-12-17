@@ -1116,16 +1116,35 @@ test('feel: a share that fails, a stop and "Share again" each show their parts i
   relay.setLatency(1500)
   try {
     await page.getByRole('button', { name: 'Stop sharing' }).click()
-    const pressed = Date.now()
+    // Watched in the page, frame by frame, from the press that confirms: a look from here some
+    // hundreds of milliseconds later would be past the servers' answer on a slow machine.
+    await page.evaluate(() => {
+      const seen = { pressed: null, again: null, busy: [] }
+      window.__stopSeen = seen
+      document.addEventListener('click', () => (seen.pressed ??= performance.now()), { capture: true, once: true })
+      const named = (b) => (b.querySelector('.label-swap__label:not([aria-hidden])') ?? b).textContent.trim()
+      const look = () => {
+        if (seen.again !== null) return
+        const buttons = [...document.querySelectorAll('button')]
+        if (seen.pressed !== null) {
+          // (The words that show: a busy button also holds the words it says after a long wait.)
+          for (const b of buttons) if (b.getAttribute('aria-busy') === 'true' && !seen.busy.includes(named(b))) seen.busy.push(named(b))
+          if (buttons.some((b) => named(b) === 'Share again')) seen.again = performance.now()
+        }
+        requestAnimationFrame(look)
+      }
+      requestAnimationFrame(look)
+    })
     await page.getByRole('dialog').getByRole('button', { name: 'Stop sharing' }).click()
-    await page.waitForTimeout(700)
-    // (The words that show: a busy button also holds the words it says after a long wait.)
-    const busy = () => page.locator('button[aria-busy="true"]').evaluateAll((all) => all.map((b) => (b.querySelector('.label-swap__label:not([aria-hidden])') ?? b).textContent.trim()))
-    assert.deepEqual(await busy(), ['Stop sharing'])
-    assert.equal(await page.getByRole('button', { name: 'Share again' }).count(), 0, '"Share again" is not offered before the stop is sent')
     await page.getByRole('button', { name: 'Share again' }).waitFor({ timeout: 30000 })
-    assert.ok(Date.now() - pressed >= 1400, `"Share again" comes with the servers' answer (${Date.now() - pressed} ms)`)
-    assert.equal(await page.locator('button[aria-busy="true"]').count(), 0)
+    await page.waitForFunction(() => window.__stopSeen.again !== null)
+    const seen = await page.evaluate(() => window.__stopSeen)
+    assert.deepEqual(seen.busy, ['Stop sharing'], 'the pressed button is busy in its place, and no other')
+    assert.ok(seen.again - seen.pressed >= 1400, `"Share again" is not offered before the stop is sent: it comes with the servers' answer (${Math.round(seen.again - seen.pressed)} ms)`)
+    // (The part that held "Stop sharing" folds away as it was, busy button and all, and cannot
+    // be used or read meanwhile: it is `inert`. Nothing that can be used is busy.)
+    const stillBusy = await page.locator('button[aria-busy="true"]').evaluateAll((all) => all.filter((b) => b.closest('[inert]') === null).map((b) => b.textContent.trim()))
+    assert.deepEqual(stillBusy, [], 'and nothing is busy any more')
   } finally {
     relay.setLatency(0)
   }
@@ -1828,6 +1847,33 @@ test('feel: the wishlist\'s part of a list\'s page folds away and comes back, an
   const glided = glideOf(frames.map((f) => f.details), before.details, frames.at(-1).details, frames)
   assert.ok(before.details - frames.at(-1).details > 100, `what follows has moved up for it (${before.details} to ${frames.at(-1).details})`)
   assert.ok(glided.glides, `and glided there (${glided.onTheWay} frames on the way, ${glided.outside}px outside its way, largest step ${glided.step.toFixed(1)}px beyond its glide)`)
+
+  // The same on a page that was opened again, which shows no result, with servers that answer
+  // late: the change puts no result line on the page when it is sent. (A line that came then,
+  // some hundreds of milliseconds after the fold, moved what follows back down the way it came.)
+  await onWishlist.evaluate((el) => el.click())
+  await page.locator('.list-editor__share > .unfold input[readonly]').waitFor({ timeout: 30000 })
+  await page.waitForTimeout(1200)
+  await page.reload()
+  await page.locator('.list-editor__share > .unfold input[readonly]').waitFor({ timeout: 30000 })
+  await page.waitForTimeout(800)
+  const readLines = () => ({ ...readPart(), lines: document.querySelectorAll('.list-editor__share > .app-banner, .list-editor__share > .app-note, .list-editor__share > [role="status"]:not(:empty)').length })
+  relay.setLatency(300)
+  try {
+    const rest = await page.evaluate(readPart)
+    const stopLate = await eachFrame(page, `(() => { const readPart = ${readPart}; return (${readLines})() })`)
+    await onWishlist.evaluate((el) => el.click())
+    await page.waitForTimeout(1600)
+    const late = await stopLate()
+    const end = late.at(-1).details
+    assert.ok(rest.details - end > 100, `opened again, what follows has moved up for it (${rest.details} to ${end})`)
+    const back = Math.max(0, ...late.map((f) => (f.details === null ? 0 : end - f.details)))
+    assert.ok(back <= 1, `and is never further up than where it ends: nothing comes a moment later to move it back down (${back.toFixed(1)}px)`)
+    const lines = Math.max(...late.map((f) => f.lines))
+    assert.equal(lines, 0, 'no result line comes for the switch')
+  } finally {
+    relay.setLatency(0)
+  }
   assertNoProblems(u.problems)
   await u.context.close()
 })

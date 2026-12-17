@@ -31,7 +31,7 @@ import { takeTransferFromLocation } from './lib/transfer-inbox.ts'
 import { useEffectiveRole, useHasSiteKey, useOwnerRefresh, useSiteRole } from './owner/site-owner.ts'
 import { siteFileFetcher } from './native/index.ts'
 import { appChoice, setAppChoice } from './owner/app-choice.ts'
-import { replacementExpected } from '../ui/focusExpected.ts'
+import { FocusKeeper } from './layout/FocusKeeper.tsx'
 
 // Setup's step order depends on where installing fits on this device; it is fixed for the page's life.
 // Inside the Android app Hippo is already an app: there is no install step.
@@ -181,54 +181,6 @@ function RouteFocus() {
       arrival.stop()
     }
   }, [location])
-  return null
-}
-
-/**
- * When the screen replaces the element that had focus without a route change (a loading state
- * becoming the content, a button that disappears once pressed), focus would fall to the page itself.
- * Then it goes to the screen's heading. Focus the person put somewhere (a field, a click on the page)
- * is never moved: this acts only when the focused element left the page and nothing else took focus.
- */
-function FocusKeeper() {
-  useEffect(() => {
-    let last: Element | null = null
-    const onIn = (e: FocusEvent) => {
-      last = e.target instanceof Element ? e.target : null
-    }
-    let frame = 0
-    let later = 0
-    const check = () => {
-      frame = 0
-      const active = document.activeElement
-      if (active && active !== document.body) return
-      if (!last || last.isConnected) return
-      if (document.querySelector('dialog[open]')) return
-      // The screen is about to put focus on what took the control's place: looked at again
-      // when it has had its time.
-      const wait = replacementExpected()
-      if (wait > 0) {
-        window.clearTimeout(later)
-        later = window.setTimeout(() => {
-          if (!frame) frame = window.requestAnimationFrame(check)
-        }, wait + 20)
-        return
-      }
-      last = null
-      document.querySelector<HTMLElement>('main h1, h1')?.focus({ preventScroll: true })
-    }
-    const observer = new MutationObserver(() => {
-      if (!frame) frame = window.requestAnimationFrame(check)
-    })
-    document.addEventListener('focusin', onIn, true)
-    observer.observe(document.body, { childList: true, subtree: true })
-    return () => {
-      document.removeEventListener('focusin', onIn, true)
-      observer.disconnect()
-      window.clearTimeout(later)
-      if (frame) window.cancelAnimationFrame(frame)
-    }
-  }, [])
   return null
 }
 

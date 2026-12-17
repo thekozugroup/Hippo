@@ -85,4 +85,14 @@ describe('a change whose send gave up waiting for the sync servers', () => {
     expect(ms).toBeGreaterThan(1400)
     expect(ms).toBeLessThan(3500)
   }, 15_000)
+  it('a try that has ended without getting through is not waited for, also where a server answered since the press', async () => {
+    const gate = await listPage()
+    gate.givesUp = true
+    // The try gives up as the send did, 300 ms on: no answer is on its way any more.
+    servers.retryMs = 300
+    servers.answeredAt = Date.now() + 60_000
+    const { ms } = await pressAndTime(/Not sent to friends yet\. Hippo keeps trying\./)
+    expect(ms).toBeGreaterThan(1400)
+    expect(ms).toBeLessThan(3500)
+  }, 15_000)
 })

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react'
 import { render } from '@testing-library/react'
 import { glideFollowers, useFollowMotion } from './followMotion.ts'
-import { heldBy, holdView, ownAnchoring, useListMotion, useShiftMotion, type ListMotionOptions } from './motion.ts'
+import { glideFrom, heldBy, holdView, ownAnchoring, useListMotion, useShiftMotion, type ListMotionOptions } from './motion.ts'
 
 /** jsdom has no layout: each element's place is what the test says it is. */
 const tops = new Map<string, number>()
@@ -310,6 +310,62 @@ function Part({ ready = true }: { ready?: boolean }) {
   useShiftMotion(part, ready)
   return <section id="part" ref={part} />
 }
+
+describe('one glide at a time on an element, whichever hook began it', () => {
+  /** Glides that run: each is `done` of its way and goes `perMs` of it in a millisecond. */
+  const running = (done: number, perMs: number, left: number) => {
+    const ended: string[] = []
+    const eased: string[] = []
+    const noted = Element.prototype.animate
+    Element.prototype.animate = function (this: Element, frames: Keyframe[], options: KeyframeAnimationOptions) {
+      noted.call(this, frames, options)
+      if ((frames[0] as { zIndex?: number }).zIndex === undefined) eased.push(`${this.id} ${String(options.easing)} ${Number(options.duration)}`)
+      const from = String((frames[0] as { transform?: string }).transform)
+      const glide = {
+        playState: 'running',
+        currentTime: 100,
+        effect: { getComputedTiming: () => ({ endTime: 100 + left, progress: done + (glide.currentTime - 100) * perMs }) },
+        cancel: () => void ended.push(`${this.id} ${from}`),
+      }
+      return glide as unknown as Animation
+    } as never
+    return { ended, eased }
+  }
+
+  it('a glide for a fold carries on from one the list began on the page\'s end', () => {
+    const { ended, eased } = running(0.5, 0.004, 180)
+    tops.set('a', 0).set('b', 100).set('after-list', 200).set('footer', 300)
+    const { rerender, container } = render(<Page cards={['a', 'b']} options={{ tail: true, enter: false }} />)
+    // A card got a line of 80px: the page's end set off from 80px higher.
+    tops.set('b', 180).set('after-list', 280).set('footer', 380)
+    rerender(<Page cards={['a', 'b']} options={{ tail: true, enter: false }} />)
+    moves.length = 0
+    // Half way there, a notice above the list folds away, quickly: 20px more to go up.
+    glideFrom(container.querySelector<HTMLElement>('#footer')!, 20, true)
+    // The list's glide is over, and the new one starts 40px short of the old place less the
+    // 20px: never from the 20px alone, with the 40px shown again when it ends.
+    expect(ended).toEqual(['footer translateY(-80px)'])
+    expect(moves).toEqual([{ id: 'footer', from: 'translateY(-20px)' }])
+    // It takes the 180ms the first had left, and begins at its speed (0.32px a millisecond).
+    expect(eased.at(-1)).toBe('footer cubic-bezier(.3,0.864,0,1) 180')
+  })
+
+  it('a second change of the list ends the glide of the first and carries on at its speed', () => {
+    const { ended, eased } = running(0.5, 0.004, 180)
+    tops.set('a', 0).set('b', 100)
+    const { rerender } = render(<Page cards={['a', 'b']} />)
+    tops.set('b', 180)
+    rerender(<Page cards={['a', 'b']} />)
+    // The card above grows by another 40px while the card below is still 40px short.
+    midway.set('b', -40)
+    tops.set('b', 220)
+    rerender(<Page cards={['a', 'b']} />)
+    expect(ended).toEqual(['b translateY(-80px)'])
+    expect(moves.at(-1)).toEqual({ id: 'b', from: 'translateY(-80px)' })
+    // 0.32px a millisecond over 280ms is 89.6px, 1.12 of the 80px to go.
+    expect(eased.at(-1)).toBe('b cubic-bezier(.3,0.336,0,1) 280')
+  })
+})
 
 describe('useListMotion with `tail`: the page does not get shorter under the reader', () => {
   // A window 800 high on a page whose length and scroll position the test sets. The browser's

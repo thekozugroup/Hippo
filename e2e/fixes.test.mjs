@@ -111,7 +111,8 @@ test('fixes: at 200% text size the main screens keep everything readable, with n
 })
 
 /** A list with three wishes and a link of its own, on its page. */
-async function ownListShared(page, baseUrl) {
+/** Three wishes and a list "Kites" of them, on its page. */
+async function ownListMade(page, baseUrl) {
   for (const title of ['Lamp', 'Socks', 'Mug']) await addItem(page, baseUrl, { title, price: '12' })
   await page.goto(baseUrl + '#/list/new')
   await page.getByRole('heading', { level: 1, name: 'New list' }).waitFor()
@@ -120,6 +121,10 @@ async function ownListShared(page, baseUrl) {
   for (const t of ['Lamp', 'Socks', 'Mug']) await page.getByRole('checkbox', { name: t }).check()
   await page.getByRole('button', { name: 'Create list' }).click()
   await page.waitForURL((url) => /^#\/list\/[0-9a-f]{32}$/.test(url.hash))
+}
+
+async function ownListShared(page, baseUrl) {
+  await ownListMade(page, baseUrl)
   await (await ownLinkButton(page)).click()
   await page.locator('.list-own input[readonly]').waitFor({ timeout: 20000 })
   await page.waitForTimeout(800)
@@ -237,6 +242,68 @@ test('fixes: a stop is said once, and a new link made during an outage is announ
   const own = page.getByRole('button', { name: 'Share on its own' })
   if ((await own.getAttribute('aria-expanded')) !== 'true') await own.click()
   await page.locator('.list-own').getByText('Sharing is stopped. People with the link see it is no longer shared.').waitFor({ timeout: 8000 })
+  assertNoProblems(u.problems)
+  await u.context.close()
+})
+
+test('fixes: a list shared for the first time during an outage and changed under its warning: each change is answered at once, and the link comes with no line about changes', async ({ browser, relay, baseUrl, state }) => {
+  const u = await newUser(browser, relay, 'fx-first', state)
+  const { page } = u
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(baseUrl)
+  await skipSetup(page)
+  await ownListMade(page, baseUrl)
+  const toast = (words) => page.locator('.toast:not(.is-leaving) .toast__message').filter({ hasText: words })
+  // Whether the line about changes that wait is drawn, frame by frame.
+  await page.evaluate(() => {
+    window.__lineFrames = 0
+    const look = () => {
+      for (const el of document.querySelectorAll('[data-waiting-line]')) if (el.getClientRects().length > 0) window.__lineFrames++
+      requestAnimationFrame(look)
+    }
+    look()
+  })
+  const share = await ownLinkButton(page)
+  relay.pause()
+  try {
+    await share.click()
+    await page.locator('.list-own').getByText('Not shared yet', { exact: true }).waitFor({ timeout: 20000 })
+    await page.waitForTimeout(400)
+    // The page says that the list is not with the servers, and a try is under way in the
+    // background. A change is answered now, and not when its own send has given up too (that
+    // send waits its turn behind the try: it took seven to eight seconds).
+    for (const [name, words] of [
+      [/Show prices/, 'Prices are hidden. Not sent to friends yet. Hippo keeps trying.'],
+      [/Show notes/, 'Notes are hidden. Not sent to friends yet. Hippo keeps trying.'],
+    ]) {
+      const pressed = Date.now()
+      await page.getByRole('switch', { name }).click()
+      await toast(words).waitFor({ timeout: 3000 })
+      assert.ok(Date.now() - pressed < 2500, `the change is answered at once (${Date.now() - pressed} ms)`)
+    }
+    await page.waitForTimeout(2500)
+  } finally {
+    relay.resume()
+  }
+  // The link comes when all of the list is out, and is revealed once: no line about changes
+  // that wait shows under it for a moment (a send that found nothing left to send marked the
+  // list as waiting when it began).
+  const box = page.locator('.list-own input[readonly]')
+  await box.waitFor({ timeout: 30000 })
+  await page.waitForTimeout(2000)
+  assert.equal(await page.evaluate(() => window.__lineFrames), 0, 'the line about changes that wait was drawn in no frame')
+  assert.equal(await toast('Not sent').count(), 0, 'no toast still says "not sent"')
+  // A friend who opens the link sees the list as it was changed.
+  const link = await box.inputValue()
+  const g = await newUser(browser, relay, 'fx-first-g', state)
+  await g.page.goto(baseUrl)
+  await skipSetup(g.page)
+  await g.page.goto(link)
+  await g.page.locator('.giver-items > article').first().waitFor({ timeout: 20000 })
+  await g.page.waitForTimeout(800)
+  assert.deepEqual(await g.page.locator('.giver-items > article h3').allTextContents(), ['Lamp', 'Socks', 'Mug'])
+  assert.equal(await g.page.getByText('12', { exact: false }).count(), 0, 'no price shows')
+  await g.context.close()
   assertNoProblems(u.problems)
   await u.context.close()
 })

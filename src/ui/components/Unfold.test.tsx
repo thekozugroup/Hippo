@@ -3,6 +3,8 @@ import { Unfold } from './Unfold.tsx'
 
 /** jsdom has no layout: what follows the part is 92px further down while the part takes room. */
 const ROOM = 92
+/** The room a part with id `led` takes (a test may change it, as a new text size would). */
+let ledRoom = ROOM
 const moves: { id: string; from: string; ms: number }[] = []
 let reduced = false
 
@@ -10,6 +12,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   moves.length = 0
   reduced = false
+  ledRoom = ROOM
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
     return this.hidden ? 0 : 100
   })
@@ -17,6 +20,8 @@ beforeEach(() => {
     const part = document.querySelector<HTMLElement>('.unfold')
     const takesRoom = part !== null && !part.hidden && part.style.display !== 'none' && part.style.marginBlockEnd === ''
     const base = this.id === 'more' ? 300 : this.id === 'save' ? 400 : 0
+    if (this.id === 'led') return 200
+    if (this.id === 'after-led') return 200 + (takesRoom ? ledRoom : 0)
     return this.id === 'more' || this.id === 'save' ? base + (takesRoom ? ROOM : 0) : 0
   })
   Element.prototype.animate = function (this: Element, frames: Keyframe[], timing: KeyframeAnimationOptions) {
@@ -137,6 +142,56 @@ describe('Unfold', () => {
       </div>,
     )
     expect(part).toHaveTextContent('Another link')
+  })
+
+  describe('a part whose followers another part moves (`follow` false)', () => {
+    const page = (on: boolean) => (
+      <div className="sheet">
+        <Unfold open={on} follow={false} id="led">
+          <p>Link to this list</p>
+        </Unfold>
+        <div id="after-led" />
+      </div>
+    )
+
+    it('is out of the flow by its room with the commit that closes it, and starts no glide itself', () => {
+      const { container, rerender } = render(page(true))
+      const part = container.querySelector<HTMLElement>('#led')!
+      rerender(page(false))
+      expect(part).toHaveClass('is-leaving', 'unfold--led')
+      expect(part.style.marginBlockEnd).toBe(`${-ROOM}px`)
+      expect(moves).toEqual([])
+    })
+
+    it('closes by the room it has now, where its size changed with no render (a new text size, a phone turned)', () => {
+      const watched: { el: Element; changed: () => void }[] = []
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          private readonly changed: () => void
+          constructor(changed: () => void) {
+            this.changed = changed
+          }
+          observe(el: Element) {
+            watched.push({ el, changed: this.changed })
+          }
+          disconnect() {
+            watched.length = 0
+          }
+        },
+      )
+      const { container, rerender } = render(page(true))
+      const part = container.querySelector<HTMLElement>('#led')!
+      expect(watched.map((w) => w.el)).toEqual([part])
+      // The text is twice the size: the part takes 148px now, and nothing rendered.
+      ledRoom = 148
+      watched[0]!.changed()
+      rerender(page(false))
+      expect(part.style.marginBlockEnd).toBe('-148px')
+      // Closed, it is watched no more.
+      expect(watched).toEqual([])
+      vi.unstubAllGlobals()
+    })
   })
 
   it('goes all the same where the end of its animation is not reported', () => {

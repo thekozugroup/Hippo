@@ -81,11 +81,16 @@ function ProfileSection() {
     try {
       await setOwnerName(core.db, shown || undefined)
       setText(null)
-      notify(shown ? `Saved. Friends see \u201c${possessive(shown)} list\u201d.` : 'Name removed.')
+      const said = shown ? `Saved. Friends see \u201c${possessive(shown)} list\u201d.` : 'Name removed.'
+      notify(said)
+      // Not sent: the toast that says so says the action's words again (it takes the place of
+      // the first, which could not be read in that time). Not "Friends see…" beside "not sent":
+      // the name is saved, and friends see it once it is sent.
       resyncLists(
         core,
         (lists ?? []).filter((l) => l.status === 'published').map((l) => l.id),
         notify,
+        shown ? 'Name saved.' : 'Name removed.',
       )
     } catch {
       setError('Could not save your name. Please try again.')

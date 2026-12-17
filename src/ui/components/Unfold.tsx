@@ -84,6 +84,19 @@ export function Unfold({ open, follow = true, className, children, ref: outer, .
   useLayoutEffect(() => {
     if (!follow && open && ref.current) room.current = roomAmong(ref.current)
   })
+  // Its size can change with no render of it: a new text size, a phone turned, "Details" opened
+  // in a result it holds, a line that a part inside it shows by itself. The room is read again
+  // then, or the part would close by a room it no longer has, and what follows would stop short
+  // of its place (or pass it) and be put there in one frame when the fold is over.
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (follow || !open || !el || typeof ResizeObserver !== 'function') return
+    const observer = new ResizeObserver(() => {
+      room.current = roomAmong(el)
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [follow, open])
   useInsertionEffect(() => {
     const el = ref.current
     if (!el || follow || !leaving) return
