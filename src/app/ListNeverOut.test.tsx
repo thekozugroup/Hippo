@@ -85,12 +85,37 @@ describe('a share that no sync server has yet', () => {
     }
     window.location.hash = `#/list/${list.id}`
     render(<App core={core} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete list' }))
-    const sheet = await screen.findByRole('dialog', { name: 'Delete this list?' })
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Delete list' }))
-    await waitFor(() => expect(window.location.hash).toBe('#/lists'))
-    expect(answered).toBe(0)
-    expect(await core.db.sharedLists.get(list.id)).toBeUndefined()
+    // Everything said from the press on, and whether a wait for the link's cut-off is begun.
+    const said: string[] = []
+    const watch = new MutationObserver(() => {
+      const words = document.querySelector('.toast:not(.is-leaving) .toast__message')?.textContent
+      if (words && said[said.length - 1] !== words) said.push(words)
+    })
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true })
+    const realSet = window.setTimeout
+    let waits = 0
+    window.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms === 12000) waits += 1
+      return realSet(fn, ms, ...rest)
+    }) as typeof window.setTimeout
+    try {
+      fireEvent.click(await screen.findByRole('button', { name: 'Delete list' }))
+      const sheet = await screen.findByRole('dialog', { name: 'Delete this list?' })
+      // Nobody has this list's link: the sheet does not speak of one.
+      await waitFor(() => expect(sheet).toHaveTextContent('The list is deleted. Its wishes stay in your wishlist.'))
+      fireEvent.click(within(sheet).getByRole('button', { name: 'Delete list' }))
+      await waitFor(() => expect(window.location.hash).toBe('#/lists'))
+      expect(answered).toBe(0)
+      expect(await core.db.sharedLists.get(list.id)).toBeUndefined()
+      // And neither does what is said after it: one toast, with no word about a link, and no
+      // wait after which one would be said.
+      await new Promise((resolve) => realSet(resolve, 300))
+      expect(said).toEqual(['Deleted Kites. Wishes stay in your wishlist.'])
+      expect(waits).toBe(0)
+    } finally {
+      window.setTimeout = realSet
+      watch.disconnect()
+    }
   })
 
   it('deleting a list whose link is out leaves the page at once too, and says when the link is not stopped yet', async () => {
@@ -125,22 +150,22 @@ describe('a share that no sync server has yet', () => {
     await waitFor(async () => expect(await core.db.sharedLists.get(list.id)).toBeUndefined())
     await new Promise((resolve) => setTimeout(resolve, 60))
     open()
-    await waitFor(() => expect(toast()).toBe('Deleted Kites. Its link stops working once Hippo reaches the sync servers.'))
+    await waitFor(() => expect(toast()).toBe('Deleted Kites. Its link has not stopped yet. Hippo keeps trying.'))
     watch.disconnect()
     expect(notFound).toBe(false)
   })
 
-  it('a deleted list whose cut-off gets no answer is said to be not stopped yet after five seconds, once; a late answer that it has stopped is said then; an answer in time says nothing more', async () => {
+  it('a deleted list whose cut-off gets no answer is said to be not stopped yet after twelve seconds, once; a late answer that it has stopped is said then; an answer in time says nothing more', async () => {
     const { core, transport } = device()
     const item = await createItem(core.db, { title: 'Kite' })
     const toast = () => document.querySelector('.toast:not(.is-leaving) .toast__message')?.textContent
     const toasts = () => document.querySelectorAll('.toast').length
-    // The five second wait is taken from the clock here, and run by hand.
+    // The twelve second wait is taken from the clock here, and run by hand.
     const realSet = window.setTimeout
     const realClear = window.clearTimeout
     const waits: { run: () => void; id: number; cleared: boolean }[] = []
     window.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
-      if (ms !== 5000) return realSet(fn, ms, ...rest)
+      if (ms !== 12000) return realSet(fn, ms, ...rest)
       const wait = { run: fn, id: -1 - waits.length, cleared: false }
       waits.push(wait)
       return wait.id
@@ -167,10 +192,10 @@ describe('a share that no sync server has yet', () => {
         await waitFor(() => expect(waits.filter((w) => !w.cleared)).toHaveLength(1))
         return { open, view, wait: waits.filter((w) => !w.cleared)[0]!, restore: () => (transport.publish = real) }
       }
-      // No answer in five seconds: it is said. The answer that then comes, a refusal, is not said again.
+      // No answer in twelve seconds: it is said. The answer that then comes, a refusal, is not said again.
       const silent = await deleteNow('Kites')
       silent.wait.run()
-      await waitFor(() => expect(toast()).toBe('Deleted Kites. Its link stops working once Hippo reaches the sync servers.'))
+      await waitFor(() => expect(toast()).toBe('Deleted Kites. Its link has not stopped yet. Hippo keeps trying.'))
       // (The same words said again would be a new node in the toast.)
       const node = document.querySelector('.toast:not(.is-leaving) .toast__message')
       silent.open(false)
@@ -179,10 +204,10 @@ describe('a share that no sync server has yet', () => {
       expect(document.querySelector('.toast:not(.is-leaving) .toast__message')).toBe(node)
       silent.restore()
       silent.view.unmount()
-      // No answer in five seconds, and then the servers take the cut-off: that is said in its place.
+      // No answer in twelve seconds, and then the servers take the cut-off: that is said in its place.
       const slow = await deleteNow('Planes')
       slow.wait.run()
-      await waitFor(() => expect(toast()).toBe('Deleted Planes. Its link stops working once Hippo reaches the sync servers.'))
+      await waitFor(() => expect(toast()).toBe('Deleted Planes. Its link has not stopped yet. Hippo keeps trying.'))
       slow.open(true)
       await waitFor(() => expect(toast()).toBe('Deleted Planes. Its link no longer works.'))
       expect(document.querySelectorAll('.toast:not(.is-leaving)')).toHaveLength(1)
@@ -228,7 +253,7 @@ describe('a share that no sync server has yet', () => {
     await waitFor(async () => expect(await core.db.sharedLists.get(list.id)).toBeUndefined())
     await new Promise((resolve) => setTimeout(resolve, 150))
     watch.disconnect()
-    expect(said).toEqual(['Deleted Kites. Its link stops working once Hippo reaches the sync servers.'])
+    expect(said).toEqual(['Deleted Kites. Its link has not stopped yet. Hippo keeps trying.'])
   })
 
   it('the page shows the deleted list, not "Not found", for as long as it takes to leave', async () => {
@@ -246,7 +271,8 @@ describe('a share that no sync server has yet', () => {
         setTimeout(() => {
           update()
           resolve()
-        }, 250),
+          // (Long against the look below at 150 ms: a loaded machine is late by more than 100 ms.)
+        }, 800),
       )
       return { finished: done, ready: done, updateCallbackDone: done, skipTransition: () => undefined }
     }

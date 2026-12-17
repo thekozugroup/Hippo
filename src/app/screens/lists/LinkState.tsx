@@ -321,9 +321,9 @@ export function LinkState({
         <Button key="start" variant="primary" fullWidth icon={<Send />} loading={send === 'publish'} onClick={onShare} data-share-start="">
           <BusyLabel busy={send === 'publish'}>{status === 'draft' ? shareLabel : 'Share again'}</BusyLabel>
         </Button>
-        <Unfold key="result" open={saidShown} follow={false}>
+        <ResultPart key="result" open={saidShown} stays={stays}>
           {said}
-        </Unfold>
+        </ResultPart>
       </>
     )
   }
@@ -367,8 +367,6 @@ export function LinkState({
           {said}
         </Unfold>
       </LinkBoxPart>
-      {/* "Sharing stopped." of a list that is shared again, folding away under the box (held while it leaves, like the note). */}
-      <Unfold key="result" open={false} follow={false} />
       {/* It comes and goes by itself: revealed, and folded away again, while what follows glides
           for it (this part's stage, above). */}
       <Unfold key="waiting" open={waitingShown} follow={false}>
@@ -399,6 +397,38 @@ function LinkBoxPart({ className, stays, children }: { className: string; stays:
     <div ref={el} className={className}>
       {children}
     </div>
+  )
+}
+
+/**
+ * The result under the share button ("Sharing stopped."). When the list is shared again while
+ * the page is looked at, the link's box (or the warning) comes where the button was, in one
+ * commit, and the result's place is taken. It is not folded away under what came: there it
+ * would be drawn where the next part of the page ("Show prices") arrives. A copy of it stays
+ * where it was seen and fades first, and what takes its place comes in after it (`leaveGhost`),
+ * as the link's box does when sharing stops. Not when the page or the link's part goes (`stays`).
+ */
+function ResultPart({ open, stays, children }: { open: boolean; stays: () => boolean; children: ReactNode }) {
+  const el = useRef<HTMLDivElement>(null)
+  // How far under the top of the link's part it is, as of the last render: the button above
+  // it is taken out in the same commit, before this part is asked where it is.
+  const under = useRef(0)
+  useLayoutEffect(() => {
+    const part = el.current
+    const among = part?.parentElement
+    if (part && among) under.current = part.getBoundingClientRect().top - among.getBoundingClientRect().top
+  })
+  useLayoutEffect(() => {
+    const part = el.current
+    return () => {
+      const among = part?.parentElement
+      if (part && among && !part.hidden && !part.inert && stays()) leaveGhost(part, { top: among.getBoundingClientRect().top + under.current })
+    }
+  }, [stays])
+  return (
+    <Unfold ref={el} open={open} follow={false}>
+      {children}
+    </Unfold>
   )
 }
 

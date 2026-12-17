@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { act, render } from '@testing-library/react'
-import { expectReplacement, replacementExpected } from '../../../ui/focusExpected.ts'
+import { expectReplacement, focusPutOnPage, replacementExpected } from '../../../ui/focusExpected.ts'
+import { FocusKeeper } from '../../layout/FocusKeeper.tsx'
 import { useFocusAfterShare } from './useFocusAfterShare.ts'
 
 type State = 'draft' | 'sending' | 'shared-sending' | 'waiting' | 'shared'
@@ -48,6 +49,7 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 afterEach(() => {
   expectReplacement(0)
+  focusPutOnPage(false)
 })
 
 /** The link's own part of the page, which shows the link a moment after the list is shared, by itself. */
@@ -161,6 +163,64 @@ describe('useFocusAfterShare', () => {
     rerender(<Link state="shared" />)
     await frames()
     expect(focused()).toBe('name')
+  })
+
+  it('leaves focus that the person put on the page while the share was still being sent, however the share ends', async () => {
+    for (const end of ['shared', 'waiting', 'shared-sending'] as const) {
+      const { rerender, container, unmount } = render(
+        <>
+          <FocusKeeper />
+          <Link state="draft" />
+        </>,
+      )
+      const share = container.querySelector<HTMLElement>('#share')!
+      share.focus()
+      rerender(
+        <>
+          <FocusKeeper />
+          <Link state="sending" />
+        </>,
+      )
+      // A click on the page's text: focus leaves the busy button, which is still there.
+      share.blur()
+      await wait(20)
+      rerender(
+        <>
+          <FocusKeeper />
+          <Link state={end} />
+        </>,
+      )
+      expect(focused()).toBe('BODY')
+      await frames()
+      expect(focused()).toBe('BODY')
+      unmount()
+    }
+  })
+
+  it('and takes it as before where the person pressed nothing meanwhile, with the app\'s shell on the page', async () => {
+    const { rerender, container } = render(
+      <>
+        <FocusKeeper />
+        <Link state="draft" />
+      </>,
+    )
+    container.querySelector<HTMLElement>('#share')!.focus()
+    rerender(
+      <>
+        <FocusKeeper />
+        <Link state="sending" />
+      </>,
+    )
+    await wait(20)
+    rerender(
+      <>
+        <FocusKeeper />
+        <Link state="shared" />
+      </>,
+    )
+    expect(focused()).toBe('copy')
+    await frames()
+    expect(focused()).toBe('copy')
   })
 
   it('is over once the control has focus: focus the person then puts on the page is not taken back, by a later render or by the link coming', async () => {

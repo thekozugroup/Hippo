@@ -32,7 +32,7 @@ export function Switch({ label, description, id, className, ...rest }: SwitchPro
         ) : null}
       </span>
       <input {...rest} id={fid} type="checkbox" role="switch" className="switch__input" aria-labelledby={`${fid}-label`} aria-describedby={describedBy} />
-      <span className="switch__track" aria-hidden="true">
+      <span className="switch__track" aria-hidden="true" data-press-target="">
         <span className="switch__thumb" />
       </span>
     </label>

@@ -18,7 +18,7 @@ export function Checkbox({ label, id, className, ...rest }: CheckboxProps) {
   return (
     <label className={cx('checkbox', className)} htmlFor={fid}>
       <input {...rest} id={fid} type="checkbox" className="checkbox__input" />
-      <span className="checkbox__box" aria-hidden="true">
+      <span className="checkbox__box" aria-hidden="true" data-press-target="">
         <Check strokeWidth={2.5} />
       </span>
       <span className="checkbox__label">{label}</span>

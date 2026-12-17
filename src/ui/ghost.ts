@@ -13,6 +13,8 @@ const SPARE_MS = 100
 /**
  * Call while `el` is still in the page and laid out as it was seen (the cleanup of a layout
  * effect of the component that owns it: React ends those before it takes the element out).
+ * Where a part before it among its siblings is taken out in the same commit, it has moved up by
+ * then: `at` is where its top was seen, in the window.
  *
  * The copy is fixed to the window where the part was, so it stays there whatever the page does
  * next (what follows gliding up, the window going with a change above it). It cannot be used or
@@ -23,9 +25,10 @@ const SPARE_MS = 100
  * the window with the commit), the copy is drawn only from there on. Nothing is left, and nothing
  * is held back, where motion is off.
  */
-export function leaveGhost(el: HTMLElement): void {
+export function leaveGhost(el: HTMLElement, at?: { top: number }): void {
   if (motionOff()) return
-  const seen = el.getBoundingClientRect()
+  const now = el.getBoundingClientRect()
+  const seen = at === undefined ? now : new DOMRect(now.left, at.top, now.width, now.height)
   if (seen.width <= 0 || seen.height <= 0 || seen.bottom <= 0 || seen.top >= window.innerHeight) return
   const ghost = el.cloneNode(true)
   if (!(ghost instanceof HTMLElement)) return

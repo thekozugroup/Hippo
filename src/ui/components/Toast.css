@@ -25,7 +25,8 @@ html[data-fab] .toast-region:not(.toast-region--inline) {
 }
 
 .toast-region--inline {
-  position: static;
+  /* (Not fixed: in the flow. A leaving copy is still laid over its place.) */
+  position: relative;
   padding: 0;
   justify-content: flex-start;
   min-height: var(--h-md);
@@ -50,6 +51,46 @@ html[data-fab] .toast-region:not(.toast-region--inline) {
   font-weight: 500;
   pointer-events: auto;
   animation: toast-in var(--dur) var(--ease-sheet);
+}
+
+/* A toast that was showing when the next one came (Toast.tsx): where it was, leaving, while the
+   next one comes in at its place. Laid out as the region lays out its toast. */
+.toast-gone {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  display: flex;
+  justify-content: center;
+  padding-inline: var(--sp-4);
+  pointer-events: none;
+}
+/* The toast that shows is drawn over one that leaves: where the two are in the same place the
+   dark surface is whole throughout, and the old words are covered as the new ones come in. */
+.toast-region > .toast {
+  position: relative;
+  z-index: 1;
+}
+/* In the same place as the next one: it stays whole under it until that one has nearly come
+   in, so the page never shows through the two, and only then fades (what is seen of that is
+   the part of a taller toast that the next one does not cover). */
+.toast-gone--stays > .toast.is-leaving {
+  animation-name: toast-fade;
+  animation-delay: calc(var(--dur) * 0.6);
+}
+/* Its words go first and fast, so the old words and the new ones are not read through each
+   other; the surface they were on is what stays. */
+.toast-gone--stays .toast__message,
+.toast-gone--stays .toast__close {
+  animation: toast-fade var(--dur-press) var(--ease) forwards;
+}
+@keyframes toast-fade {
+  to {
+    opacity: 0;
+  }
+}
+.toast-region--inline > .toast-gone {
+  padding: 0;
+  justify-content: flex-start;
 }
 
 /* Leaves the way it came: sinks a little and fades. */
@@ -77,10 +118,12 @@ html[data-fab] .toast-region:not(.toast-region--inline) {
   height: 20px;
 }
 
+/* (It rises by no more than the room it keeps to a pressed row, `CLEAR_PX` in Toast.tsx: a toast
+   that is put right above a row is not over the row in the first frames of its entrance.) */
 @keyframes toast-in {
   from {
     opacity: 0;
-    transform: translateY(12px);
+    transform: translateY(8px);
   }
 }
 @keyframes toast-out {

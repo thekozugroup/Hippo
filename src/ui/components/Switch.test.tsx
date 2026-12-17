@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Checkbox } from './Checkbox.tsx'
 import { Switch } from './Switch.tsx'
 
 function Controlled() {
@@ -9,6 +10,19 @@ function Controlled() {
 }
 
 describe('Switch', () => {
+  it('marks the part of its row that is pressed, as a checkbox does: a toast keeps clear of it where the row is too tall to clear', () => {
+    const { container } = render(
+      <>
+        <Switch label="Show prices" description="Givers see costs" />
+        <Checkbox label="Keep me signed in" />
+      </>,
+    )
+    const parts = Array.from(container.querySelectorAll('[data-press-target]'))
+    expect(parts.map((p) => p.className)).toEqual(['switch__track', 'checkbox__box'])
+    // (Each is in the label that is the control, which is what a press is traced to.)
+    for (const p of parts) expect(p.closest('label')).not.toBeNull()
+  })
+
   it('exposes role=switch with its label as the name', () => {
     render(<Switch label="Show prices" description="Givers see costs" />)
     expect(screen.getByRole('switch', { name: /Show prices/ })).not.toBeChecked()

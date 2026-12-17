@@ -1,15 +1,19 @@
 // A control that was pressed goes away with what it did (a share button once the list is shared,
 // "Stop sharing" once sharing is stopped), and focus would fall to the page. The rule for where
 // it goes is here once, for every screen that replaces a pressed control.
-import { expectReplacement } from './focusExpected.ts'
+import { expectReplacement, focusIsPutOnPage } from './focusExpected.ts'
 import { lastInput } from './lastInput.ts'
 
 /**
- * Whether focus is on nothing: on the page itself, or on a control in a part that is leaving
- * (`inert`: the browser takes focus from it when it next draws, so it is as good as gone).
+ * Whether focus is on nothing: on the page itself because what had it left, or on a control in
+ * a part that is leaving (`inert`: the browser takes focus from it when it next draws, so it is
+ * as good as gone). Focus the person put on the page (a click on its text, while the control
+ * that had focus was still there) is not on nothing: it is theirs, however long a send that
+ * was under way then takes.
  */
 export function focusOnNothing(): boolean {
   const active = document.activeElement
+  if (focusIsPutOnPage()) return false
   return !active || active === document.body || active.closest('[inert]') !== null
 }
 

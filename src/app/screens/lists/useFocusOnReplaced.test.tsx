@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { act, render } from '@testing-library/react'
-import { expectReplacement, replacementExpected } from '../../../ui/focusExpected.ts'
+import { expectReplacement, focusPutOnPage, replacementExpected } from '../../../ui/focusExpected.ts'
+import { FocusKeeper } from '../../layout/FocusKeeper.tsx'
 import { useFocusOnReplaced } from './useFocusOnReplaced.ts'
 
 function Link({ stopped, sheet = false }: { stopped: boolean; sheet?: boolean }) {
@@ -32,6 +33,7 @@ const focused = () => document.activeElement?.id || document.activeElement?.tagN
 
 afterEach(() => {
   expectReplacement(0)
+  focusPutOnPage(false)
 })
 
 /** The page as it is: the pressed button is outside the link's part, and busy until its send is over. */
@@ -216,6 +218,50 @@ describe('useFocusOnReplaced', () => {
     expect(focused()).toBe('name')
     await wait(100)
     expect(focused()).toBe('name')
+  })
+
+  it('leaves focus that the person put on the page while the stop was still being sent', async () => {
+    const { rerender, container } = render(
+      <>
+        <FocusKeeper />
+        <Link stopped={false} />
+      </>,
+    )
+    const stop = container.querySelector<HTMLElement>('#stop')!
+    stop.focus()
+    // A click on the page's text while the button is busy: focus leaves it, and it is still there.
+    stop.blur()
+    await wait(20)
+    rerender(
+      <>
+        <FocusKeeper />
+        <Link stopped />
+      </>,
+    )
+    expect(focused()).toBe('BODY')
+    await wait(150)
+    expect(focused()).toBe('BODY')
+    // The heading was not given it either.
+    await wait(1100)
+    expect(focused()).toBe('BODY')
+  })
+
+  it('and takes it as before where the person pressed nothing meanwhile, with the app\'s shell on the page', async () => {
+    const { rerender, container } = render(
+      <>
+        <FocusKeeper />
+        <Link stopped={false} />
+      </>,
+    )
+    container.querySelector<HTMLElement>('#stop')!.focus()
+    await wait(20)
+    rerender(
+      <>
+        <FocusKeeper />
+        <Link stopped />
+      </>,
+    )
+    expect(focused()).toBe('again')
   })
 
   it('waits for the sheet that asked first to close, and takes focus from the page then', async () => {

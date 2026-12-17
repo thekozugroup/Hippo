@@ -58,9 +58,17 @@ describe('NotifyProvider', () => {
       act(() => vi.advanceTimersByTime(6000))
       expect(screen.getByRole('status')).toHaveTextContent('Prices are hidden.')
       expect(document.querySelector('.toast.is-leaving')).toBeNull()
-      // Other words give no pulse: the toast's text changing is seen.
+      // Other words give no pulse. They are not put into the toast in one frame either: the
+      // old words leave in a copy that cannot be read, and the toast comes in over it (in the
+      // same place: opacity only).
       act(() => notify('Link copied.'))
-      expect(animate).toHaveBeenCalledTimes(1)
+      expect(animate).toHaveBeenCalledTimes(2)
+      expect((animate.mock.calls[1] as unknown as [Keyframe[]])[0]).toEqual([{ opacity: 0 }, { opacity: 1 }])
+      expect(document.querySelector('.toast-gone')?.textContent).toBe('Prices are hidden.')
+      expect(document.querySelector('.toast-gone')?.getAttribute('aria-hidden')).toBe('true')
+      expect(words()?.textContent).toBe('Link copied.')
+      act(() => vi.advanceTimersByTime(500))
+      expect(document.querySelector('.toast-gone')).toBeNull()
       // While the toast leaves, its words stay the node they were: nothing new is put there.
       const last = words()
       act(() => vi.advanceTimersByTime(8000))
@@ -92,8 +100,12 @@ describe('NotifyProvider', () => {
       // The words (the new node), not the pill; opacity only.
       expect(animate.mock.contexts[0]).toBe(screen.getByRole('status').querySelector('.toast__message'))
       expect(animate.mock.calls[0]?.[0].every((frame) => Object.keys(frame).join() === 'opacity')).toBe(true)
+      // Other words: the same, and no copy of the old ones is kept.
       act(() => notify('Link copied.'))
-      expect(animate).toHaveBeenCalledTimes(1)
+      expect(animate).toHaveBeenCalledTimes(2)
+      expect(animate.mock.contexts[1]).toBe(screen.getByRole('status').querySelector('.toast__message'))
+      expect(animate.mock.calls[1]?.[0].every((frame) => Object.keys(frame).join() === 'opacity')).toBe(true)
+      expect(document.querySelector('.toast-gone')).toBeNull()
     } finally {
       vi.unstubAllGlobals()
       if (had) Object.defineProperty(Element.prototype, 'animate', had)

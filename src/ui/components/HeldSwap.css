@@ -27,8 +27,9 @@
   }
 }
 
+/* (From nothing, or from the strength it had fallen to: a part that comes back while it leaves.) */
 @keyframes held-swap-in {
   from {
-    opacity: 0;
+    opacity: var(--held-in-from, 0);
   }
 }

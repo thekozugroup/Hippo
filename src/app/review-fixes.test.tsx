@@ -77,6 +77,10 @@ describe('editing list details in two places', () => {
     await updateSharedList(core, list.id, { message: 'Thank you so much' })
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Message to friends (optional)' })).toHaveValue('Thank you so much'))
     const name = screen.getByRole('textbox', { name: 'List name' })
+    // The example is a line under the field, which wraps at any text size: not a placeholder,
+    // which is cut off where it does not fit and is gone once something is typed.
+    expect(name).not.toHaveAttribute('placeholder')
+    expect(name).toHaveAccessibleDescription('For example, Birthday 2027')
     await user.clear(name)
     await user.type(name, 'Birthday 2027')
     await user.click(screen.getByRole('button', { name: 'Save details' }))

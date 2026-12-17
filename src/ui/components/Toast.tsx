@@ -29,6 +29,8 @@ export interface ToastProps extends Omit<ComponentPropsWithoutRef<'div'>, 'child
 
 /** A press is answered within this long: a toast that comes later is not about that control. */
 const PRESS_MS = 10_000
+/** Past the end of a leaving copy's fade, for where its end is not reported. */
+const GONE_SPARE_MS = 60
 /** Room kept between the toast and what it keeps clear of. */
 const CLEAR_PX = 8
 
@@ -41,9 +43,12 @@ const CLEAR_PX = 8
  * The nearest place that is clear, in this order: its own place where that is clear of the
  * control and of the one above it and the one below it (taken to be as tall as it is); above
  * those three; then, where a tall row in a short window leaves no room above the three (large
- * text), its own place where that is clear of the control itself; above the control; under it,
- * as far as what is fixed under the toast allows. Never out of the window. Where none of these
- * is free the toast stays where it is.
+ * text), a place clear of the control itself: its own, or the nearer of above the control and
+ * under it (under: as far as what is fixed under the toast allows). Where the row is so tall that no place is clear
+ * of all of it (a switch with its words at 200% text in a small window), the same three
+ * places are tried for the part of the row that is pressed (the switch itself,
+ * `data-press-target`), so that a second press still lands on it. Never out of the window.
+ * Where none of these is free the toast stays where it is.
  */
 function liftClearOf(region: HTMLElement, lift: number): number {
   const control = lastPressed(PRESS_MS)
@@ -60,14 +65,26 @@ function liftClearOf(region: HTMLElement, lift: number): number {
     const by = bottom - (edge - CLEAR_PX)
     return top - by >= CLEAR_PX ? by : null
   }
+  /**
+   * The lift that keeps the toast clear of `of`: at its own place, or above it, or under it,
+   * whichever of the two is nearer to its own place (a toast 4 px under a row is put 4 px
+   * lower, not a window's height higher).
+   */
+  const clearOf = (of: DOMRect): number | null => {
+    if (!meets(of.top - CLEAR_PX, of.bottom + CLEAR_PX)) return 0
+    const over = above(of.top)
+    const by = top - (of.bottom + CLEAR_PX)
+    const under = bottom - by <= floorUnder(bottom) - CLEAR_PX ? by : null
+    if (over === null || under === null) return over ?? under
+    return Math.abs(under) < Math.abs(over) ? under : over
+  }
   if (!meets(box.top - room, box.bottom + room)) return 0
   const overThree = above(box.top - room)
   if (overThree !== null) return overThree
-  if (!meets(box.top - CLEAR_PX, box.bottom + CLEAR_PX)) return 0
-  const over = above(box.top)
-  if (over !== null) return over
-  const by = top - (box.bottom + CLEAR_PX)
-  return bottom - by <= floorUnder(bottom) - CLEAR_PX ? by : 0
+  const ofRow = clearOf(box)
+  if (ofRow !== null) return ofRow
+  const target = control.querySelector('[data-press-target]')?.getBoundingClientRect()
+  return (target && target.height > 0 ? clearOf(target) : null) ?? 0
 }
 
 /**
@@ -78,6 +95,15 @@ function floorUnder(bottom: number): number {
   if (document.documentElement.hasAttribute('data-fab')) return bottom
   const nav = document.querySelector('.bottom-nav')?.getBoundingClientRect()
   return nav && nav.height > 0 && nav.top >= bottom ? nav.top : window.innerHeight
+}
+
+/** A message that was showing when the next one came: its words, and where it was (from the toast's place now). */
+interface Gone {
+  key: number
+  message: ReactNode
+  offset: number
+  /** The next one came in the same place: this one fades under it, and does not sink. */
+  stays: boolean
 }
 
 /** Pill-shaped status message. Auto-dismisses, pauses on hover and focus, and can be dismissed by keyboard. */
@@ -117,39 +143,67 @@ export function Toast({ open, message, onDismiss, again = 0, duration = 8000, di
     return () => window.clearTimeout(id)
   }, [open, paused, duration, message, again])
 
-  // The same words again: the pill pulses once (a toast that just stays would look as if the
-  // press had done nothing). With reduced motion nothing grows or moves: the words dim and come
-  // back, a change of opacity only, as a sheet's fade is.
+  // A toast that is showing and gets other words, or has to be in another place for the next
+  // press, is not changed in one frame and does not travel: a copy of it stays where it was and
+  // leaves (`--dur-exit`), under the toast, which comes in at its place with the new words. Nothing crosses the page, so the toast is never
+  // over the row that was just pressed on its way, and the pill's size never steps under words
+  // that are being read. The copy cannot be used or read.
+  const [gone, setGone] = useState<readonly Gone[]>([])
+  const goneKey = useRef(0)
+  useEffect(() => {
+    if (gone.length === 0) return
+    // (A copy that stays under the next one waits for it before it fades: Toast.css.)
+    const id = window.setTimeout(() => setGone((g) => (g === gone ? [] : g)), durationToken('--dur', 180) + durationToken('--dur-exit', 160) + GONE_SPARE_MS)
+    return () => window.clearTimeout(id)
+  }, [gone])
+
+  // The toast keeps clear of the control whose press it answers (`liftClearOf`).
   const pill = useRef<HTMLDivElement>(null)
   const words = useRef<HTMLSpanElement>(null)
-  const shown = useRef({ message, again })
-  useEffect(() => {
+  const region = useRef<HTMLDivElement>(null)
+  const lifted = useRef(0)
+  const shown = useRef<{ open: boolean; message: ReactNode; again: number }>({ open: false, message, again })
+  useLayoutEffect(() => {
+    const el = region.current
     const before = shown.current
-    shown.current = { message, again }
-    if (!open || before.again === again || before.message !== message) return
+    shown.current = { open, message, again }
+    if (!el || !open) return
+    const was = lifted.current
+    const lift = inline ? 0 : liftClearOf(el, was)
+    const moves = Math.abs(lift - was) >= 0.5
+    if (moves) {
+      lifted.current = lift
+      el.style.setProperty('--toast-lift', `${lift}px`)
+    }
+    // (A toast that comes is drawn in its place, and has its own entrance.)
+    if (!before.open || (before.again === again && before.message === message)) return
+    const other = before.message !== message
     if (motionOff()) {
+      // With reduced motion nothing moves: the words dim and come back, a change of opacity
+      // only, as a sheet's fade is.
       if (typeof words.current?.animate === 'function') words.current.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: durationToken('--dur', 180), easing: 'ease-out' })
       return
     }
-    pill.current?.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.04)' }, { transform: 'scale(1)' }], { duration: durationToken('--dur-page', 280), easing: easingToken('--ease-move', 'ease-out') })
-  }, [open, message, again])
-
-  // The toast keeps clear of the control whose press it answers (`liftClearOf`). A toast that is
-  // showing and has to move for the next press glides there; one that comes is drawn in its place.
-  const region = useRef<HTMLDivElement>(null)
-  const lifted = useRef(0)
-  const wasOpen = useRef(false)
-  useLayoutEffect(() => {
-    const el = region.current
-    const showing = wasOpen.current
-    wasOpen.current = open
-    if (!el || inline || !open) return
-    const before = lifted.current
-    const lift = liftClearOf(el, before)
-    if (Math.abs(lift - before) < 0.5) return
-    lifted.current = lift
-    el.style.setProperty('--toast-lift', `${lift}px`)
-    if (showing && !motionOff()) el.animate([{ transform: `translateY(${-before}px)` }, { transform: `translateY(${-lift}px)` }], { duration: durationToken('--dur', 180), easing: easingToken('--ease-move', 'ease-out') })
+    if (!other && !moves) {
+      // The same words again, in the same place: the pill pulses once (a toast that just stays
+      // would look as if the press had done nothing).
+      pill.current?.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.04)' }, { transform: 'scale(1)' }], { duration: durationToken('--dur-page', 280), easing: easingToken('--ease-move', 'ease-out') })
+      return
+    }
+    const key = (goneKey.current += 1)
+    setGone((g) => [...g.map((x) => ({ ...x, offset: x.offset + lift - was })), { key, message: before.message, offset: lift - was, stays: !moves }])
+    // In the same place the dark surface stays and the words dissolve: the toast comes in over
+    // the copy at once (opacity only), and covers it as it does. In another place it comes in
+    // as a toast does, while the copy leaves as one.
+    pill.current?.animate(
+      moves
+        ? [
+            { opacity: 0, transform: `translateY(${CLEAR_PX}px)` },
+            { opacity: 1, transform: 'translateY(0)' },
+          ]
+        : [{ opacity: 0 }, { opacity: 1 }],
+      { duration: durationToken('--dur', 180), easing: easingToken(moves ? '--ease-sheet' : '--ease', 'ease-out') },
+    )
   }, [open, message, again, inline])
 
   return (
@@ -165,6 +219,17 @@ export function Toast({ open, message, onDismiss, again = 0, duration = 8000, di
           </button>
         </div>
       ) : null}
+      {/* (After the toast in the page, so that the first toast found there is the one that shows.) */}
+      {gone.map((g) => (
+        <div key={g.key} className={cx('toast-gone', g.stays && 'toast-gone--stays')} inert aria-hidden="true" style={{ transform: `translateY(${g.offset}px)` }}>
+          <div className="toast is-leaving">
+            <span className="toast__message">{g.message}</span>
+            <span className="toast__close">
+              <X aria-hidden="true" />
+            </span>
+          </div>
+        </div>
+      ))}
     </div>
   )
 }

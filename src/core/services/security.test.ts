@@ -20,6 +20,7 @@ import { RelayStore } from '../transport/relay-store.ts'
 import { exportData, importData } from './backup.ts'
 import { addGuestListFromLink, buildGuestShareLink, openGuestList, type GiverListSession } from './giver-lists.ts'
 import {
+  addWishToList,
   buildShareLink,
   createSharedList,
   deleteSharedList,
@@ -32,6 +33,7 @@ import {
   sharedItemIdFor,
   syncList,
   topicOfList,
+  unpublishList,
   updateSharedList,
 } from './owner-lists.ts'
 import { createItem } from './wishlist.ts'
@@ -254,6 +256,36 @@ describe('the check a list\'s page makes when it opens (repairOwnerList)', () =>
     expect((await check).ok).toBe(true)
     expect(sent.count).toBeGreaterThan(0)
     expect((await owner.db.sharedLists.get(list.id))?.syncPending).toBeUndefined()
+  })
+
+  it('does not send again a wish that was put on the list, and taken by a relay, after the relays were asked', async () => {
+    const { clock, net, owner, list, open, asked, hold, sent, count } = await oldAnswer()
+    hold()
+    const check = repairOwnerList(owner, list.id)
+    await waitFor(() => asked.count > 0)
+    // A wish this device did not hold for the list when the question was put: the answer says
+    // nothing of it, and it is not judged by the answer.
+    const reel = await createItem(owner.db, { title: 'Reel' }, clock.now())
+    await addWishToList(owner, list.id, reel.id)
+    expect((await syncList(owner, list.id)).ok).toBe(true)
+    count()
+    open()
+    expect((await check).ok).toBe(true)
+    expect(sent.count).toBe(0)
+    const g = await openAsGiver(net, buildShareLink(list, BASE), 'g', clock)
+    await waitFor(() => g.session.getSnapshot().items.length === 2)
+  })
+
+  it('sends a stop that waits: a list that is no longer shared has nothing else that would send it', async () => {
+    const { clock, net, owner, list, sent, count } = await oldAnswer()
+    owner.transport.offline = true
+    expect((await unpublishList(owner, list.id)).ok).toBe(false)
+    owner.transport.offline = false
+    count()
+    expect((await repairOwnerList(owner, list.id)).ok).toBe(true)
+    expect(sent.count).toBeGreaterThan(0)
+    const g = await openAsGiver(net, buildShareLink(list, BASE), 'g', clock)
+    await waitFor(() => g.session.getSnapshot().status === 'unpublished')
   })
 
   it('drops an answer about a link that was replaced meanwhile, and asks about the new one', async () => {

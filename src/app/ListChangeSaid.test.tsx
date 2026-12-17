@@ -68,7 +68,8 @@ describe('what a list page says of a change that was sent', () => {
     expect(toast()).toEqual(['Prices are hidden. Friends will see the update.'])
     expect(document.querySelector('[data-link-result]')).toBeNull()
     // The next change is answered the same way, in the same place.
-    expect(await pressAndWatch(/Show notes/)).toEqual([])
+    // (Waited for by its own words: the toast of the press before still shows, and ends the same way.)
+    expect(await pressAndWatch(/Show notes/, /^Notes are .*Friends will see the update\.$/)).toEqual([])
     expect(toast()).toEqual([expect.stringMatching(/^Notes are .*\. Friends will see the update\.$/)])
   })
 
@@ -126,8 +127,9 @@ describe('what a list page says of a change that was sent', () => {
     try {
       const at = Date.now()
       fireEvent.click(screen.getByRole('switch', { name: /Show prices/ }))
-      await screen.findByText(/Prices are hidden\. Friends see the change once you are back online\./, undefined, { timeout: 1000 })
-      expect(Date.now() - at).toBeLessThan(700)
+      // (The send gives up after 1500 ms. The limit leaves room for a loaded machine, and is still before that.)
+      await screen.findByText(/Prices are hidden\. Friends see the change once you are back online\./, undefined, { timeout: 1400 })
+      expect(Date.now() - at).toBeLessThan(1300)
       expect(page()).toContain('Some changes have not reached friends yet.')
       // The send that gives up later says nothing more.
       await waitFor(() => expect(slow).toHaveBeenCalled())

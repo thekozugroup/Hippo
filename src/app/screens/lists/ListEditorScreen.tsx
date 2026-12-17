@@ -61,7 +61,8 @@ type DetailsErrors = Partial<Record<keyof DetailsState, string>>
 
 function validateDetails(d: DetailsState): DetailsErrors {
   const e: DetailsErrors = {}
-  if (!d.name.trim()) e.name = 'Give the list a name, like "Birthday 2027".'
+  // (The example is in the line under the field, which stays.)
+  if (!d.name.trim()) e.name = 'Give the list a name.'
   if (d.eventDate && !/^\d{4}-\d{2}-\d{2}$/.test(d.eventDate)) e.eventDate = 'Pick a date, or leave it empty.'
   return e
 }
@@ -81,10 +82,12 @@ function MessageField({ value, onChange }: { value: string; onChange: (v: string
 
 /**
  * How long a deleted list's link may go without the sync servers' answer before the person is
- * told that it has not stopped yet. A send that takes this long is called slow elsewhere too
- * ("Still sending…").
+ * told that it has not stopped yet. One send is answered or given up within 8.5 seconds (the
+ * transport's limit), and its answer is what is said then. This is for an answer that takes
+ * longer than any one send: the cut-off waits its turn behind another send of the same list.
+ * A slow connection that does answer is inside it, and is told nothing it has to take back.
  */
-const CUT_OFF_SAID_WITHIN_MS = 5000
+const CUT_OFF_SAID_WITHIN_MS = 12000
 
 function DetailsFields({ value, onChange, errors }: { value: DetailsState; onChange: (v: DetailsState) => void; errors: DetailsErrors }) {
   return (
@@ -95,7 +98,9 @@ function DetailsFields({ value, onChange, errors }: { value: DetailsState; onCha
         aria-required="true"
         value={value.name}
         maxLength={LIMITS.name}
-        placeholder="For example, Birthday 2027"
+        // The example is a line under the field, which wraps at any text size. As a placeholder
+        // it is cut in the middle at 200% text on a phone.
+        hint="For example, Birthday 2027"
         onChange={(e) => onChange({ ...value, name: e.target.value })}
         {...(errors.name ? { error: errors.name } : {})}
       />
@@ -722,13 +727,16 @@ function ListEditor({ list, onDeleted }: { list: SharedList; onDeleted: (list: S
     run('delete', async () => {
       setConfirm(null)
       // The sheet said the link stops working. Where it has not stopped yet, that is said too:
-      // when the sync servers refuse or cannot be reached, and also when they have given no
-      // answer by `CUT_OFF_SAID_WITHIN_MS` (servers that take a connection and then say
-      // nothing answer after minutes; a slow connection answers a moment later).
-      const waits = `Deleted ${list.name}. Its link stops working once Hippo reaches the sync servers.`
+      // when the sync servers refuse or cannot be reached, and also when no answer has come by
+      // `CUT_OFF_SAID_WITHIN_MS`. The words give no reason: at that time none is known (the
+      // servers may be slow, away, or silent), and they are true of each.
+      const waits = `Deleted ${list.name}. Its link has not stopped yet. Hippo keeps trying.`
+      // A list whose link never reached a sync server: nobody has it, the sheet did not speak
+      // of a link, and neither does anything said after it.
+      const neverOut = list.status === 'published' && list.linkPending === true && !oldLinkOn
       let said = false
       const notYet = () => {
-        if (said) return
+        if (said || neverOut) return
         said = true
         notify(waits)
       }
@@ -745,7 +753,7 @@ function ListEditor({ list, onDeleted }: { list: SharedList; onDeleted: (list: S
             if (list.status === 'published' && list.linkPending === true && oldLinkOn) notYet()
             else notify(`Deleted ${list.name}. Wishes stay in your wishlist.`)
             navigate('/lists')
-            late = window.setTimeout(notYet, CUT_OFF_SAID_WITHIN_MS)
+            if (!neverOut) late = window.setTimeout(notYet, CUT_OFF_SAID_WITHIN_MS)
           },
         })
         if (r.wishlistPending) void syncAfterChange(core, list.id).then((rs) => rs.every((x) => x.ok) || nudgeSyncRetry())

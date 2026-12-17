@@ -105,6 +105,35 @@ describe('HeldSwap', () => {
     ])
   })
 
+  it('and comes in again from the strength it had fallen to, not from nothing: it is the same part of the page', () => {
+    const view = (stage: string, words: string) => (
+      <HeldSwap stage={stage}>
+        <Result words={words} h={140} />
+      </HeldSwap>
+    )
+    const { container, rerender } = render(view('sent', 'Sent.'))
+    const parts = () => Array.from(container.querySelectorAll<HTMLElement>('.held-swap__part'))
+    const sent = parts()[0]!
+    rerender(view('sending', 'Sending the new link…'))
+    // A part that comes in for the first time comes from nothing.
+    expect(parts()[1]?.style.getPropertyValue('--held-in-from')).toBe('0')
+    // 60 ms later the send is over. "Sent." has faded to 0.6 by then.
+    act(() => vi.advanceTimersByTime(60))
+    const style = window.getComputedStyle.bind(window)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => (el === sent ? ({ opacity: '0.6' } as CSSStyleDeclaration) : style(el, pseudo)))
+    rerender(view('sent', 'Sent.'))
+    const now = parts().find((p) => !p.classList.contains('is-leaving'))
+    expect(now).toBe(sent)
+    expect(now?.classList.contains('is-in')).toBe(true)
+    expect(now?.style.getPropertyValue('--held-in-from')).toBe('0.6')
+    expect(now?.hasAttribute('inert')).toBe(false)
+    expect(now?.hasAttribute('aria-hidden')).toBe(false)
+    // The next stage comes from nothing again.
+    act(() => vi.advanceTimersByTime(300))
+    rerender(view('waits', 'Not sent yet.'))
+    expect(parts().find((p) => !p.classList.contains('is-leaving'))?.style.getPropertyValue('--held-in-from')).toBe('0')
+  })
+
   it('new words in the same stage are a change of the content, not a swap', () => {
     const view = (words: string) => (
       <HeldSwap stage="sending">

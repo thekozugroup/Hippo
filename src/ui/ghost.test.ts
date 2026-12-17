@@ -63,6 +63,23 @@ describe('leaveGhost', () => {
     expect(document.querySelector('.ghost')).toBeNull()
   })
 
+  it('is put where the part was seen where the part has moved since (a part before it was taken out in the same commit)', () => {
+    // The part is at 55 now: the button that was above it is gone. It was seen at 120.
+    const box = page(55)
+    leaveGhost(box, { top: 120 })
+    box.remove()
+    const ghost = document.querySelector<HTMLElement>('.ghost')!
+    expect(ghost.style.top).toBe('120px')
+    expect(ghost.style.left).toBe('16px')
+    expect(ghost.style.height).toBe('315px')
+    // And it is judged by where it was seen: a part that was seen in the window leaves a copy
+    // also where it is above the window now.
+    document.querySelector('.ghost')?.remove()
+    const high = page(-400)
+    leaveGhost(high, { top: 120 })
+    expect(document.querySelector<HTMLElement>('.ghost')?.style.top).toBe('120px')
+  })
+
   it('what takes the part\'s place in the same commit is held back while the copy goes, and fades in then; what was there before is left alone', async () => {
     const box = page(200)
     const section = box.parentElement!

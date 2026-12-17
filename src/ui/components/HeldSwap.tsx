@@ -37,7 +37,10 @@ function strength(el: Element | null): number {
  * fading, while the new content fades in under it (opacity only; nothing moves). Meanwhile the
  * old content cannot be used or read (`inert`, hidden from assistive technology). A second change
  * within that time takes nothing away in one frame: what was leaving goes on leaving, and what
- * was still coming in leaves from the strength it had reached.
+ * was still coming in leaves from the strength it had reached. A stage that comes back while it
+ * is still leaving (a send that ends within the fade of the press that began it) is the same
+ * part of the page: it comes in again from the strength it had fallen to, and does not go to
+ * nothing first.
  *
  * The place has the new content's height at once, or keeps its height (`hold`). What follows it
  * is moved by the part it is in (`useFollowMotion`), once, when the height does change.
@@ -52,13 +55,18 @@ export function HeldSwap({ stage, hold = false, children }: HeldSwapProps) {
   const [held, setHeld] = useState<ReactNode>(children)
   const [leaving, setLeaving] = useState<readonly Leaving[]>([])
   const [came, setCame] = useState(false)
+  // How strongly the part that shows was drawn when it came (above 0: it was still leaving).
+  const [cameFrom, setCameFrom] = useState(0)
   const id = useId()
   const place = useRef<HTMLDivElement>(null)
   if (stage !== now) {
     setNow(stage)
     setCame(true)
     // (Read off the page while rendering: once this render is on it, the part's fade-in is gone.)
-    const from = strength(document.getElementById(id)?.querySelector(':scope > .held-swap__part:not(.is-leaving)') ?? null)
+    const root = document.getElementById(id)
+    const from = strength(root?.querySelector(':scope > .held-swap__part:not(.is-leaving)') ?? null)
+    const back = Array.from(root?.children ?? []).find((el) => el.classList.contains('is-leaving') && el.getAttribute('data-stage') === stage)
+    setCameFrom(back ? strength(back) : 0)
     setLeaving(motionOff() ? [] : [...leaving.filter((l) => l.stage !== now && l.stage !== stage), { stage: now, node: held, from }])
     setHeld(children)
   } else if (held !== children) setHeld(children)
@@ -90,18 +98,19 @@ export function HeldSwap({ stage, hold = false, children }: HeldSwapProps) {
 
   return (
     <div ref={place} id={id} className="held-swap">
-      {/* (One list, keyed by stage: the part that showed keeps its node when it starts to leave.) */}
+      {/* (One list, keyed by stage: the part that showed keeps its node when it starts to leave,
+          and a part that comes back while it leaves keeps it too.) */}
       {[
         ...leaving.flatMap((l) =>
           l.stage === stage
             ? []
             : [
-                <div key={l.stage} className="held-swap__part is-leaving" inert aria-hidden="true" style={{ '--held-from': l.from } as CSSProperties}>
+                <div key={l.stage} data-stage={l.stage} className="held-swap__part is-leaving" inert aria-hidden="true" style={{ '--held-from': l.from } as CSSProperties}>
                   {l.node}
                 </div>,
               ],
         ),
-        <div key={stage} className={cx('held-swap__part', came && 'is-in')}>
+        <div key={stage} className={cx('held-swap__part', came && 'is-in')} style={{ '--held-in-from': cameFrom } as CSSProperties}>
           {children}
         </div>,
       ]}
