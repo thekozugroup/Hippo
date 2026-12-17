@@ -938,9 +938,9 @@ export interface DeleteReport {
  * have opened it, so there is nothing to wait for. The report then says nothing was tried
  * (`ok` false, no events), and the retry pass cuts off what may have reached a server.
  * Returns the cut-off report (`null` for a draft) and whether the shared wishlist now needs
- * sending.
+ * sending. `removed` is called once the list is off this device, before the cut-off is sent.
  */
-export async function deleteSharedList(deps: CoreDeps, listId: string): Promise<DeleteReport> {
+export async function deleteSharedList(deps: CoreDeps, listId: string, options: { removed?: () => void } = {}): Promise<DeleteReport> {
   const { retired, linkOut } = await deps.db.transaction('rw', deps.db.sharedLists, deps.db.retiredLists, deps.db.events, async () => {
     const list = await requireList(deps.db, listId)
     if (isMainList(list)) throw new HippoError('invalid-input', 'the wishlist cannot be deleted; stop sharing it instead')
@@ -950,6 +950,9 @@ export async function deleteSharedList(deps: CoreDeps, listId: string): Promise<
     await deps.db.sharedLists.delete(listId)
     return { retired, linkOut: list.linkPending !== true }
   })
+  // The list is off this device from here on, whatever the sync servers answer and however long
+  // they take: a screen that shows the list leaves with this, not with the cut-off's answer.
+  options.removed?.()
   // The shared wishlist may have shown it.
   await reconcileLists(deps.db, deps.now())
   const main = await getMainList(deps.db)
@@ -979,42 +982,59 @@ export function topicOfList(list: Pick<SharedList, 'listSecret'>): string {
  * cutting off this list's retired topics.
  */
 export function repairOwnerList(deps: CoreDeps, listId: string, options: { timeoutMs?: number } = {}): Promise<SyncReport> {
-  const run = serialize(lockKey(deps, listId), async () => {
-    let list = await requireList(deps.db, listId)
-    if (list.status === 'draft') return report(listId, [])
+  const asked = (async () => {
+    const list = await requireList(deps.db, listId)
+    if (list.status === 'draft') return null
     const ctx = ownerContext(deps, list)
-    const remote = await ctx.channel.fetchOwnEvents(options.timeoutMs)
-    await cacheVerifiedOwnEvents(deps, ctx, remote)
-    if (isMainList(list)) {
-      // What the relays hold may differ from what this device would publish (a device on 0.2.2
-      // published the wishlist without the lists inside it): then it is marked to send again.
-      await reconcileLists(deps.db, deps.now())
-      list = await requireList(deps.db, listId)
-    }
-    const mark = await changeMark(deps.db, list)
-    const newestRemote = new Map<string, NostrEvent>()
-    for (const e of remote) {
-      const d = e.tags.find((t) => t[0] === 'd')?.[1]
-      if (d === undefined) continue
-      const cur = newestRemote.get(d)
-      if (!cur || e.created_at > cur.created_at) newestRemote.set(d, e)
-    }
-    const now = deps.now()
-    const out: PublishedEventReport[] = []
-    for (const row of await getCachedEvents(deps.db, ctx.topic)) {
-      if (isExpired(row.event, now)) continue // relays refuse it; a live list re-signs below
-      if (list.status === 'published' && expiresSoon(row.event, now)) continue // re-signed below
-      const r = newestRemote.get(row.d)
-      const present = r !== undefined && (r.id === row.event.id || r.created_at > row.event.created_at)
-      if (!present || row.pending) out.push(await publishAndCache(deps, ctx, row.d, row.event, 'republish'))
-    }
-    if (list.status !== 'published') {
-      await recordSyncState(deps, listId, ctx.topic)
-      return report(listId, out)
-    }
-    out.push(...(await syncPublished(deps, ctx, list, false)))
-    return finishSync(deps, listId, ctx.topic, mark, out)
-  })
+    const had = new Map((await getCachedEvents(deps.db, ctx.topic)).map((row) => [row.d, row.event.id]))
+    return { topic: ctx.topic, had, events: await ctx.channel.fetchOwnEvents(options.timeoutMs) }
+  })()
+  // The relays are asked before the list's turn is taken: with the relays away the answer
+  // takes seconds, and a change's send would wait behind it for that long (a switch pressed on
+  // a page that has just been opened). The answer can be a moment old by then. It says nothing
+  // of an event that a relay took after the question was put (`had`: what this device held
+  // then), so such an event is not judged by it, and is not sent a second time.
+  const run = asked.then((answer) =>
+    serialize(lockKey(deps, listId), async () => {
+      let list = await requireList(deps.db, listId)
+      if (list.status === 'draft') return report(listId, [])
+      const ctx = ownerContext(deps, list)
+      // (A new link made meanwhile: the answer was about the old one.)
+      const asked = answer !== null && answer.topic === ctx.topic ? answer : null
+      const remote = asked ? asked.events : await ctx.channel.fetchOwnEvents(options.timeoutMs)
+      await cacheVerifiedOwnEvents(deps, ctx, remote)
+      if (isMainList(list)) {
+        // What the relays hold may differ from what this device would publish (a device on 0.2.2
+        // published the wishlist without the lists inside it): then it is marked to send again.
+        await reconcileLists(deps.db, deps.now())
+        list = await requireList(deps.db, listId)
+      }
+      const mark = await changeMark(deps.db, list)
+      const newestRemote = new Map<string, NostrEvent>()
+      for (const e of remote) {
+        const d = e.tags.find((t) => t[0] === 'd')?.[1]
+        if (d === undefined) continue
+        const cur = newestRemote.get(d)
+        if (!cur || e.created_at > cur.created_at) newestRemote.set(d, e)
+      }
+      const now = deps.now()
+      const out: PublishedEventReport[] = []
+      for (const row of await getCachedEvents(deps.db, ctx.topic)) {
+        if (isExpired(row.event, now)) continue // relays refuse it; a live list re-signs below
+        if (list.status === 'published' && expiresSoon(row.event, now)) continue // re-signed below
+        const r = newestRemote.get(row.d)
+        const present = r !== undefined && (r.id === row.event.id || r.created_at > row.event.created_at)
+        const sentSince = asked !== null && !row.pending && asked.had.get(row.d) !== row.event.id
+        if ((!present && !sentSince) || row.pending) out.push(await publishAndCache(deps, ctx, row.d, row.event, 'republish'))
+      }
+      if (list.status !== 'published') {
+        await recordSyncState(deps, listId, ctx.topic)
+        return report(listId, out)
+      }
+      out.push(...(await syncPublished(deps, ctx, list, false)))
+      return finishSync(deps, listId, ctx.topic, mark, out)
+    }),
+  )
   return run.then(async (r) => {
     await repairRetiredLists(deps, { listId })
     return r

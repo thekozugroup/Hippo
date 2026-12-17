@@ -1,7 +1,7 @@
 // A list's page has two links: the wishlist's (which opens this list too) and the list's own.
 // An action on one of them changes nothing in what the other link's part shows.
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { createCore, createItem, createSharedList, ensureMainList, MemoryTransport } from '../core/index.ts'
+import { createCore, createItem, createSharedList, ensureMainList, MemoryTransport, publishList, updateSharedList } from '../core/index.ts'
 import { App } from './App.tsx'
 
 /** A list that is on the wishlist, with neither link shared, on its page. `slow.ms` holds every send back. */
@@ -31,6 +31,8 @@ async function ownLinkMade() {
   await screen.findByRole('textbox', { name: 'Link on its own' })
   await waitFor(() => expect(document.querySelector('[aria-busy="true"]')).toBeNull())
 }
+
+const toasts = () => [...document.querySelectorAll('.toast:not(.is-leaving) .toast__message')].map((t) => t.textContent)
 
 /** Watches a condition after every change of the page, and tells whether it ever held. */
 function everSeen(test: () => boolean): { seen: () => boolean } {
@@ -131,5 +133,101 @@ describe('two links on one page: an action on one leaves the other link\'s part 
     expect(ofOwn()).not.toBeNull()
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(resultGone.seen()).toBe(false)
+  })
+
+  it('a press on one link, with a result under each, ends that link\'s result only', async () => {
+    const { share, slow } = await listPage()
+    fireEvent.click(share)
+    await screen.findByRole('textbox', { name: 'Link to this list' })
+    await waitFor(() => expect(document.querySelector('[aria-busy="true"]')).toBeNull())
+    await ownLinkMade()
+    const of = (part: 'main' | 'own') => document.querySelector(`[data-link-result="${part}"]`)
+    await waitFor(() => expect(of('own')).not.toBeNull())
+    expect(of('main')).not.toBeNull()
+    const wishlistGone = everSeen(() => of('main') === null || folded(of('main')))
+    // "Make a new link" for the list's own link: its result goes with the press.
+    slow.ms = 150
+    fireEvent.click(screen.getByRole('button', { name: /Make a new link/ }))
+    const sheet = await screen.findByRole('dialog', { name: 'Make a new link?' })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Make a new link' }))
+    await waitFor(() => expect(of('own') === null || folded(of('own'))).toBe(true))
+    await waitFor(() => expect(document.querySelector('[aria-busy="true"]')).toBeNull(), { timeout: 3000 })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(wishlistGone.seen()).toBe(false)
+  })
+
+  it('the wishlist shared from the page, and the list taken off it while that is sent: one toast says what is so, and no result speaks of a link the page does not show', async () => {
+    const { core, main, share, slow } = await listPage()
+    const quiet: string[] = []
+    const hear = new MutationObserver(() => {
+      const words = document.querySelector('[data-notify-quiet]')?.textContent ?? ''
+      if (words && quiet.at(-1) !== words) quiet.push(words)
+    })
+    hear.observe(document.body, { childList: true, subtree: true, characterData: true })
+    const resultSeen = everSeen(() => document.querySelector('[data-link-result]') !== null)
+    slow.ms = 200
+    fireEvent.click(share)
+    fireEvent.click(screen.getByRole('switch', { name: /Show on your wishlist/ }))
+    await waitFor(() => expect(toasts()).toEqual(['Your wishlist is shared. This list is not on it.']), { timeout: 4000 })
+    await waitFor(() => expect(document.querySelector('[aria-busy="true"]')).toBeNull(), { timeout: 4000 })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    hear.disconnect()
+    expect((await core.db.sharedLists.get(main.id))?.status).toBe('published')
+    expect(screen.getByRole('switch', { name: /Show on your wishlist/ })).not.toBeChecked()
+    // Nothing on the page says "Sent. Friends with the link can see it.", and no link is spoken of.
+    expect(resultSeen.seen()).toBe(false)
+    expect(document.querySelector('main')?.textContent).not.toContain('Friends with the link can see it')
+    expect(quiet.join(' ')).not.toContain('Copy the link')
+    expect(toasts()).toEqual(['Your wishlist is shared. This list is not on it.'])
+  })
+
+  it('the wishlist\'s switch is answered by a toast while the line that shows is the own link\'s: that line is not about this press', async () => {
+    const { transport, share } = await listPage()
+    fireEvent.click(share)
+    await screen.findByRole('textbox', { name: 'Link to this list' })
+    await waitFor(() => expect(document.querySelector('[aria-busy="true"]')).toBeNull())
+    await ownLinkMade()
+    // (No layout here: a line about changes that wait is whole in the window wherever it is.)
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return (this.hasAttribute('data-waiting-line') ? { top: 100, bottom: 140, height: 40 } : { top: 0, bottom: 0, height: 0 }) as DOMRect
+    })
+    try {
+      transport.offline = true
+      // A change of the own link: its line comes, in view, and is the answer (no toast).
+      fireEvent.click(screen.getByRole('switch', { name: /Show prices/ }))
+      await waitFor(() => expect(document.querySelector('[data-waiting-line]')).not.toBeNull())
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      expect(toasts()).toEqual([])
+      // The wishlist's switch: its own part folds away, and the line still in view is the other link's.
+      fireEvent.click(screen.getByRole('switch', { name: /Show on your wishlist/ }))
+      await waitFor(() => expect(toasts()).toEqual(['Off your wishlist. Not sent to friends yet. Hippo keeps trying.']), { timeout: 3000 })
+    } finally {
+      rect.mockRestore()
+    }
+  })
+
+  it('a change that is not sent ends "Sent." under its own link, not under the wishlist\'s because some other list waits too', async () => {
+    const { core, transport, share } = await listPage()
+    const other = await createSharedList(core, { name: 'Books', itemIds: [] })
+    await publishList(core, other.id)
+    fireEvent.click(share)
+    await screen.findByRole('textbox', { name: 'Link to this list' })
+    await waitFor(() => expect(document.querySelector('[aria-busy="true"]')).toBeNull())
+    await ownLinkMade()
+    const of = (part: 'main' | 'own') => document.querySelector(`[data-link-result="${part}"]`)
+    await waitFor(() => expect(of('own')).not.toBeNull())
+    expect(of('main')).not.toBeNull()
+    // The servers go away. Another list, which has no part on this page, gets a change that waits.
+    transport.offline = true
+    await updateSharedList(core, other.id, { name: 'Books to read' })
+    const wishlistGone = everSeen(() => of('main') === null || folded(of('main')))
+    fireEvent.click(screen.getByRole('switch', { name: /Show prices/ }))
+    await screen.findByText(/Not sent to friends yet\./)
+    await waitFor(() => expect(of('own') === null || folded(of('own'))).toBe(true))
+    expect((await core.db.sharedLists.get(other.id))?.syncPending).toBe(true)
+    // The wishlist itself waits for nothing: what the page says of its link is still true.
+    expect((await ensureMainList(core)).syncPending).toBeUndefined()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(wishlistGone.seen()).toBe(false)
   })
 })

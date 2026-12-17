@@ -12,9 +12,18 @@ import { lastInput } from './lastInput.ts'
  *
  * Returns false when focus was not free, and nothing was done.
  */
+/**
+ * Whether focus is on nothing: on the page itself, or on a control in a part that is leaving
+ * (`inert`: the browser takes focus from it when it next draws, so it is as good as gone).
+ */
+export function focusOnNothing(): boolean {
+  const active = document.activeElement
+  return !active || active === document.body || active.closest('[inert]') !== null
+}
+
 export function focusReplacement(target: HTMLElement | null | undefined, also?: (active: Element) => boolean): boolean {
   const active = document.activeElement
-  const free = !active || active === document.body || active.tagName === 'H1' || also?.(active) === true
+  const free = !active || focusOnNothing() || active.tagName === 'H1' || also?.(active) === true
   if (!free) return false
   if (!target) return true
   target.focus({ preventScroll: true })

@@ -76,10 +76,11 @@ export function useUnsentAnswer(db: Core['db'], say: (words: string, options?: N
     // before or after these words: that one is not said beside them.)
     if (waiting.length > 0 && (await stillWaiting()).length === 0) {
       unsentSaid.current = { words, sent, lists: new Set(waiting), toast: false, at: Date.now(), asSent: true }
-      return say(sent, { quiet: true, unsay: REACHED })
+      return say(sent, { quiet: true, replace: true, unsay: REACHED })
     }
     unsentSaid.current = { words, sent, lists: new Set(waiting), toast: !seen, at: Date.now(), asSent: false }
-    say(words, seen ? { quiet: true } : undefined)
+    // (Only said: a toast of the press before, which may say the opposite of the control now, goes.)
+    say(words, seen ? { quiet: true, replace: true } : undefined)
   }
   /**
    * A list's changes are with friends now, and "not sent" was last said of no other list that

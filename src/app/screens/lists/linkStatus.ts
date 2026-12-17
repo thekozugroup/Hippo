@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { oldLinkStaysOn, stopStaysUnsent, type SharedList } from '../../../core/index.ts'
+import { isMainList, oldLinkStaysOn, stopStaysUnsent, type SharedList } from '../../../core/index.ts'
 import { useCore } from '../../core/context.ts'
 import { useHeld } from '../../lib/useHeld.ts'
 import type { SyncSummary } from '../../lib/format.ts'
 import type { FeedbackKind } from './SyncFeedback.tsx'
-import { isMainList } from '../../../core/index.ts'
 import type { Actions, SendResult } from './useEditorActions.ts'
 
 /** A page's two links: the wishlist's (which opens this list too), and the list's own. */

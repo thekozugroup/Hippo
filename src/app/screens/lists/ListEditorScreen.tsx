@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { ChevronDown, Link2Off, ListPlus, RefreshCw, Send, Trash2, X } from 'lucide-react'
 import { useLocation } from 'wouter'
 import { rememberedTitle } from '../../layout/motionLocation.ts'
@@ -9,7 +9,8 @@ import { TextArea } from '../../../ui/components/TextArea.tsx'
 import { Checkbox } from '../../../ui/components/Checkbox.tsx'
 import { SegmentedControl } from '../../../ui/components/SegmentedControl.tsx'
 import { focusReplacement } from '../../../ui/focusReplacement.ts'
-import { expectReplacement } from '../../../ui/focusExpected.ts'
+import { useFocusAfterShare } from './useFocusAfterShare.ts'
+import { focusFirstError } from '../../lib/focusFirstError.ts'
 import { useFollowMotion } from '../../../ui/followMotion.ts'
 import { Unfold } from '../../../ui/components/Unfold.tsx'
 import {
@@ -43,7 +44,7 @@ import { dismissSiteGuide, needsSiteSetup } from '../../lib/site-reach.ts'
 import { formatEventWhen, plural } from '../../lib/format.ts'
 import { FrontPageSwitch } from '../../owner/OwnerSettings.tsx'
 import { useEditorActions, syncAfterChange, type Actions, type GuideFor } from './useEditorActions.ts'
-import { sendOn, useManageShown, useShownStatus } from './linkStatus.ts'
+import { sendOn, useManageShown, useOldLinkOn, useShownStatus } from './linkStatus.ts'
 import { BusyLabel, LinkState, SyncStatus } from './LinkState.tsx'
 import './ListEditorScreen.css'
 
@@ -223,7 +224,7 @@ function NewListForm() {
     const errs = validateDetails(details)
     setErrors(errs)
     if (Object.keys(errs).length > 0) {
-      window.requestAnimationFrame(() => document.querySelector<HTMLElement>('.list-form [aria-invalid="true"]')?.focus())
+      focusFirstError('.list-form')
       return
     }
     setSaving(true)
@@ -275,47 +276,6 @@ function NewListForm() {
     </form>
   )
 }
-
-/**
- * A share button disappears once its list is shared: focus moves to what replaces it. The list may
- * show "Not shared yet" (with Try again) for a moment before the link, so focus follows until the
- * link's Copy button is there, unless the person has moved focus elsewhere. Returns `arm`, called
- * as the share starts.
- */
-function useFocusAfterShare(area: RefObject<HTMLElement | null>, send: string | null, published: boolean, pending: boolean): () => void {
-  const armed = useRef(false)
-  // The send is over and the list is shared: the button is about to go, in this commit or in one
-  // that follows a moment later (the list is read again from the device first). Until what
-  // replaces it is there, focus that falls to the page is not parked on the page's heading
-  // (`FocusKeeper`), which a screen reader would start to read.
-  useLayoutEffect(() => {
-    if (armed.current && send === null && published) expectReplacement(REPLACED_WITHIN_MS)
-  }, [send, published])
-  // At once, in the commit that takes the button away, whichever that is, while focus is on
-  // nothing. (Bringing the control into the window for the keyboard waits a frame, below.)
-  useLayoutEffect(() => {
-    if (!armed.current || send !== null || !published) return
-    const active = document.activeElement
-    if (active && active !== document.body) return
-    area.current?.querySelector<HTMLElement>(pending ? '[data-share-retry]' : '[data-share-copy]')?.focus({ preventScroll: true })
-  })
-  useEffect(() => {
-    if (!armed.current || send !== null || !published) return
-    const id = window.requestAnimationFrame(() => {
-      // Focus on "Try again" or on the link's "Copy" was put there by this hook: it may move on.
-      const target = area.current?.querySelector<HTMLElement>(pending ? '[data-share-retry]' : '[data-share-copy]')
-      const free = focusReplacement(target, (el) => el.hasAttribute('data-share-retry') || el.hasAttribute('data-share-copy'))
-      if (!free || !pending) armed.current = false
-    })
-    return () => window.cancelAnimationFrame(id)
-  }, [area, send, published, pending])
-  return () => {
-    armed.current = true
-  }
-}
-
-/** How long the control that replaces a share button may take to come once the share is sent. */
-const REPLACED_WITHIN_MS = 500
 
 type Confirm = 'unpublish' | 'rotate' | 'delete' | null
 
@@ -660,7 +620,7 @@ async function shareWishlist(core: Core): Promise<SyncReport> {
   return publishList(core, main.id)
 }
 
-function ListEditor({ list }: { list: SharedList }) {
+function ListEditor({ list, onDeleted }: { list: SharedList; onDeleted: (list: SharedList) => void }) {
   const core = useCore()
   const notify = useNotify()
   const [, navigate] = useLocation()
@@ -670,6 +630,8 @@ function ListEditor({ list }: { list: SharedList }) {
   const place = useListPlaceInWishlist(list.id)
   const { active, archivedOnList } = useActiveItems(list)
   useRepairOnOpen(list)
+  // (A new link that no server has yet, while the one friends hold still opens the list.)
+  const oldLinkOn = useOldLinkOn(list)
 
   const stored: DetailsState = { name: list.name, eventDate: list.eventDate ?? '', message: list.message ?? '' }
   const [details, setDetails] = useState<DetailsState>(stored)
@@ -701,7 +663,7 @@ function ListEditor({ list }: { list: SharedList }) {
     e.preventDefault()
     const errs = validateDetails(details)
     setErrors(errs)
-    if (Object.keys(errs).length > 0) return
+    if (Object.keys(errs).length > 0) return focusFirstError('.list-form')
     const patch: SharedListPatch = {}
     if (changedKeys.includes('name')) patch.name = details.name.trim()
     if (changedKeys.includes('message')) patch.message = details.message.trim() || null
@@ -758,11 +720,21 @@ function ListEditor({ list }: { list: SharedList }) {
   const remove = () =>
     run('delete', async () => {
       setConfirm(null)
-      const r = await deleteSharedList(core, list.id)
-      if (r.cutOff && !r.cutOff.ok) nudgeSyncRetry()
+      const r = await deleteSharedList(core, list.id, {
+        // The page leaves when the list is off this device. The cut-off of its link is answered
+        // by the sync servers later (after seconds on a slow connection), and the page would
+        // have no list to show until then.
+        removed: () => {
+          onDeleted(list)
+          notify(`Deleted ${list.name}. Wishes stay in your wishlist.`)
+          navigate('/lists')
+        },
+      })
       if (r.wishlistPending) void syncAfterChange(core, list.id).then((rs) => rs.every((x) => x.ok) || nudgeSyncRetry())
-      notify(`Deleted ${list.name}. Wishes stay in your wishlist.`)
-      navigate('/lists')
+      if (r.cutOff === null || r.cutOff.ok) return
+      // The sheet said the link stops working. It has not stopped yet, so that is said too.
+      nudgeSyncRetry()
+      notify(`Deleted ${list.name}. Its link stops working once Hippo reaches the sync servers.`)
     })
 
   // On the front page, a list on the wishlist goes as the wishlist's link opening this list; the
@@ -931,7 +903,7 @@ function ListEditor({ list }: { list: SharedList }) {
           void run('publish', () => (which === 'own' ? shareOwn(before) : shareInWishlist(before)), which === 'own' ? 'own' : 'main')
         }}
       />
-      <ConfirmSheets confirm={confirm} setConfirm={setConfirm} actions={actions} onDelete={() => void remove()} linkOut={list.status === 'published' && !list.linkPending} />
+      <ConfirmSheets confirm={confirm} setConfirm={setConfirm} actions={actions} onDelete={() => void remove()} linkOut={list.status === 'published' && (!list.linkPending || oldLinkOn)} />
     </div>
   )
 }
@@ -1144,7 +1116,11 @@ function MainListScreen() {
 }
 
 export function ListEditorScreen({ id }: { id?: string }) {
-  const list = useSharedList(id === 'main' ? undefined : id)
+  const stored = useSharedList(id === 'main' ? undefined : id)
+  // A list that was deleted on this page a moment ago is shown as it was until the page has left:
+  // "Not found" is for a list this device never had, or one deleted elsewhere.
+  const [deleted, setDeleted] = useState<SharedList | null>(null)
+  const list = stored === null && deleted !== null && deleted.id === id ? deleted : stored
   if (id === 'main' || (list && isMainList(list))) return <MainListScreen />
   if (id === undefined) {
     return (
@@ -1179,7 +1155,7 @@ export function ListEditorScreen({ id }: { id?: string }) {
           }
         />
       ) : (
-        <ListEditor key={list.id} list={list} />
+        <ListEditor key={list.id} list={list} onDeleted={setDeleted} />
       )}
     </AppScreen>
   )

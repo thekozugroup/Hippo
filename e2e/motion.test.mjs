@@ -1119,26 +1119,47 @@ test('feel: a share that fails, a stop and "Share again" each show their parts i
     // Watched in the page, frame by frame, from the press that confirms: a look from here some
     // hundreds of milliseconds later would be past the servers' answer on a slow machine.
     await page.evaluate(() => {
-      const seen = { pressed: null, again: null, busy: [] }
+      const seen = { pressed: null, again: null, busy: [], nowhere: [], ghost: [], done: false }
       window.__stopSeen = seen
       document.addEventListener('click', () => (seen.pressed ??= performance.now()), { capture: true, once: true })
       const named = (b) => (b.querySelector('.label-swap__label:not([aria-hidden])') ?? b).textContent.trim()
       const look = () => {
-        if (seen.again !== null) return
-        const buttons = [...document.querySelectorAll('button')]
+        const now = performance.now()
+        if (seen.again !== null && now - seen.again > 600) return void (seen.done = true)
+        const buttons = [...document.querySelectorAll('button')].filter((b) => b.closest('.ghost') === null)
         if (seen.pressed !== null) {
           // (The words that show: a busy button also holds the words it says after a long wait.)
-          for (const b of buttons) if (b.getAttribute('aria-busy') === 'true' && !seen.busy.includes(named(b))) seen.busy.push(named(b))
-          if (buttons.some((b) => named(b) === 'Share again')) seen.again = performance.now()
+          if (seen.again === null) for (const b of buttons) if (b.getAttribute('aria-busy') === 'true' && !seen.busy.includes(named(b))) seen.busy.push(named(b))
+          if (seen.again === null && buttons.some((b) => named(b) === 'Share again')) seen.again = now
+          // Focus is on something that can be used in every frame: not on the page as a whole,
+          // and not left in a part that is going.
+          const at = document.activeElement
+          if (at === null || at === document.body || at.closest('[inert]') !== null) seen.nowhere.push(Math.round(now - seen.pressed))
+          // The link that was shown is still seen, where it was, while it fades.
+          const ghost = document.querySelector('.ghost')
+          if (ghost !== null) {
+            const box = ghost.getBoundingClientRect()
+            seen.ghost.push({ t: Math.round(now - seen.pressed), top: Math.round(box.top), link: ghost.querySelector('input[readonly]') !== null, inert: ghost.inert, opacity: Number(getComputedStyle(ghost).opacity) })
+          }
         }
         requestAnimationFrame(look)
       }
       requestAnimationFrame(look)
     })
+    const linkTop = await page.getByRole('textbox', { name: 'Link on its own' }).evaluate((el) => Math.round(el.closest('.app-stack').getBoundingClientRect().top))
     await page.getByRole('dialog').getByRole('button', { name: 'Stop sharing' }).click()
     await page.getByRole('button', { name: 'Share again' }).waitFor({ timeout: 30000 })
-    await page.waitForFunction(() => window.__stopSeen.again !== null)
+    await page.waitForFunction(() => window.__stopSeen.done)
     const seen = await page.evaluate(() => window.__stopSeen)
+    assert.deepEqual(seen.nowhere, [], 'focus is on something that can be used in every frame, from the press to "Share again"')
+    assert.ok(await page.getByRole('button', { name: 'Share again' }).evaluate((el) => el === document.activeElement), 'and ends on "Share again"')
+    // The link's box does not vanish in one frame: a copy of it stays where it was and fades.
+    assert.ok(seen.ghost.length >= 3, `the link that was shown stays for some frames while it fades (${seen.ghost.length})`)
+    assert.ok(seen.ghost.every((g) => g.link && g.inert), 'it holds the link, and cannot be used or read')
+    assert.ok(seen.ghost.every((g) => Math.abs(g.top - linkTop) <= 1), `at the place the link was (${linkTop}; seen at ${[...new Set(seen.ghost.map((g) => g.top))].join(', ')})`)
+    assert.ok(seen.ghost.at(-1).t - seen.ghost[0].t <= 400, `and is gone within its fade (${seen.ghost.at(-1).t - seen.ghost[0].t} ms)`)
+    assert.ok(seen.ghost.at(-1).opacity < seen.ghost[0].opacity, 'fading')
+    assert.equal(await page.locator('.ghost').count(), 0, 'nothing of it is left')
     assert.deepEqual(seen.busy, ['Stop sharing'], 'the pressed button is busy in its place, and no other')
     assert.ok(seen.again - seen.pressed >= 1400, `"Share again" is not offered before the stop is sent: it comes with the servers' answer (${Math.round(seen.again - seen.pressed)} ms)`)
     // (The part that held "Stop sharing" folds away as it was, busy button and all, and cannot
@@ -1873,6 +1894,158 @@ test('feel: the wishlist\'s part of a list\'s page folds away and comes back, an
     assert.ok(back <= 1, `and is never further up than where it ends: nothing comes a moment later to move it back down (${back.toFixed(1)}px)`)
     const lines = Math.max(...late.map((f) => f.lines))
     assert.equal(lines, 0, 'no result line comes for the switch')
+  } finally {
+    relay.setLatency(0)
+  }
+  assertNoProblems(u.problems)
+  await u.context.close()
+})
+
+test('feel: on a shared list, focus never falls to the page after a first share, "Make a new link" does not move under the finger, a toast leaves the pressed switch clear, and a deleted list is left at once', async ({ browser, relay, baseUrl, state }) => {
+  const u = await newUser(browser, relay, 'mo-press', state)
+  const { page } = u
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(baseUrl)
+  await skipSetup(page)
+  for (const title of ['Lamp', 'Socks', 'Mug']) await addItem(page, baseUrl, { title, price: '12' })
+  await page.goto(baseUrl + '#/list/new')
+  await page.getByRole('heading', { level: 1, name: 'New list' }).waitFor()
+  await page.getByRole('textbox', { name: 'List name' }).fill('Kites')
+  await page.getByRole('radio', { name: 'Chosen' }).check()
+  for (const t of ['Lamp', 'Socks', 'Mug']) await page.getByRole('checkbox', { name: t }).check()
+  await page.getByRole('button', { name: 'Create list' }).click()
+  await page.waitForURL((url) => /^#\/list\/[0-9a-f]{32}$/.test(url.hash))
+  await transitionDone(page)
+  await page.getByText('Share on its own').click()
+  await page.getByRole('button', { name: 'Make its own link' }).waitFor()
+  await page.waitForTimeout(400)
+
+  // Every frame from now on: what has focus, where the named button is, what the page says.
+  const watch = (name) =>
+    page.evaluate((name) => {
+      const seen = { on: true, frames: [] }
+      window.__press = seen
+      const t0 = performance.now()
+      const look = () => {
+        if (!seen.on) return
+        const at = document.activeElement
+        const button = name === null ? null : [...document.querySelectorAll('main button')].find((b) => b.textContent.trim().startsWith(name) && b.closest('[inert], .ghost') === null)
+        seen.frames.push({
+          t: Math.round(performance.now() - t0),
+          nowhere: document.querySelector('dialog[open]') === null && (at === null || at === document.body || at.closest('[inert]') !== null),
+          top: button ? Math.round(button.getBoundingClientRect().top * 10) / 10 : null,
+          notFound: document.body.textContent.includes('Not found.'),
+          hash: location.hash,
+          toast: document.querySelector('.toast:not(.is-leaving) .toast__message')?.textContent ?? '',
+          sending: [...document.querySelectorAll('main .held-swap [role="status"]')].some((e) => e.closest('[inert]') === null && e.textContent.includes('Sending the new link')),
+        })
+        requestAnimationFrame(look)
+      }
+      requestAnimationFrame(look)
+    }, name)
+  const watched = () => page.evaluate(() => ((window.__press.on = false), window.__press.frames))
+
+  // 1. A first share on a slow connection: the button that was pressed is busy, then the link's
+  // "Copy link" has focus. In no frame between is focus on the page as a whole.
+  relay.setLatency(300)
+  try {
+    await watch(null)
+    await page.getByRole('button', { name: 'Make its own link' }).click()
+    await page.getByRole('textbox', { name: 'Link on its own' }).waitFor({ timeout: 30000 })
+    await page.waitForTimeout(700)
+    const frames = await watched()
+    assert.deepEqual(frames.filter((f) => f.nowhere).map((f) => f.t), [], 'focus is on something that can be used in every frame of a first share')
+    assert.ok(await page.locator('[data-share-copy]').first().evaluate((el) => el === document.activeElement), 'and ends on "Copy link"')
+  } finally {
+    relay.setLatency(0)
+  }
+  await page.waitForTimeout(600)
+
+  // 2. "Make a new link" on a slow connection: what was said of the old link gives way to
+  // "Sending the new link…" and then to the new result in a place that keeps its height, so the
+  // button that was pressed (it is below that place) is where it was in every frame.
+  relay.setLatency(400)
+  try {
+    const fresh = page.getByRole('button', { name: 'Make a new link' })
+    await fresh.scrollIntoViewIfNeeded()
+    await page.waitForTimeout(300)
+    const before = await page.getByRole('textbox', { name: 'Link on its own' }).inputValue()
+    await fresh.click()
+    const sheet = page.getByRole('dialog', { name: 'Make a new link?' })
+    await sheet.waitFor()
+    await watch('Make a new link')
+    await sheet.getByRole('button', { name: /new link/i }).click()
+    await page.waitForFunction((old) => { const now = document.querySelector('main input[readonly]')?.value; return now !== undefined && now !== old }, before, { timeout: 30000 })
+    await page.waitForTimeout(1500)
+    const frames = await watched()
+    const tops = [...new Set(frames.map((f) => f.top).filter((t) => t !== null))]
+    assert.ok(frames.some((f) => f.sending), 'the page says the new link is being sent')
+    assert.ok(frames.every((f) => f.top !== null), 'the button is there in every frame')
+    assert.ok(Math.max(...tops) - Math.min(...tops) <= 1, `"Make a new link" does not move while its link is sent and answered (seen at ${tops.join(', ')})`)
+    assert.deepEqual(frames.filter((f) => f.nowhere).map((f) => f.t), [], 'and focus is never on the page as a whole')
+  } finally {
+    relay.setLatency(0)
+  }
+  await page.evaluate(() => document.querySelector('.toast__close')?.click())
+  await page.waitForTimeout(600)
+
+  // 3. A switch that is where a toast comes: the toast about its change is put above the row
+  // (and the rows next to it), so a second press lands on the switch and not on the toast.
+  await page.setViewportSize({ width: 360, height: 640 })
+  await page.waitForTimeout(300)
+  const prices = page.getByRole('switch', { name: /Show prices/ })
+  for (const offset of [0, -60, 60]) {
+    await page.evaluate(() => document.querySelector('.toast__close')?.click())
+    await page.waitForTimeout(400)
+    // (The toast's own place is about 112 to 176 px above the window's end.)
+    await prices.evaluate((el, y) => {
+      const r = el.closest('label').getBoundingClientRect()
+      window.scrollBy({ top: r.top + r.height / 2 - y, behavior: 'instant' })
+    }, 640 - 144 + offset)
+    await page.waitForTimeout(200)
+    const row = await prices.evaluate((el) => {
+      const r = el.closest('label').getBoundingClientRect()
+      return { top: r.top, bottom: r.bottom, x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })
+    await page.mouse.click(row.x, row.y)
+    await page.locator('.toast:not(.is-leaving)').waitFor({ timeout: 8000 })
+    await page.waitForTimeout(500)
+    const seen = await page.evaluate(({ x, y }) => {
+      const t = document.querySelector('.toast:not(.is-leaving)').getBoundingClientRect()
+      const hit = document.elementFromPoint(x, y)
+      return { top: t.top, bottom: t.bottom, onToast: hit?.closest('.toast') != null, onRow: hit?.closest('label.switch') != null }
+    }, row)
+    assert.ok(seen.bottom <= row.top || seen.top >= row.bottom, `the toast (${Math.round(seen.top)} to ${Math.round(seen.bottom)}) is clear of the pressed row (${Math.round(row.top)} to ${Math.round(row.bottom)}), offset ${offset}`)
+    assert.ok(seen.onRow && !seen.onToast, 'a second press at the same place lands on the switch')
+    assert.ok(seen.top >= 0, 'and the toast is in the window')
+  }
+  await page.evaluate(() => document.querySelector('.toast__close')?.click())
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForTimeout(400)
+
+  // 4. Deleting the shared list on a slow connection: the page is left with the press, for the
+  // lists, with the words about it. Its link is cut off behind that, and the page never says
+  // "Not found" of a list the person has just deleted.
+  relay.setLatency(400)
+  try {
+    const del = page.getByRole('button', { name: 'Delete list' })
+    await del.scrollIntoViewIfNeeded()
+    await del.click()
+    const sheet = page.getByRole('dialog', { name: 'Delete this list?' })
+    await sheet.waitFor()
+    await watch(null)
+    await page.evaluate(() => document.addEventListener('click', () => (window.__press.pressed = window.__press.frames.at(-1)?.t ?? 0), { capture: true, once: true }))
+    await sheet.getByRole('button', { name: 'Delete list' }).click()
+    await page.waitForURL((url) => url.hash === '#/lists')
+    await page.waitForTimeout(1500)
+    const pressed = await page.evaluate(() => window.__press.pressed)
+    const frames = (await watched()).filter((f) => f.t >= pressed)
+    assert.deepEqual(frames.filter((f) => f.notFound).map((f) => f.t), [], 'the page never says "Not found"')
+    const left = frames.find((f) => f.hash === '#/lists')
+    const said = frames.find((f) => f.toast.startsWith('Deleted Kites.'))
+    assert.ok(left && left.t - pressed < 300, `the page is left with the press, not with the servers' answer (${left ? left.t - pressed : 'never'} ms)`)
+    assert.ok(said && said.t - pressed < 300, `and the words come with it (${said ? said.t - pressed : 'never'} ms)`)
+    assert.equal(await page.getByText('Kites', { exact: true }).count(), 0, 'the list is not among the lists')
   } finally {
     relay.setLatency(0)
   }

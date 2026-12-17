@@ -73,6 +73,34 @@ describe('NotifyProvider', () => {
     }
   })
 
+  it('with reduced motion the same words shown again dim and come back: nothing grows or moves', () => {
+    const animate = vi.fn((_frames: Keyframe[]) => ({ cancel: () => undefined, finished: new Promise(() => undefined) }))
+    const had = Object.getOwnPropertyDescriptor(Element.prototype, 'animate')
+    Object.defineProperty(Element.prototype, 'animate', { configurable: true, value: animate })
+    try {
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('prefers-reduced-motion'), media: query, addEventListener: () => undefined, removeEventListener: () => undefined }))
+      let notify: Notify = () => undefined
+      render(
+        <NotifyProvider>
+          <Grab onReady={(n) => (notify = n)} />
+        </NotifyProvider>,
+      )
+      act(() => notify('Prices are hidden.'))
+      expect(animate).not.toHaveBeenCalled()
+      act(() => notify('Prices are hidden.'))
+      expect(animate).toHaveBeenCalledTimes(1)
+      // The words (the new node), not the pill; opacity only.
+      expect(animate.mock.contexts[0]).toBe(screen.getByRole('status').querySelector('.toast__message'))
+      expect(animate.mock.calls[0]?.[0].every((frame) => Object.keys(frame).join() === 'opacity')).toBe(true)
+      act(() => notify('Link copied.'))
+      expect(animate).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+      if (had) Object.defineProperty(Element.prototype, 'animate', had)
+      else delete (Element.prototype as { animate?: unknown }).animate
+    }
+  })
+
   it('a quiet message is said in its own live region and never shown in the toast', () => {
     vi.useFakeTimers()
     let notify: Notify = () => undefined

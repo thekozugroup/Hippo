@@ -90,7 +90,7 @@ describe('useUnsentAnswer', () => {
     said.length = 0
     line('kites', 340)
     await result.current.sayUnsent('Saved. Not sent to friends yet.', 'Saved. Friends will see the update.', ['kites'])
-    expect(said).toEqual([{ words: 'Saved. Not sent to friends yet.', options: { quiet: true } }])
+    expect(said).toEqual([{ words: 'Saved. Not sent to friends yet.', options: { quiet: true, replace: true } }])
     expect(result.current.takeUnsent('kites').toast).toBeNull()
   })
 
@@ -99,7 +99,7 @@ describe('useUnsentAnswer', () => {
     const { result } = renderHook(() => useUnsentAnswer(deviceWith(() => waiting), say))
     window.setTimeout(() => (waiting = []), 30)
     await result.current.sayUnsent('Saved. Not sent to friends yet.', 'Saved. Friends will see the update.', ['kites'])
-    expect(said).toEqual([{ words: 'Saved. Friends will see the update.', options: { quiet: true, unsay: 'Your changes have reached friends.' } }])
+    expect(said).toEqual([{ words: 'Saved. Friends will see the update.', options: { quiet: true, replace: true, unsay: 'Your changes have reached friends.' } }])
     // The line that came for it goes at the same moment: nothing more is said for that.
     expect(result.current.takeUnsent('kites')).toEqual({ toast: null, soon: { unsent: 'Saved. Not sent to friends yet.', sent: 'Saved. Friends will see the update.', said: true } })
   })

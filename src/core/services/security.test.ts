@@ -163,6 +163,48 @@ describe('deleting a list whose link no server has yet', () => {
   })
 })
 
+describe('the check a list\'s page makes when it opens (repairOwnerList)', () => {
+  it('does not hold a change\'s send up while the relays take their time to answer what they hold', async () => {
+    const clock = testClock()
+    const net = network(clock)
+    const owner = testDevice(net, clock, 'owner')
+    const item = await createItem(owner.db, { title: 'Kite' }, clock.now())
+    const list = await createSharedList(owner, { name: 'Kites', itemIds: [item.id] })
+    expect((await publishList(owner, list.id)).ok).toBe(true)
+    // The relays are slow to answer a question (as when they are away); a send is refused at once.
+    let open: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (open = resolve))
+    let asked = 0
+    const fetch = owner.transport.fetch.bind(owner.transport)
+    owner.transport.fetch = async (...args) => {
+      asked += 1
+      await gate
+      return fetch(...args)
+    }
+    const check = repairOwnerList(owner, list.id)
+    await waitFor(() => asked > 0)
+    await updateSharedList(owner, list.id, { name: 'Kites and more' })
+    const sent = await Promise.race([syncList(owner, list.id), new Promise<'held'>((resolve) => setTimeout(() => resolve('held'), 300))])
+    expect(sent).not.toBe('held')
+    expect(sent).toMatchObject({ ok: true })
+    // The check then goes on with an answer that is older than that send. It takes nothing
+    // back, and does not send again what a relay took after the question was put.
+    let again = 0
+    const publish = owner.transport.publish.bind(owner.transport)
+    owner.transport.publish = async (...args) => {
+      again += 1
+      return publish(...args)
+    }
+    open()
+    expect((await check).ok).toBe(true)
+    expect(again).toBe(0)
+    expect(await owner.db.sharedLists.get(list.id)).toMatchObject({ name: 'Kites and more' })
+    expect((await owner.db.sharedLists.get(list.id))?.syncPending).toBeUndefined()
+    const g = await openAsGiver(net, buildShareLink(list, BASE), 'g', clock)
+    await waitFor(() => g.session.getSnapshot().meta?.name === 'Kites and more')
+  })
+})
+
 describe('deleting a list while a send of it is under way', () => {
   /** A list whose sends wait at the transport until `open()`. */
   async function heldSends(shared: boolean) {
@@ -175,30 +217,74 @@ describe('deleting a list while a send of it is under way', () => {
     let open: () => void = () => undefined
     const gate = new Promise<void>((resolve) => (open = resolve))
     const held = { count: 0 }
+    // What was sent, in the order it was handed to the servers: each event's slot and time.
+    const sent: { d: string; at: number }[] = []
     const publish = owner.transport.publish.bind(owner.transport)
     owner.transport.publish = async (...args) => {
       held.count += 1
       await gate
+      const event = args[0]
+      sent.push({ d: event.tags.find((t) => t[0] === 'd')?.[1] ?? '', at: event.created_at })
       return publish(...args)
     }
-    return { clock, net, owner, list, open, held }
+    return { clock, net, owner, list, open, held, sent }
   }
 
   it('a list no server has yet goes at once; the cut-off follows the send, and is the newer event', async () => {
-    const { clock, net, owner, list, open, held } = await heldSends(false)
+    const { clock, net, owner, list, open, held, sent } = await heldSends(false)
     const send = publishList(owner, list.id)
     await waitFor(() => held.count > 0)
     expect((await deleteSharedList(owner, list.id)).cutOff).toEqual({ listId: list.id, ok: false, events: [] })
     expect(await owner.db.sharedLists.get(list.id)).toBeUndefined()
     // The retry pass waits its turn behind the send, which reaches the servers after all.
     const repaired = repairRetiredLists(owner)
+    // (Time for the pass to build its events, were it not waiting: the clock has not moved.)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    const before = held.count
     open()
     expect((await send).ok).toBe(true)
     expect((await repaired).every((r) => r.ok)).toBe(true)
+    // Nothing of the cut-off was made while the send was held: each of its events is later
+    // than the send's event in the same slot. Made at the same moment, the two would carry the
+    // same time, and a server keeps whichever has the lower id.
+    expect(held.count).toBeGreaterThan(before)
+    const slots = new Map<string, number[]>()
+    for (const e of sent) slots.set(e.d, [...(slots.get(e.d) ?? []), e.at])
+    const twice = [...slots.values()].filter((times) => times.length > 1)
+    expect(twice.length).toBeGreaterThan(0)
+    for (const times of twice) expect(times.at(-1)).toBeGreaterThan(times[0]!)
     expect(await owner.db.sharedLists.get(list.id)).toBeUndefined()
     expect((await owner.db.retiredLists.get(topicOfList(list)))?.pending).toBeUndefined()
     const g = await openAsGiver(net, buildShareLink(list, BASE), 'g', clock)
     await waitFor(() => g.session.getSnapshot().status === 'unpublished')
+  })
+
+  it('a new link that is being made for a list deleted meanwhile does not bring the list back', async () => {
+    const clock = testClock()
+    const net = network(clock)
+    const owner = testDevice(net, clock, 'owner')
+    const item = await createItem(owner.db, { title: 'Kite' }, clock.now())
+    const list = await createSharedList(owner, { name: 'Kites', itemIds: [item.id] })
+    owner.transport.offline = true
+    await publishList(owner, list.id)
+    // The list is deleted (in another tab, say) just after "Make a new link" has read it.
+    const get = owner.db.sharedLists.get.bind(owner.db.sharedLists)
+    let read = 0
+    owner.db.sharedLists.get = (async (id: string) => {
+      const l = await get(id)
+      if (id === list.id && read++ === 0) await deleteSharedList(owner, list.id)
+      return l
+    }) as typeof owner.db.sharedLists.get
+    const rotated = await rotateList(owner, list.id).then(
+      () => 'made',
+      (e: unknown) => (isHippoError(e, 'not-found') ? 'not-found' : 'failed'),
+    )
+    owner.db.sharedLists.get = get
+    expect(read).toBeGreaterThan(0)
+    expect(rotated).toBe('not-found')
+    expect(await owner.db.sharedLists.get(list.id)).toBeUndefined()
+    // One retired record, the deletion's: none for a new link that was never made.
+    expect((await owner.db.retiredLists.toArray()).map((r) => r.reason)).toEqual(['deleted'])
   })
 
   it('a retry pass that had read the list before it was deleted passes over it, and still cuts it off', async () => {
@@ -241,7 +327,9 @@ describe('deleting a list while a send of it is under way', () => {
     await waitFor(() => held.count > 0)
     let deleted = false
     let gone = false
-    const deletion = deleteSharedList(owner, list.id).then((r) => {
+    // (`removed` is the word that the list is off the device: it comes before the cut-off's answer.)
+    let removed: 'before the answer' | 'after the answer' | null = null
+    const deletion = deleteSharedList(owner, list.id, { removed: () => (removed = deleted ? 'after the answer' : 'before the answer') }).then((r) => {
       deleted = true
       return r
     })
@@ -250,6 +338,8 @@ describe('deleting a list while a send of it is under way', () => {
       gone = true
     })()
     await waitFor(() => gone)
+    await waitFor(() => removed !== null)
+    expect(removed).toBe('before the answer')
     expect(deleted).toBe(false)
     open()
     await send

@@ -401,6 +401,8 @@ describe('a glide that begins inside a part that is on one', () => {
     noted = Element.prototype.animate
     Element.prototype.animate = function (this: Element, frames: Keyframe[], options: KeyframeAnimationOptions) {
       noted.call(this, frames, options)
+      // (Only a move is a glide: a fade or a raise is on no clock here.)
+      if ((frames[0] as { transform?: string }).transform === undefined) return {} as Animation
       const from = Number.parseFloat(String((frames[0] as { transform?: string }).transform).replace('translateY(', ''))
       const duration = Number(options.duration)
       const born = clock
@@ -498,6 +500,70 @@ describe('a glide that begins inside a part that is on one', () => {
     expect(seen(title)).toBe(-50)
     expect(seen(r1)).toBe(-30)
     expect(seen(r2)).toBe(22)
+  })
+
+  /** A list of rows inside a section, as on a list's page: the section moves for a fold above it. */
+  function Rows({ ids }: { ids: string[] }) {
+    const list = useRef<HTMLUListElement>(null)
+    useListMotion(list, true)
+    return (
+      <main className="sheet">
+        <section id="area">
+          <h2 id="title" />
+          <ul id="rows" ref={list}>
+            {ids.map((id) => (
+              <li key={id} id={id} />
+            ))}
+          </ul>
+          <p id="note" />
+        </section>
+      </main>
+    )
+  }
+
+  it('a list whose rows move while the part around it is on a glide takes that glide over too', () => {
+    document.body.innerHTML = ''
+    tops.set('r1', 0).set('r2', 52)
+    const { rerender } = render(<Rows ids={['r1', 'r2']} />)
+    const el = (id: string) => document.getElementById(id)!
+    glideFrom(el('area'), -100)
+    clock = 140
+    expect(seen(el('r2'))).toBe(-50)
+    moves.length = 0
+    // Half way, the first row is taken off: the second has 52px to go up.
+    tops.set('r2', 0)
+    // (Where the row is seen once the section's glide is on the row itself: 50px above its place.)
+    midway.set('r2', -50)
+    rerender(<Rows ids={['r2']} />)
+    expect(ended).toContain('area')
+    expect(on.get('area')?.()).toBe(0)
+    for (const id of ['title', 'note']) expect(seen(el(id))).toBe(-50)
+    // One glide is on the row, from where it is seen: 52px below its new place, less the 50px
+    // the section still had to go.
+    expect(seen(el('r2'))).toBe(2)
+    expect(moves.filter((m) => m.id === 'r2').at(-1)).toEqual({ id: 'r2', from: 'translateY(2px)' })
+    clock = 280
+    for (const id of ['title', 'note']) expect(seen(el(id))).toBe(0)
+  })
+
+  it('a row that comes while the part around its list is on a glide goes on with that glide, and does not rise', () => {
+    document.body.innerHTML = ''
+    tops.set('r1', 0).set('r2', 52)
+    const { rerender } = render(<Rows ids={['r1', 'r2']} />)
+    const el = (id: string) => document.getElementById(id)!
+    glideFrom(el('area'), -100)
+    clock = 140
+    moves.length = 0
+    tops.set('r3', 104)
+    rerender(<Rows ids={['r1', 'r2', 'r3']} />)
+    expect(ended).toContain('area')
+    // The new row is drawn in step with the rows it came under: it fades in, and is not lifted
+    // by a rise of its own on top of the way the section still had to go.
+    expect(faded).toEqual(['r3'])
+    for (const id of ['r1', 'r2', 'r3', 'title']) expect(seen(el(id))).toBe(-50)
+    expect(moves.filter((m) => m.id === 'r3' && m.from === 'translateY(8px)')).toEqual([])
+    clock = 280
+    expect(seen(el('r3'))).toBe(0)
   })
 })
 

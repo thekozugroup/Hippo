@@ -37,7 +37,7 @@ export async function syncAfterChange(core: Core, id: string): Promise<SyncRepor
 }
 
 /** The lists a change to this one has to be sent for: itself, and every other shared list that waits. */
-export async function dueAfterChange(core: Core, id: string): Promise<string[]> {
+async function dueAfterChange(core: Core, id: string): Promise<string[]> {
   return (await core.db.sharedLists.toArray()).filter((l) => l.status === 'published' && (l.id === id || l.syncPending === true)).map((l) => l.id)
 }
 
@@ -55,10 +55,13 @@ export interface SendResult {
 const NO_RESULT: SendResult = { summary: null, kind: 'sent', at: 0 }
 
 /** The words that answer a press whose result shows with a link, until the page has drawn it. */
-export interface LinkAnswer {
+interface LinkAnswer {
   part: LinkPart
   words: string
 }
+
+/** Given the lists that wait after a change, the ones the change's answer is about (`aboutChange`). */
+type About = (due: readonly string[]) => Promise<string[]>
 
 /** A result that says no server took what was sent. */
 export function notSent(summary: SyncSummary): boolean {
@@ -117,6 +120,12 @@ export function useEditorActions(list: SharedList, ensure?: () => Promise<Shared
     setWaitNow(without)
   }, [])
   const partOf = (id: string): LinkPart => (id === list.id && !isMainList(list) ? 'own' : 'main')
+  /**
+   * The parts of this page that are about these lists: the list's own link, and the wishlist's
+   * for the wishlist. A list with no part on this page (another list whose changes wait, sent
+   * in the same pass) is left out: what the page says of its links is not about that list.
+   */
+  const partsOf = (lists: readonly (SharedList | undefined)[]): LinkPart[] => lists.flatMap((l) => (l === undefined ? [] : isMainList(l) ? ['main' as const] : l.id === list.id ? ['own' as const] : []))
   // A send may end after the page was left. What it has to say is then shown on whatever screen
   // is there, as a toast that names the list it is about.
   const here = useRef(true)
@@ -251,9 +260,9 @@ export function useEditorActions(list: SharedList, ensure?: () => Promise<Shared
     // (A send that found nothing to send: the pass in the background had taken the change
     // already, and the change is with friends once nothing waits.)
     const { ok, lists } = await sentNow(reports, reports.every((r) => r.ok) && !summariseSync(reports).empty)
-    const waiting = ok ? [] : lists.flatMap((l) => (l !== undefined && l.syncPending ? [l.id] : []))
-    setChangeUnsent(waiting)
-    if (shown() && !ok) clearResults(...waiting.map(partOf))
+    const waiting = ok ? [] : lists.filter((l) => l !== undefined && l.syncPending === true)
+    setChangeUnsent(waiting.flatMap((l) => (l ? [l.id] : [])))
+    if (shown() && !ok) clearResults(...partsOf(waiting))
     return ok
   }
   const listWaits = async (id: string): Promise<boolean> => {
@@ -322,7 +331,7 @@ export function useEditorActions(list: SharedList, ensure?: () => Promise<Shared
    * made. When it gets through, the page says so where it said that changes wait: the line
    * folds away and its toast goes, or the link takes the warning's place.
    */
-  const answerWaiting = async (id: string, unsent: string, sent: string, shown: () => boolean): Promise<void> => {
+  const answerWaiting = async (id: string, unsent: string, sent: string, shown: () => boolean, about: About): Promise<void> => {
     const sending = syncAfterChange(core, id)
     sending.catch(() => undefined)
     const due = await dueAfterChange(core, id)
@@ -330,10 +339,29 @@ export function useEditorActions(list: SharedList, ensure?: () => Promise<Shared
     // changes that wait comes now, with the answer, and not when the send has given up.
     if (navigator.onLine === false) {
       setWaitNow((now) => [...new Set([...now, ...due])])
-      if (shown()) clearResults(...due.map(partOf))
+      if (shown()) clearResults(...partsOf(await core.db.sharedLists.bulkGet(due)))
     }
-    await sayUnsent(unsent, sent, due)
+    await sayUnsent(unsent, sent, await about(due))
     if (!(await changeSent(await sending, shown))) nudgeSyncRetry()
+  }
+  /**
+   * Which of the lists that wait after a change the change's answer is about (`About`), asked
+   * for before the change is stored. The line about changes that wait of one of those lists, in
+   * view, is the answer; the line of another list is not: it was there before the press and
+   * speaks of another link (the list's own link has a line, and the wishlist's switch is
+   * pressed: the toast answers, with the servers away and offline alike).
+   * The lists are the changed one and every list that waits because of this change (the
+   * wishlist that shows it). `wishlistOnly`: the change is whether the wishlist shows the list,
+   * which is about the wishlist alone.
+   */
+  const aboutChange = async (id: string, wishlistOnly: boolean): Promise<About> => {
+    const waited = new Set((await core.db.sharedLists.toArray()).flatMap((l) => (l.syncPending === true ? [l.id] : [])))
+    return async (due) => {
+      const main = (await core.db.sharedLists.bulkGet([...due])).find((l) => l !== undefined && isMainList(l))?.id
+      const own = due.filter((d) => (wishlistOnly ? d === main : d === id || !waited.has(d)))
+      const fallback = due.filter((d) => d === id || d === main)
+      return own.length > 0 ? own : fallback.length > 0 ? fallback : [...due]
+    }
   }
   /**
    * Whether a change (stored already) to this list cannot be sent now, and is answered at once
@@ -361,9 +389,10 @@ export function useEditorActions(list: SharedList, ensure?: () => Promise<Shared
       if (closes !== undefined && shown()) clearResults(closes)
       const id = ensure ? (await ensure()).id : list.id
       const waited = await knownToWait(id)
+      const about = await aboutChange(id, Object.keys(patch).every((k) => k === 'inWishlist'))
       await updateSharedList(core, id, patch)
       const sentWords = message ? `${message} Friends will see the update.` : 'Updated for friends.'
-      if (await answeredNow(id, waited, offline)) return answerWaiting(id, `${message ?? 'Saved.'} ${changeUnsentWords()}`, sentWords, shown)
+      if (await answeredNow(id, waited, offline)) return answerWaiting(id, `${message ?? 'Saved.'} ${changeUnsentWords()}`, sentWords, shown, about)
       const reports = await syncAfterChange(core, id)
       if (reports.length === 0) {
         if (message) say(message)
@@ -380,7 +409,7 @@ export function useEditorActions(list: SharedList, ensure?: () => Promise<Shared
       if (ok) return say(words)
       // Not sent: answered once this change is over, by the line about changes that wait or,
       // where that is not in view, by a toast (`useUnsentAnswer`).
-      return () => sayUnsent(words, sentWords, reports.map((r) => r.listId))
+      return async () => sayUnsent(words, sentWords, await about(reports.map((r) => r.listId)))
     })
 
   /** Puts a wish on the list or takes it off (picks, or added and left out for a list with a rule). */
@@ -390,10 +419,11 @@ export function useEditorActions(list: SharedList, ensure?: () => Promise<Shared
       const began = Date.now()
       const id = ensure ? (await ensure()).id : list.id
       const waited = await knownToWait(id)
+      const about = await aboutChange(id, false)
       await (on ? addWishToList(core, id, item.id) : removeWishFromList(core, id, item.id))
       // The wish's own control shows the change; the words are for screen readers.
       const words = isMainList(list) ? (on ? `${item.title} is back on your wishlist.` : `${item.title} left out of your wishlist.`) : on ? `${item.title} added to the list.` : `${item.title} taken off the list.`
-      if (await answeredNow(id, waited, offline)) return answerWaiting(id, `${words} ${changeUnsentWords()}`, `${words} Friends will see the update.`, shown)
+      if (await answeredNow(id, waited, offline)) return answerWaiting(id, `${words} ${changeUnsentWords()}`, `${words} Friends will see the update.`, shown, about)
       const reports = await syncAfterChange(core, id)
       await heardLate(reports, offline, () => anyWaits(reports), began)
       const ok = reports.length === 0 || (await changeSent(reports, shown))
@@ -402,7 +432,7 @@ export function useEditorActions(list: SharedList, ensure?: () => Promise<Shared
       // A change that no server has yet is answered as it is for a switch: the row is gone as
       // if all were well, so where the line about changes that wait is not in view, a toast says it.
       const unsent = `${words} ${changeUnsentWords()}`
-      return () => sayUnsent(unsent, `${words} Friends will see the update.`, reports.map((r) => r.listId))
+      return async () => sayUnsent(unsent, `${words} Friends will see the update.`, await about(reports.map((r) => r.listId)))
     })
 
   // One confirmation for one action: the result shows with the link (the banner under its box, or
@@ -432,6 +462,19 @@ export function useEditorActions(list: SharedList, ensure?: () => Promise<Shared
   )
   const sharedNotice = async (r: SyncReport, before = '') => {
     await heardLate([r], false, () => listWaits(r.listId))
+    // The wishlist was shared from a list's page, and the list was taken off the wishlist while
+    // that was sent: the page has no part for the wishlist's link any more. A result there
+    // ("Sent. Friends with the link can see it.") would read as being about this list, and
+    // "Copy the link" would speak of a link the page does not show. One toast says what is so.
+    if (partOf(r.listId) === 'main' && !isMainList(list) && (await core.db.sharedLists.get(list.id))?.inWishlist !== true) {
+      const { ok } = await sentNow([r])
+      clearResults('main')
+      setLinkSent({ id: r.listId, ok })
+      void requestPersistentStorage()
+      if (!ok) nudgeSyncRetry()
+      if (before) notify(before)
+      return say(ok ? 'Your wishlist is shared. This list is not on it.' : `Your wishlist is not shared yet. ${trying()} This list is not on it.`, before ? { quiet: true } : undefined)
+    }
     const ok = await showSent([r], 'sent', partOf(r.listId))
     setLinkSent({ id: r.listId, ok })
     void requestPersistentStorage()

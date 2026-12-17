@@ -2,7 +2,7 @@
 // (label, control and the words that say what is wrong) is brought into the window, unless all
 // of it already shows above the toast.
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { createCore, MemoryTransport } from '../core/index.ts'
+import { createCore, createSharedList, MemoryTransport } from '../core/index.ts'
 import { clearCaptureDraft } from './core/capture.ts'
 import { App } from './App.tsx'
 
@@ -33,6 +33,54 @@ async function sentEmpty(): Promise<{ part: HTMLElement; moved: ReturnType<typeo
   expect(document.querySelector('.toast:not(.is-leaving) .toast__message')?.textContent ?? '').toBe('')
   return { part: name.closest<HTMLElement>('.field')!, moved }
 }
+
+describe('a new list sent with no name', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+  })
+
+  it('the field takes focus and its whole part is brought into the window, as on the wish form', async () => {
+    drawn({ top: -20, bottom: 70 }, null)
+    const moved = vi.fn()
+    Element.prototype.scrollIntoView = moved
+    const core = createCore({ dbName: `list-field-error-${Math.random()}`, transport: new MemoryTransport() })
+    window.location.hash = '#/list/new'
+    render(<App core={core} />)
+    const name = await screen.findByRole('textbox', { name: 'List name' })
+    fireEvent.change(name, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create list' }))
+    await waitFor(() => expect(name).toHaveFocus())
+    expect(name).toHaveAttribute('aria-invalid', 'true')
+    await waitFor(() => expect(moved).toHaveBeenCalledTimes(1))
+    expect(moved.mock.contexts[0]).toBe(name.closest('.field'))
+    expect(moved).toHaveBeenCalledWith(expect.objectContaining({ block: 'center' }))
+  })
+})
+
+describe('a list\'s details saved with no name', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+  })
+
+  it('the field takes focus and its whole part is brought into the window', async () => {
+    drawn({ top: -20, bottom: 70 }, null)
+    const moved = vi.fn()
+    Element.prototype.scrollIntoView = moved
+    const core = createCore({ dbName: `list-details-error-${Math.random()}`, transport: new MemoryTransport() })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [] })
+    window.location.hash = `#/list/${list.id}`
+    render(<App core={core} />)
+    const name = await screen.findByDisplayValue('Kites')
+    fireEvent.change(name, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save details' }))
+    await waitFor(() => expect(name).toHaveFocus())
+    expect(name).toHaveAttribute('aria-invalid', 'true')
+    await waitFor(() => expect(moved).toHaveBeenCalledTimes(1))
+    expect(moved.mock.contexts[0]).toBe(name.closest('.field'))
+  })
+})
 
 describe('a wish form sent with a field to fix', () => {
   beforeEach(() => {

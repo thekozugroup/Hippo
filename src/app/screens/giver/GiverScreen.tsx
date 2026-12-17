@@ -482,7 +482,7 @@ function SeeWhole({ showAll }: { showAll: { href: string } | { onClick: () => vo
   return (
     <p>
       {'href' in showAll ? (
-        <a className="app-text-link" href={showAll.href}>
+        <a className="app-text-link app-text-link--line" href={showAll.href}>
           See the whole wishlist
         </a>
       ) : (

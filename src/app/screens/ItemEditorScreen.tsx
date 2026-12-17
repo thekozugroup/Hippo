@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ClipboardEvent, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 import { Archive, ArchiveRestore, ChevronDown, Plus, Trash2, X } from 'lucide-react'
 import { useLocation } from 'wouter'
-import { Button, Chip, EmptyState, LinkButton, motionOff, Skeleton, TextField, Thumb, TwoTone } from '../../ui/index.ts'
+import { Button, Chip, EmptyState, LinkButton, Skeleton, TextField, Thumb, TwoTone } from '../../ui/index.ts'
 import { BottomSheet } from '../../ui/components/BottomSheet.tsx'
 import { MoneyField } from '../../ui/components/MoneyField.tsx'
 import { Select } from '../../ui/components/Select.tsx'
@@ -45,6 +45,7 @@ import { useNotify } from '../core/notify.ts'
 import { requestPersistentStorage } from '../core/storage.ts'
 import { AppScreen } from '../layout/AppScreen.tsx'
 import { CURRENCIES, IMPORTANCE_LABEL, moneyInputValue, parseMoneyInput, priceExample, safeUrl } from '../lib/format.ts'
+import { focusFirstError } from '../lib/focusFirstError.ts'
 import { clearFormDraft, readFormDraft, writeFormDraft } from '../lib/form-draft.ts'
 import { markFresh } from '../lib/fresh-item.ts'
 import { isNativeApp, lookupOnDevice } from '../native/index.ts'
@@ -189,27 +190,6 @@ function parseItemDraft(v: unknown): ItemDraft | null {
 
 function draftKeyFor(item: Item | null): string {
   return item ? `item:${item.id}` : 'item:new'
-}
-
-/**
- * The first field with something to fix takes focus, and is brought into the window together
- * with the words under it that say what is wrong. Focus alone brings in the field's own box: on
- * a short window that leaves a red field at the bottom edge with its reason below the edge. So
- * the page is moved by the field's whole part (label, control and error), to the middle of the
- * window, unless all of it shows already (above a toast, where one is showing).
- */
-function focusFirstError(): void {
-  window.requestAnimationFrame(() => {
-    const el = document.querySelector<HTMLElement>('.item-form [aria-invalid="true"], .item-form .field__error')
-    if (!el) return
-    el.focus({ preventScroll: true })
-    const part = el.closest<HTMLElement>('.field') ?? el
-    const box = part.getBoundingClientRect()
-    const toast = document.querySelector('.toast-region:not(.toast-region--inline)')?.getBoundingClientRect()
-    const floor = toast !== undefined && toast.height > 0 ? toast.top : window.innerHeight
-    if (box.top >= 0 && box.bottom <= floor) return
-    part.scrollIntoView?.({ block: 'center', behavior: motionOff() ? 'instant' : 'smooth' })
-  })
 }
 
 type LookupNote = { kind: 'pending' | 'done'; text: string } | { kind: 'off-hint' }
@@ -614,7 +594,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
       // The field shows what is wrong, takes focus and is brought into the window: the words are
       // only said. (A toast would sit over the last fields of the form, on the reason it announces.)
       notify(`Please check ${Object.keys(errs).length === 1 ? 'one field' : `${Object.keys(errs).length} fields`}.`, { quiet: true })
-      focusFirstError()
+      focusFirstError('.item-form')
       return
     }
     setSaving(true)
@@ -671,7 +651,7 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
     } catch (err) {
       setSaving(false)
       setErrors({ form: isHippoError(err, 'invalid-input') ? `Something is too long or not valid: ${err.message}` : 'Could not save. Please try again.' })
-      focusFirstError()
+      focusFirstError('.item-form')
     }
   }
 

@@ -1,5 +1,5 @@
-import { useRef } from 'react'
-import { render } from '@testing-library/react'
+import { useEffect, useRef, useState } from 'react'
+import { act, render } from '@testing-library/react'
 import { expectReplacement, replacementExpected } from '../../../ui/focusExpected.ts'
 import { useFocusOnReplaced } from './useFocusOnReplaced.ts'
 
@@ -34,7 +34,168 @@ afterEach(() => {
   expectReplacement(0)
 })
 
+/** The page as it is: the pressed button is outside the link's part, and busy until its send is over. */
+function Page({ stopped, sending }: { stopped: boolean; sending: boolean }) {
+  const area = useRef<HTMLDivElement>(null)
+  useFocusOnReplaced(area, stopped, '[data-share-again]')
+  return (
+    <main>
+      <h1 tabIndex={-1}>Kites</h1>
+      <div ref={area}>
+        {stopped ? (
+          <button id="again" data-share-again>
+            Share again
+          </button>
+        ) : (
+          <input id="link" readOnly />
+        )}
+      </div>
+      {!stopped || sending ? <button id="stop">Stop sharing</button> : null}
+    </main>
+  )
+}
+
+/** The pressed button in a part of its own, which takes it away by itself (no render of the link's part). */
+let endSend = () => {}
+function Manage() {
+  const [sending, setSending] = useState(true)
+  useEffect(() => {
+    endSend = () => setSending(false)
+  }, [])
+  return sending ? <button id="stop">Stop sharing</button> : null
+}
+function LinkPart({ stopped }: { stopped: boolean }) {
+  const area = useRef<HTMLDivElement>(null)
+  useFocusOnReplaced(area, stopped, '[data-share-again]')
+  return (
+    <div ref={area}>
+      {stopped ? (
+        <button id="again" data-share-again>
+          Share again
+        </button>
+      ) : (
+        <input id="link" readOnly />
+      )}
+    </div>
+  )
+}
+function Parts({ stopped }: { stopped: boolean }) {
+  return (
+    <>
+      <LinkPart stopped={stopped} />
+      <Manage />
+    </>
+  )
+}
+
 describe('useFocusOnReplaced', () => {
+  it('a pressed button that another part of the page takes away later: focus is taken as the page changes, before a frame', async () => {
+    const { rerender, container } = render(<Parts stopped={false} />)
+    container.querySelector<HTMLElement>('#stop')!.focus()
+    rerender(<Parts stopped />)
+    expect(focused()).toBe('stop')
+    act(() => endSend())
+    // (No frame has passed: only what was queued by the change itself has run.)
+    await Promise.resolve()
+    expect(focused()).toBe('again')
+  })
+
+  it('a pressed button whose part of the page folds away (it cannot be used, and is taken out later): focus is taken with that commit', () => {
+    function Folding({ stopped }: { stopped: boolean }) {
+      return (
+        <>
+          <LinkPart stopped={stopped} />
+          <div inert={stopped}>
+            <button id="stop">Stop sharing</button>
+          </div>
+        </>
+      )
+    }
+    const { rerender, container } = render(<Folding stopped={false} />)
+    container.querySelector<HTMLElement>('#stop')!.focus()
+    rerender(<Folding stopped />)
+    expect(focused()).toBe('again')
+  })
+
+  it('a change elsewhere on the page after the time the hand-over is watched for takes no focus', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] })
+    try {
+      const { rerender } = render(<Parts stopped={false} />)
+      rerender(<Parts stopped />)
+      // (Focus was on the page as a whole, and the person has left it there.)
+      document.querySelector<HTMLElement>('#again')!.blur()
+      vi.advanceTimersByTime(1500)
+      act(() => endSend())
+      await Promise.resolve()
+      expect(focused()).toBe('BODY')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a change elsewhere on the page takes no focus that the person has put somewhere', async () => {
+    const { rerender, container } = render(
+      <>
+        <input id="name" />
+        <Parts stopped={false} />
+      </>,
+    )
+    container.querySelector<HTMLElement>('#name')!.focus()
+    rerender(
+      <>
+        <input id="name" />
+        <Parts stopped />
+      </>,
+    )
+    act(() => endSend())
+    await Promise.resolve()
+    expect(focused()).toBe('name')
+  })
+
+  it('a change elsewhere on the page while the sheet that asked is still open takes no focus from it', async () => {
+    const { rerender } = render(
+      <>
+        <Parts stopped={false} />
+        <dialog open />
+      </>,
+    )
+    rerender(
+      <>
+        <Parts stopped />
+        <dialog open />
+      </>,
+    )
+    expect(focused()).toBe('BODY')
+    act(() => endSend())
+    await Promise.resolve()
+    expect(focused()).toBe('BODY')
+  })
+
+  it('a pressed button that goes a commit after the change: focus is taken in that commit, not a frame later', () => {
+    const { rerender, container } = render(<Page stopped={false} sending={false} />)
+    container.querySelector<HTMLElement>('#stop')!.focus()
+    // Sharing is stopped on this device; the button is busy until the servers have answered.
+    rerender(<Page stopped sending />)
+    expect(focused()).toBe('stop')
+    // The send is over: the button goes.
+    rerender(<Page stopped sending={false} />)
+    expect(focused()).toBe('again')
+  })
+
+  it('that is over after the time the hand-over is watched for: focus on the page is then the person\'s', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] })
+    try {
+      const { rerender, container } = render(<Page stopped={false} sending={false} />)
+      container.querySelector<HTMLElement>('#stop')!.focus()
+      rerender(<Page stopped sending />)
+      vi.advanceTimersByTime(1500)
+      rerender(<Page stopped sending={false} />)
+      expect(focused()).toBe('BODY')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('puts focus on what took the pressed button\'s place in the same commit, before a frame is drawn', () => {
     const { rerender, container } = render(<Link stopped={false} />)
     container.querySelector<HTMLElement>('#stop')!.focus()

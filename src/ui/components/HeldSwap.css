@@ -1,0 +1,29 @@
+/* One place, two contents for a moment (`HeldSwap`): the one that leaves is laid over the place
+   and fades out; the one that came fades in. Opacity only. */
+.held-swap {
+  position: relative;
+}
+
+.held-swap__part.is-leaving {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  pointer-events: none;
+  animation: held-swap-out var(--dur-exit) var(--ease-in) forwards;
+}
+
+.held-swap__part.is-in {
+  animation: held-swap-in var(--dur) var(--ease) backwards;
+}
+
+@keyframes held-swap-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes held-swap-in {
+  from {
+    opacity: 0;
+  }
+}

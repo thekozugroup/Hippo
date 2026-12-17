@@ -9,6 +9,11 @@
   pointer-events: none;
 }
 
+/* Lifted clear of the control whose press it answers (Toast.tsx). */
+.toast-region:not(.toast-region--inline) {
+  transform: translateY(calc(-1 * var(--toast-lift, 0px)));
+}
+
 /* A screen with a floating action: messages sit above it, never over it. */
 html[data-fab] .toast-region:not(.toast-region--inline) {
   inset-block-end: calc(2 * var(--h-lg) + var(--sp-9) + var(--sp-3) + var(--inset-bottom));

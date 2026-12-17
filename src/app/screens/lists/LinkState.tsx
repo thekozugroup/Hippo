@@ -1,10 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { CloudOff, Copy, RefreshCw, Send, Share2 } from 'lucide-react'
 import { Button, SuccessCheck, TextField, cx } from '../../../ui/index.ts'
 import { IconSwap } from '../../../ui/components/IconSwap.tsx'
 import { LabelSwap } from '../../../ui/components/LabelSwap.tsx'
 import { useFollowMotion } from '../../../ui/followMotion.ts'
 import { Unfold } from '../../../ui/components/Unfold.tsx'
+import { HeldSwap } from '../../../ui/components/HeldSwap.tsx'
+import { leaveGhost } from '../../../ui/ghost.ts'
 import { isMainList, type SharedList } from '../../../core/index.ts'
 import { hurrySyncRetry } from '../../core/core.ts'
 import { useHeld } from '../../lib/useHeld.ts'
@@ -17,6 +19,7 @@ import type { SyncSummary } from '../../lib/format.ts'
 import { SyncFeedback, type FeedbackKind } from './SyncFeedback.tsx'
 import { LINK_WORDS, useLinkWords, type Waits } from './useLinkWords.ts'
 import { REACHED } from './useUnsentAnswer.ts'
+import { useAnswerPlace } from './useAnswerPlace.ts'
 import { useFocusOnReplaced } from './useFocusOnReplaced.ts'
 import { notSent, type Actions } from './useEditorActions.ts'
 import { linkTaken, linkWaits, NOT_HEARD, partOfList, resultSaid, resultShown, sendStage, useLinkWarning, useShownStatus, useStopUnsent, useWaitingLine, type LinkPart } from './linkStatus.ts'
@@ -26,7 +29,7 @@ function buttonName(verb: string, label: string | undefined): string | undefined
   return label ? `${verb} ${label.charAt(0).toLowerCase()}${label.slice(1)}` : undefined
 }
 
-export function ShareLinkBox({
+function ShareLinkBox({
   link,
   title,
   shareText = `My wishlist: ${title}`,
@@ -96,7 +99,7 @@ export function ShareLinkBox({
 }
 
 /** How long a send may take before the page says in words that it is still going on. */
-export const SLOW_SEND_MS = 5000
+const SLOW_SEND_MS = 5000
 
 /**
  * The words of a button that is busy with a send. After 5 seconds they say that the send is
@@ -109,47 +112,6 @@ export function BusyLabel({ busy, children }: { busy: boolean; children: string 
     if (slow) notify('Still sending…', { quiet: true })
   }, [slow, notify])
   return <LabelSwap from={children} to="Still sending…" swapped={slow} fit />
-}
-
-/** How long the words that answer a press wait for the page to draw its result. */
-const ANSWER_DRAWN_MS = 400
-
-/**
- * A press made elsewhere on the page whose result is in this link's part: once the result is
- * drawn, says whether it is in view (`giveAnswer`; `answeredAt` then shows the words or only
- * says them).
- */
-function useAnswerPlace(area: RefObject<HTMLElement | null>, part: LinkPart, actions: Actions): void {
-  const { answer, giveAnswer } = actions
-  const answerLate = useRef(0)
-  const answerSeen = useRef(0)
-  // (After every commit while an answer waits: the result can be drawn a commit after the answer
-  // is known, when the list is read again. Once given, the answer is no longer `answer`.)
-  useLayoutEffect(() => {
-    if (answer?.part !== part) return
-    window.clearTimeout(answerLate.current)
-    window.cancelAnimationFrame(answerSeen.current)
-    // (Not one that is being wiped away: that is the result of the send before.)
-    const result = () => [...(area.current?.querySelectorAll(`[data-link-result="${part}"]`) ?? [])].find((el) => el.closest('[inert]') === null)
-    if (!result()) {
-      // Not drawn yet. The words wait for it a short while, and are shown if it does not come.
-      answerLate.current = window.setTimeout(() => giveAnswer(answer, false), ANSWER_DRAWN_MS)
-      return
-    }
-    // Where it is, is read once the window has come to rest: the page's parts move the window
-    // in this same commit (a change above the window takes the window with it), after this.
-    answerSeen.current = window.requestAnimationFrame(() => {
-      const box = result()?.getBoundingClientRect()
-      giveAnswer(answer, box !== undefined && box.top >= 0 && box.bottom <= window.innerHeight)
-    })
-  })
-  useEffect(
-    () => () => {
-      window.clearTimeout(answerLate.current)
-      window.cancelAnimationFrame(answerSeen.current)
-    },
-    [],
-  )
 }
 
 /** The state of one link: share it, it is waiting for a relay, the link itself, or stopped. */
@@ -224,7 +186,9 @@ export function LinkState({
   })
   // Two links on one page each have a "Try again": each is named for its link.
   const retryName = label ? `Try again: ${label.charAt(0).toLowerCase()}${label.slice(1)}` : undefined
-  useFocusOnReplaced(area, status === 'unpublished' && (send === 'unpublish' || kind === 'stopped' || stopUnsent), '[data-share-start], [data-share-retry]')
+  // A stop made on this page: the page shows it once its send is over (`useShownStatus`), with
+  // its result, and the button that was busy with it goes in that commit.
+  useFocusOnReplaced(area, status === 'unpublished' && (kind === 'stopped' || stopUnsent), '[data-share-start], [data-share-retry]')
   useFocusOnReplaced(area, linkPending && send === null && kind === 'rotated', '[data-share-retry]')
   // A result that the page showed as a warning in the link's place ("Not shared yet", "Sharing
   // not stopped yet") is over when the warning goes by itself: it is not shown under what takes
@@ -283,6 +247,16 @@ export function LinkState({
   const [stopCame, setStopCame] = useState(false)
   if (!stopUnsent && !stopCame && status !== 'unpublished') setStopCame(true)
   useAnswerPlace(area, part, actions)
+  // Whether this part of the page is still there (see `LinkBoxPart`). (A part's own effects are
+  // ended before those of what is inside it.)
+  const here = useRef(true)
+  useLayoutEffect(() => {
+    here.current = true
+    return () => {
+      here.current = false
+    }
+  }, [])
+  const stays = useCallback(() => here.current, [])
   // What this part says of a send: that a new link is going out, or the result of the last one.
   // It has one place, under the link's box or under the button, and it comes and goes there
   // under a clip (`Unfold`): a result that is over is wiped away while what follows glides up,
@@ -379,12 +353,12 @@ export function LinkState({
       {/* The note of a link that was not shared, folding away (it is held while it leaves). */}
       <Unfold key="note" open={false} follow={false} />
       {/* Just shared: the link is revealed where the button was, so it is clear where it came from. */}
-      <div key="box" className={cx('app-stack', boxCame && 'motion-unfold')}>
+      <LinkBoxPart key="box" className={cx('app-stack', boxCame && 'motion-unfold')} stays={stays}>
         <ShareLinkBox link={link} title={title} unsent={list.linkPending === true && !taken} {...(shareText ? { shareText } : {})} {...(hint ? { hint } : {})} {...(label ? { label } : {})} {...(testId ? { testId } : {})} />
         <Unfold open={saidShown} follow={false}>
           {said}
         </Unfold>
-      </div>
+      </LinkBoxPart>
       {/* "Sharing stopped." of a list that is shared again, folding away under the box (held while it leaves, like the note). */}
       <Unfold key="result" open={false} follow={false} />
       {/* It comes and goes by itself: revealed, and folded away again, while what follows glides
@@ -399,22 +373,51 @@ export function LinkState({
 }
 
 /**
+ * The link's box with the result under it. When the link stops being shared while the page is
+ * looked at (a stop, a new link that no server took), the button or the warning that takes its
+ * place is drawn in the same commit. The box and its result are not gone in that frame: a copy
+ * stays where they were seen and fades (`leaveGhost`), over what comes in their place. Not when
+ * the page itself, or the part of it the link is in, goes (`stays`).
+ */
+function LinkBoxPart({ className, stays, children }: { className: string; stays: () => boolean; children: ReactNode }) {
+  const el = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const box = el.current
+    return () => {
+      if (box && stays()) leaveGhost(box)
+    }
+  }, [stays])
+  return (
+    <div ref={el} className={className}>
+      {children}
+    </div>
+  )
+}
+
+/**
  * What is said of a send of a link, where that link is: that a new link is being sent (the box
  * shows it already, and no server has it yet; after a while, that it is taking long), or the
  * result of the last send (`summary`, of `kind`). `part`: the link it speaks of. It is put in an
  * `Unfold`, which reveals it and wipes it away.
  */
-export function SendSaid({ summary, kind, sending, part }: { summary: SyncSummary | null; kind: FeedbackKind; sending: boolean; part?: LinkPart }) {
+function SendSaid({ summary, kind, sending, part }: { summary: SyncSummary | null; kind: FeedbackKind; sending: boolean; part?: LinkPart }) {
   const slow = useHeld(sending, SLOW_SEND_MS)
+  // One place, and what is in it changes: the last result, then the words that a new link is
+  // going out, then that link's result. Each fades into the next, and while the new link goes
+  // out the place keeps the height the last result had, so what follows (the pressed "Make a
+  // new link" among it) does not move up for one line and down again for the result.
   // (Any other send that takes long says so in its own button: `BusyLabel`.)
-  if (sending) {
-    return (
-      <p className="app-note" role="status">
-        {slow ? 'Still sending the new link…' : 'Sending the new link…'}
-      </p>
-    )
-  }
-  return summary !== null ? <SyncFeedback summary={summary} kind={kind} part={part} /> : null
+  return (
+    <HeldSwap stage={sending ? 'sending' : summary !== null ? `${kind} ${notSent(summary)}` : 'none'} hold={sending}>
+      {sending ? (
+        <p className="app-note" role="status">
+          {slow ? 'Still sending the new link…' : 'Sending the new link…'}
+        </p>
+      ) : summary !== null ? (
+        <SyncFeedback summary={summary} kind={kind} part={part} />
+      ) : null}
+    </HeldSwap>
+  )
 }
 
 /**

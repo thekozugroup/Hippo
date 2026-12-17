@@ -185,7 +185,8 @@
     color: ButtonText;
     forced-color-adjust: auto;
   }
-  .btn:disabled {
+  .btn:disabled,
+  .btn[aria-disabled='true']:not(.is-loading) {
     color: GrayText;
     border-color: GrayText;
   }

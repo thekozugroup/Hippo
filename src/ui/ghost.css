@@ -1,0 +1,15 @@
+/* The copy a replaced part leaves where it was seen (`leaveGhost`): fixed to the window, over
+   what took its place, fading. Nothing in it animates by itself or takes a press. */
+.ghost {
+  position: fixed;
+  z-index: 1;
+  margin: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  pointer-events: none;
+}
+.ghost,
+.ghost * {
+  animation: none !important;
+  transition: none !important;
+}

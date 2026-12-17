@@ -43,6 +43,54 @@ describe('Button', () => {
     expect(onClick).not.toHaveBeenCalled()
   })
 
+  it('a button that is disabled while it has focus keeps focus, says it is disabled and ignores presses', async () => {
+    const onClick = vi.fn()
+    const view = (disabled: boolean) => (
+      <>
+        <Button disabled={disabled} onClick={onClick}>
+          Save details
+        </Button>
+        <button type="button">Next</button>
+      </>
+    )
+    const { rerender } = render(view(false))
+    const btn = screen.getByRole('button', { name: 'Save details' })
+    btn.focus()
+    rerender(view(true))
+    expect(btn).toHaveFocus()
+    expect(btn).not.toBeDisabled()
+    expect(btn).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.keyboard('{Enter}')
+    await userEvent.click(btn)
+    expect(onClick).not.toHaveBeenCalled()
+    // Once focus has left it, it is disabled as any other.
+    await userEvent.tab()
+    expect(screen.getByRole('button', { name: 'Next' })).toHaveFocus()
+    expect(btn).toBeDisabled()
+    expect(btn).not.toHaveAttribute('aria-disabled')
+    // And it is enabled again as any other.
+    rerender(view(false))
+    await userEvent.click(btn)
+    expect(onClick).toHaveBeenCalledTimes(1)
+  })
+
+  it('a submit button held that way does not send its form', async () => {
+    const onSubmit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault())
+    const view = (disabled: boolean) => (
+      <form onSubmit={onSubmit}>
+        <Button type="submit" disabled={disabled}>
+          Save
+        </Button>
+      </form>
+    )
+    const { rerender } = render(view(false))
+    const btn = screen.getByRole('button', { name: 'Save' })
+    btn.focus()
+    rerender(view(true))
+    await userEvent.keyboard('{Enter}')
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
   it('hides the icon from assistive tech and applies the variant class', () => {
     render(
       <Button variant="primary" size="md" icon={<svg data-testid="icon" />}>

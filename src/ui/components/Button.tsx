@@ -1,4 +1,4 @@
-import type { ComponentPropsWithRef, MouseEvent, ReactNode } from 'react'
+import { useState, type ComponentPropsWithRef, type FocusEvent, type MouseEvent, type ReactNode } from 'react'
 import { cx } from '../cx.ts'
 import './Button.css'
 
@@ -58,7 +58,12 @@ function Inner({ icon, loading, children }: Pick<ButtonCommon, 'icon' | 'loading
   )
 }
 
-/** Pill button. Loading keeps focus and ignores clicks; `disabled` uses the native attribute. */
+/**
+ * Pill button. Loading keeps focus and ignores clicks. `disabled` uses the native attribute,
+ * except on a button that has focus when it is disabled (a "Save" that has just saved): the
+ * native attribute would drop focus to the page, so that button stays where focus is, says it is
+ * disabled (`aria-disabled`) and ignores presses, until focus leaves it.
+ */
 export function Button({
   variant,
   size,
@@ -68,24 +73,40 @@ export function Button({
   children,
   className,
   onClick,
+  onFocus,
+  onBlur,
+  disabled,
   type = 'button',
   ...rest
 }: ButtonProps) {
+  const [focused, setFocused] = useState(false)
+  const held = disabled === true && focused
   const handleClick = (e: MouseEvent<HTMLButtonElement>) => {
-    if (loading) {
+    if (loading || held) {
       e.preventDefault()
       return
     }
     onClick?.(e)
   }
+  const handleFocus = (e: FocusEvent<HTMLButtonElement>) => {
+    setFocused(true)
+    onFocus?.(e)
+  }
+  const handleBlur = (e: FocusEvent<HTMLButtonElement>) => {
+    setFocused(false)
+    onBlur?.(e)
+  }
   return (
     <button
       {...rest}
       type={type}
+      disabled={disabled && !held}
       className={classes({ variant, size, loading, fullWidth, children }, className)}
       aria-busy={loading || undefined}
-      aria-disabled={loading || undefined}
+      aria-disabled={loading || held || undefined}
       onClick={handleClick}
+      onFocus={handleFocus}
+      onBlur={handleBlur}
     >
       <Inner icon={icon} loading={loading}>
         {children}
