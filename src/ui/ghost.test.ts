@@ -106,6 +106,38 @@ describe('leaveGhost', () => {
     expect(fades.find((f) => f.el === ghost)?.options).toMatchObject({ duration: 160, easing: 'ease-out' })
   })
 
+  it('two parts that leave copies in one commit hold what comes back once; a later copy holds it back again', async () => {
+    const box = page(200)
+    const section = box.parentElement!
+    section.insertAdjacentHTML('beforeend', '<div class="unfold" id="result"><p>Sharing stopped.</p></div>')
+    const result = section.querySelector<HTMLElement>('#result')!
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('ghost')) return new DOMRect(Number.parseFloat(this.style.left), Number.parseFloat(this.style.top), 358, 40)
+      return this.id === 'next' ? new DOMRect(0, 0, 0, 0) : new DOMRect(16, 200, 358, 40)
+    })
+    leaveGhost(box)
+    box.remove()
+    leaveGhost(result, { top: 530 })
+    result.remove()
+    section.insertAdjacentHTML('beforeend', '<div id="came">The link</div>')
+    await Promise.resolve()
+    await Promise.resolve()
+    const came = section.querySelector('#came')!
+    expect(document.querySelectorAll('.ghost')).toHaveLength(2)
+    expect(fades.filter((f) => f.el === came)).toHaveLength(1)
+    // Its fade is over. It is closed, and shown again when the next part leaves beside it: it is held back again.
+    fades.find((f) => f.el === came)!.finish()
+    await Promise.resolve()
+    await Promise.resolve()
+    came.setAttribute('hidden', '')
+    section.insertAdjacentHTML('beforeend', '<div id="other">Share again</div>')
+    leaveGhost(section.querySelector<HTMLElement>('#other')!)
+    section.querySelector('#other')!.remove()
+    came.removeAttribute('hidden')
+    await Promise.resolve()
+    expect(fades.filter((f) => f.el === came)).toHaveLength(2)
+  })
+
   it('where what takes the part\'s place begins lower than the part did, the copy is cut off above it; not where it begins at the same place or higher', async () => {
     const cutFor = async (replacementTop: number | null) => {
       const box = page(200)

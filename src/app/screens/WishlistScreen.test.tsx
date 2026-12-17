@@ -14,6 +14,8 @@ async function openWishlist() {
   render(<App core={core} />)
   await screen.findByRole('heading', { level: 1, name: 'Wishlist' })
   await screen.findByText('Kite')
+  // (The categories are read apart from the wishes, and can come a moment after them.)
+  await screen.findByRole('button', { name: 'Kitchen' })
 }
 
 const countLine = () => screen.getAllByRole('status').find((n) => n.classList.contains('sr-only') && n.closest('main'))

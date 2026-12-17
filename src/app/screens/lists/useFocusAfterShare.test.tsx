@@ -197,6 +197,37 @@ describe('useFocusAfterShare', () => {
     }
   })
 
+  it('leaves focus that a click put on the page\'s heading while the share was still being sent; focus the app parked there is taken', async () => {
+    for (const by of ['the person', 'the app'] as const) {
+      const { rerender, container, unmount } = render(
+        <>
+          <FocusKeeper />
+          <Link state="draft" />
+        </>,
+      )
+      container.querySelector<HTMLElement>('#share')!.focus()
+      rerender(
+        <>
+          <FocusKeeper />
+          <Link state="sending" />
+        </>,
+      )
+      const heading = container.querySelector<HTMLElement>('h1')!
+      // A click on the heading gives it focus (it takes focus from a press, and from the app).
+      if (by === 'the person') heading.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      heading.focus()
+      rerender(
+        <>
+          <FocusKeeper />
+          <Link state="shared" />
+        </>,
+      )
+      await frames()
+      expect(focused()).toBe(by === 'the person' ? 'H1' : 'copy')
+      unmount()
+    }
+  })
+
   it('and takes it as before where the person pressed nothing meanwhile, with the app\'s shell on the page', async () => {
     const { rerender, container } = render(
       <>

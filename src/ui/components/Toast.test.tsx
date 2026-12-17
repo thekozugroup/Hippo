@@ -164,8 +164,22 @@ describe('Toast: its place after a press', () => {
   })
 
   let timings: KeyframeAnimationOptions[] = []
+  // Whether the animations that are started are still running when they are asked, and which were cancelled.
+  let running = true
+  let cancelled: string[] = []
+  // The animations that were held, and at which time of theirs.
+  let heldAt: number[] = []
+  // How far the stylesheet's way in of a toast is, in ms (none where the page has no such animation).
+  let firstWayIn: number | null = null
   beforeEach(() => {
     timings = []
+    running = true
+    cancelled = []
+    heldAt = []
+    firstWayIn = null
+  })
+  afterEach(() => {
+    delete (Element.prototype as { getAnimations?: unknown }).getAnimations
   })
   /** What is animated from here on: the element's class and its keyframes. */
   function animations(): [string, Keyframe[]][] {
@@ -173,7 +187,30 @@ describe('Toast: its place after a press', () => {
     Element.prototype.animate = function (this: Element, frames: Keyframe[], options: KeyframeAnimationOptions) {
       seen.push([this.className, frames])
       timings.push(options)
-      return { finished: new Promise(() => undefined) } as never
+      const name = this.className
+      return {
+        finished: new Promise(() => undefined),
+        get playState() {
+          return running ? 'running' : 'finished'
+        },
+        cancel: () => cancelled.push(name),
+        pause: () => undefined,
+        set currentTime(at: number) {
+          heldAt.push(at)
+        },
+      } as never
+    } as never
+    Element.prototype.getAnimations = function (this: Element) {
+      return this.classList.contains('toast') && firstWayIn !== null
+        ? [
+            {
+              animationName: 'toast-in',
+              get currentTime() {
+                return firstWayIn
+              },
+            },
+          ]
+        : []
     } as never
     window.matchMedia = ((q: string) => ({ matches: false, media: q })) as never
     return seen
@@ -234,8 +271,160 @@ describe('Toast: its place after a press', () => {
     expect(timings[0]?.delay).toBeUndefined()
     expect(document.querySelector('.toast-gone')!.classList.contains('toast-gone--stays')).toBe(true)
     // A third message within the fade: both copies leave, each where it was.
-    rerender(<Page words="Deleted Kites. Its link no longer works." />)
+    rerender(<Page words="Link copied." />)
     expect(copies().map((c) => c[0])).toEqual(['Deleted Kites. Wishes stay in your wishlist.', 'Deleted Kites. Its link has not stopped yet. Hippo keeps trying.'])
+  })
+
+  it('a toast that is put a few px lower, still on the place it had, changes as in the same place: nothing rises or sinks through the old words', () => {
+    const seen = animations()
+    // The row ends 4 px above the toast's own place: its nearest clear place is 4 px lower.
+    drawn({ top: 100, bottom: 664 })
+    const { container, rerender } = render(<Page words="" open={false} />)
+    fireEvent.pointerDown(container.querySelector('#far')!)
+    rerender(<Page words="Link copied." />)
+    expect(lift()).toBe('')
+    fireEvent.pointerDown(container.querySelector('#row input')!)
+    rerender(<Page words="Prices are hidden." />)
+    expect(lift()).toBe('-4px')
+    expect(copies()).toEqual([['Link copied.', 'translateY(-4px)']])
+    expect(document.querySelector('.toast-gone')!.classList.contains('toast-gone--stays')).toBe(true)
+    expect(seen).toEqual([['toast', [{ opacity: 0 }, { opacity: 1 }]]])
+  })
+
+  it('copies that are leaving stay where they were when the toast is put elsewhere again', () => {
+    animations()
+    drawn({ top: 675, bottom: 719 })
+    const { container, rerender } = render(<Page words="" open={false} />)
+    fireEvent.pointerDown(container.querySelector('#row input')!)
+    rerender(<Page words="Prices are hidden." />)
+    fireEvent.pointerDown(container.querySelector('#far')!)
+    rerender(<Page words="Link copied." />)
+    expect(copies()).toEqual([['Prices are hidden.', 'translateY(-117px)']])
+    // The toast goes back up while the first copy is still leaving: that copy is where the
+    // toast is now, and the second one 117 under it.
+    fireEvent.pointerDown(container.querySelector('#row input')!)
+    rerender(<Page words="Prices are shown." />)
+    expect(lift()).toBe('117px')
+    expect(copies()).toEqual([
+      ['Prices are hidden.', 'translateY(0px)'],
+      ['Link copied.', 'translateY(117px)'],
+    ])
+  })
+
+  it('a toast that is dismissed while it is still coming in after a change leaves from where it is', () => {
+    const seen = animations()
+    drawn({ top: 100, bottom: 144 })
+    const { rerender } = render(<Page words="Link copied." />)
+    rerender(<Page words="Prices are hidden." />)
+    expect(seen).toHaveLength(1)
+    // Half way in, the toast is dismissed.
+    const pill = document.querySelector<HTMLElement>('.toast')!
+    pill.style.opacity = '0.4'
+    rerender(<Page words="Prices are hidden." open={false} />)
+    expect(pill.classList.contains('is-leaving')).toBe(true)
+    // Its way in is ended, and it goes out from the strength it had: not to the end of the way in first.
+    expect(cancelled).toEqual(['toast'])
+    expect(seen[1]).toEqual(['toast is-leaving', [{ opacity: '0.4', transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(8px)' }]])
+    expect(timings[1]).toMatchObject({ fill: 'forwards' })
+  })
+
+  it('a toast that is dismissed at rest, or after its way in is over, leaves as every toast does', () => {
+    const seen = animations()
+    drawn({ top: 100, bottom: 144 })
+    // (Its first way in, the stylesheet's, takes 180 ms: it is at its end.)
+    firstWayIn = 180
+    const { rerender } = render(<Page words="Link copied." />)
+    rerender(<Page words="Link copied." open={false} />)
+    expect(seen).toEqual([])
+    rerender(<Page words="Link copied." />)
+    rerender(<Page words="Prices are hidden." />)
+    running = false
+    const before = seen.length
+    rerender(<Page words="Prices are hidden." open={false} />)
+    expect(seen).toHaveLength(before)
+    expect(cancelled).toEqual([])
+  })
+
+  it('a toast that is dismissed in its first way in leaves from where that had got to, not from full strength', () => {
+    const seen = animations()
+    drawn({ top: 100, bottom: 144 })
+    // (50 ms of its way in were drawn when it is dismissed.)
+    firstWayIn = 50
+    const { rerender } = render(<Page words="Link copied." />)
+    expect(seen).toEqual([])
+    const pill = document.querySelector<HTMLElement>('.toast')!
+    // (What the page shows of the way in at that time: read while the same animation is held there.)
+    pill.style.opacity = '0.3'
+    pill.style.transform = 'matrix(1, 0, 0, 1, 0, 5)'
+    running = false
+    rerender(<Page words="Link copied." open={false} />)
+    expect(pill.classList.contains('is-leaving')).toBe(true)
+    expect(seen).toEqual([
+      ['toast is-leaving', ENTRANCE],
+      ['toast is-leaving', [{ opacity: '0.3', transform: 'matrix(1, 0, 0, 1, 0, 5)' }, { opacity: 0, transform: 'translateY(8px)' }]],
+    ])
+    // The way in is held at the time it was at, and is not left running.
+    expect(timings[0]).toMatchObject({ duration: 180 })
+    expect(heldAt).toEqual([50])
+    expect(cancelled).toEqual(['toast is-leaving'])
+    expect(timings[1]).toMatchObject({ duration: 160, fill: 'forwards' })
+  })
+
+  it('a message that comes while the toast before it is leaving: the old words go on leaving in a copy, and are not gone in one frame', async () => {
+    animations()
+    drawn({ top: 100, bottom: 144 })
+    const { rerender } = render(<Page words="Link copied." />)
+    rerender(<Page words="Link copied." open={false} />)
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    rerender(<Page words="Prices are hidden." />)
+    expect(document.querySelector('.toast')!.textContent).toBe('Prices are hidden.')
+    expect(document.querySelector('.toast')!.classList.contains('is-leaving')).toBe(false)
+    expect(copies()).toEqual([['Link copied.', 'translateY(0px)']])
+    const copy = document.querySelector<HTMLElement>('.toast-gone')!
+    expect(copy.classList.contains('toast-gone--stays')).toBe(false)
+    // It goes on from where it had got to (40 ms or more into its 160).
+    const delay = Number.parseFloat(copy.querySelector<HTMLElement>('.toast')!.style.animationDelay)
+    expect(delay).toBeLessThanOrEqual(-35)
+    expect(delay).toBeGreaterThan(-160)
+    // One that comes when the toast before it has gone has nothing to copy.
+    rerender(<Page words="Prices are hidden." open={false} />)
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect(copies()).toEqual([])
+    rerender(<Page words="Link copied." />)
+    expect(copies()).toEqual([])
+  })
+
+  it('a message that comes elsewhere while the toast before it is leaving: the copies that were leaving already stay where they were, and the old words leave where they were', () => {
+    animations()
+    drawn({ top: 675, bottom: 719 })
+    const { container, rerender } = render(<Page words="" open={false} />)
+    fireEvent.pointerDown(container.querySelector('#far')!)
+    rerender(<Page words="Link copied." />)
+    rerender(<Page words="Notes are hidden." />)
+    expect(lift()).toBe('')
+    expect(copies()).toEqual([['Link copied.', 'translateY(0px)']])
+    rerender(<Page words="Notes are hidden." open={false} />)
+    // The next press is on the row that lies where the toast was: its toast is put clear of it.
+    fireEvent.pointerDown(container.querySelector('#row input')!)
+    rerender(<Page words="Prices are hidden." />)
+    const moved = Number.parseFloat(lift())
+    expect(Math.abs(moved)).toBeGreaterThan(40)
+    expect(copies()).toEqual([
+      ['Link copied.', `translateY(${moved}px)`],
+      ['Notes are hidden.', `translateY(${moved}px)`],
+    ])
+  })
+
+  it('with reduced motion a toast that is dismissed is gone at once, and the next message has no copy of it', () => {
+    animations()
+    window.matchMedia = ((q: string) => ({ matches: true, media: q })) as never
+    drawn({ top: 100, bottom: 144 })
+    const { rerender } = render(<Page words="Link copied." />)
+    rerender(<Page words="Link copied." open={false} />)
+    expect(document.querySelector('.toast')).toBeNull()
+    rerender(<Page words="Prices are hidden." />)
+    expect(document.querySelector('.toast')!.textContent).toBe('Prices are hidden.')
+    expect(copies()).toEqual([])
   })
 
   it('the same words again in the same place: the pill pulses once, and no copy is made', () => {

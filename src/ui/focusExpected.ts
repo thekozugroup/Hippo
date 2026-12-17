@@ -21,15 +21,16 @@ let putOnPage = false
 
 /**
  * The person took focus from a control that could have kept it and put it on the page (a click
- * on its text): told by `FocusKeeper`, which sees every change of focus, and over with the next
- * element that takes focus or the next press on a control. While it holds, focus on the page is
- * the person's own, and no hand-over takes it (`focusOnNothing`).
+ * on its text), or on the page's heading (a click on it): told by `FocusKeeper`, which sees
+ * every change of focus, and over with the next element that takes focus or the next press on
+ * a control. While it holds, focus there is the person's own, and no hand-over takes it
+ * (`focusOnNothing`, `focusReplacement`).
  */
 export function focusPutOnPage(put: boolean): void {
   putOnPage = put
 }
 
-/** Whether focus is on the page because the person put it there (and not because a control left). */
+/** Whether focus is on the page, or on its heading, because the person put it there (and not because a control left, or the app parked it). */
 export function focusIsPutOnPage(): boolean {
   return putOnPage
 }

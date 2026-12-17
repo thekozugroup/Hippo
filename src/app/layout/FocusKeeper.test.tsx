@@ -85,9 +85,46 @@ describe('FocusKeeper', () => {
     await wait(20)
     expect(focusIsPutOnPage()).toBe(true)
     // A press on the page's text changes nothing.
-    container.querySelector('h1')!.parentElement!.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    const main = container.querySelector('main')!
+    main.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    main.dispatchEvent(new Event('click', { bubbles: true }))
+    expect(focusIsPutOnPage()).toBe(true)
+    // Nor does a finger that goes down on a control and scrolls the page from there: nothing is pressed.
+    stop.dispatchEvent(new Event('pointerdown', { bubbles: true }))
     expect(focusIsPutOnPage()).toBe(true)
     stop.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    stop.dispatchEvent(new Event('click', { bubbles: true }))
+    expect(focusIsPutOnPage()).toBe(false)
+  })
+
+  it('focus that a press put on the heading is the person\'s own; focus the app parked there is not', async () => {
+    const { container, rerender } = render(<Page pressed={false} />)
+    const stop = container.querySelector<HTMLElement>('#stop')!
+    const heading = container.querySelector<HTMLElement>('h1')!
+    stop.focus()
+    // A click on the heading: the press, and the focus it gives.
+    heading.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    heading.focus()
+    heading.dispatchEvent(new Event('click', { bubbles: true }))
+    expect(focused()).toBe('H1')
+    expect(focusIsPutOnPage()).toBe(true)
+    // A second click on it changes nothing (no element takes focus then).
+    heading.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    heading.dispatchEvent(new Event('click', { bubbles: true }))
+    expect(focusIsPutOnPage()).toBe(true)
+    // Over with the next element that takes focus.
+    stop.focus()
+    expect(focusIsPutOnPage()).toBe(false)
+    // The control leaves with focus on it and the app parks focus on the heading: not the
+    // person's own, although the last press was on the heading.
+    rerender(<Page pressed />)
+    await wait(80)
+    expect(focused()).toBe('H1')
+    expect(focusIsPutOnPage()).toBe(false)
+    // Nor is focus that goes to the heading after a press on something else (a route's own focus).
+    container.querySelector<HTMLElement>('#name')!.focus()
+    container.querySelector('#name')!.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    heading.focus()
     expect(focusIsPutOnPage()).toBe(false)
   })
 

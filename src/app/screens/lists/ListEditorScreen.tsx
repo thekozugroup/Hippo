@@ -44,7 +44,7 @@ import { dismissSiteGuide, needsSiteSetup } from '../../lib/site-reach.ts'
 import { formatEventWhen, plural } from '../../lib/format.ts'
 import { FrontPageSwitch } from '../../owner/OwnerSettings.tsx'
 import { useEditorActions, syncAfterChange, type Actions, type GuideFor } from './useEditorActions.ts'
-import { sendOn, useManageShown, useOldLinkOn, useShownStatus } from './linkStatus.ts'
+import { sendOn, useManageShown, useOldLinkOn, useShownStatus, useStopUnsent } from './linkStatus.ts'
 import { BusyLabel, LinkState, SyncStatus } from './LinkState.tsx'
 import './ListEditorScreen.css'
 
@@ -79,15 +79,6 @@ function MessageField({ value, onChange }: { value: string; onChange: (v: string
     />
   )
 }
-
-/**
- * How long a deleted list's link may go without the sync servers' answer before the person is
- * told that it has not stopped yet. One send is answered or given up within 8.5 seconds (the
- * transport's limit), and its answer is what is said then. This is for an answer that takes
- * longer than any one send: the cut-off waits its turn behind another send of the same list.
- * A slow connection that does answer is inside it, and is told nothing it has to take back.
- */
-const CUT_OFF_SAID_WITHIN_MS = 12000
 
 function DetailsFields({ value, onChange, errors }: { value: DetailsState; onChange: (v: DetailsState) => void; errors: DetailsErrors }) {
   return (
@@ -644,6 +635,8 @@ function ListEditor({ list, onDeleted }: { list: SharedList; onDeleted: (list: S
   useRepairOnOpen(list)
   // (A new link that no server has yet, while the one friends hold still opens the list.)
   const oldLinkOn = useOldLinkOn(list)
+  // A stop that no sync server has taken: the link still opens the list.
+  const stopUnsent = useStopUnsent(list, list.status)
 
   const stored: DetailsState = { name: list.name, eventDate: list.eventDate ?? '', message: list.message ?? '' }
   const [details, setDetails] = useState<DetailsState>(stored)
@@ -726,48 +719,40 @@ function ListEditor({ list, onDeleted }: { list: SharedList; onDeleted: (list: S
   const remove = () =>
     run('delete', async () => {
       setConfirm(null)
-      // The sheet said the link stops working. Where it has not stopped yet, that is said too:
-      // when the sync servers refuse or cannot be reached, and also when no answer has come by
-      // `CUT_OFF_SAID_WITHIN_MS`. The words give no reason: at that time none is known (the
-      // servers may be slow, away, or silent), and they are true of each.
-      const waits = `Deleted ${list.name}. Its link has not stopped yet. Hippo keeps trying.`
-      // A list whose link never reached a sync server: nobody has it, the sheet did not speak
-      // of a link, and neither does anything said after it.
-      const neverOut = list.status === 'published' && list.linkPending === true && !oldLinkOn
+      // The sheet said the link stops working. Where it has not stopped yet, that is said too,
+      // when it is known: a send of the cut-off that no sync server took (refused, not reached,
+      // or given up after the transport's 8.5 seconds). No clock of this page's own decides it:
+      // the cut-off is several sends in a row, and a slow connection that answers each of them
+      // is told nothing that would have to be taken back, however long all of them take. The
+      // words give no reason (the servers may be slow, away or silent), and are true of each.
+      // (A list whose link never reached a sync server has no cut-off to send here, so nothing
+      // is said of a link: nobody has it, and the sheet did not speak of one.)
       let said = false
       const notYet = () => {
-        if (said || neverOut) return
+        if (said) return
         said = true
-        notify(waits)
+        notify(`Deleted ${list.name}. Its link has not stopped yet. Hippo keeps trying.`)
       }
-      let late: number | undefined
-      try {
-        const r = await deleteSharedList(core, list.id, {
-          // The page leaves when the list is off this device. The cut-off of its link is answered
-          // by the sync servers later (after seconds on a slow connection), and the page would
-          // have no list to show until then.
-          removed: () => {
-            onDeleted(list)
-            // A new link that waits keeps the link before it on, and that one is cut off only
-            // after the new link is out: this is known now, so it is not said as a correction.
-            if (list.status === 'published' && list.linkPending === true && oldLinkOn) notYet()
-            else notify(`Deleted ${list.name}. Wishes stay in your wishlist.`)
-            navigate('/lists')
-            if (!neverOut) late = window.setTimeout(notYet, CUT_OFF_SAID_WITHIN_MS)
-          },
-        })
-        if (r.wishlistPending) void syncAfterChange(core, list.id).then((rs) => rs.every((x) => x.ok) || nudgeSyncRetry())
-        if (r.cutOff === null || r.cutOff.ok) {
-          // An answer that came after that was said (a slow connection): the link has stopped,
-          // and the words that say it has not are taken back for the ones that say it has.
-          if (said) notify(`Deleted ${list.name}. Its link no longer works.`, { replace: waits })
-          return
-        }
-        nudgeSyncRetry()
-        notYet()
-      } finally {
-        window.clearTimeout(late)
-      }
+      const r = await deleteSharedList(core, list.id, {
+        // The page leaves when the list is off this device. The cut-off of its link is answered
+        // by the sync servers later (after seconds on a slow connection), and the page would
+        // have no list to show until then.
+        removed: () => {
+          onDeleted(list)
+          // A new link that waits keeps the link before it on, and that one is cut off only
+          // after the new link is out: this is known now, so it is not said as a correction.
+          if (list.status === 'published' && list.linkPending === true && oldLinkOn) notYet()
+          else notify(`Deleted ${list.name}. Wishes stay in your wishlist.`)
+          navigate('/lists')
+        },
+        sent: (ok) => {
+          if (!ok) notYet()
+        },
+      })
+      if (r.wishlistPending) void syncAfterChange(core, list.id).then((rs) => rs.every((x) => x.ok) || nudgeSyncRetry())
+      // (A cut-off that is not through: each send that failed was said as it did, or it was
+      // known at the press. The retry in the background takes it from here.)
+      if (r.cutOff !== null && !r.cutOff.ok) nudgeSyncRetry()
     })
 
   // On the front page, a list on the wishlist goes as the wishlist's link opening this list; the
@@ -936,7 +921,7 @@ function ListEditor({ list, onDeleted }: { list: SharedList; onDeleted: (list: S
           void run('publish', () => (which === 'own' ? shareOwn(before) : shareInWishlist(before)), which === 'own' ? 'own' : 'main')
         }}
       />
-      <ConfirmSheets confirm={confirm} setConfirm={setConfirm} actions={actions} onDelete={() => void remove()} linkOut={list.status === 'published' && (!list.linkPending || oldLinkOn)} />
+      <ConfirmSheets confirm={confirm} setConfirm={setConfirm} actions={actions} onDelete={() => void remove()} linkOut={(list.status === 'published' && (!list.linkPending || oldLinkOn)) || stopUnsent} />
     </div>
   )
 }

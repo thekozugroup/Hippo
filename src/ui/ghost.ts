@@ -10,6 +10,9 @@ import './ghost.css'
 /** Past the end of the fade, for where its end is not reported. */
 const SPARE_MS = 100
 
+/** The parts that are being held back for a copy: two copies of one commit hold a part back once. */
+const held = new WeakSet<Element>()
+
 /**
  * Call while `el` is still in the page and laid out as it was seen (the cleanup of a layout
  * effect of the component that owns it: React ends those before it takes the element out).
@@ -42,7 +45,10 @@ export function leaveGhost(el: HTMLElement, at?: { top: number }): void {
     for (const part of among?.children ?? []) {
       if (before.has(part) || part === ghost || !shown(part) || part.closest('[inert]') !== null) continue
       begins = Math.min(begins, part.getBoundingClientRect().top)
-      part.animate([{ opacity: 0 }, { opacity: 1 }], { duration: durationToken('--dur', 180), delay: exit / 2, easing: easingToken('--ease', 'ease-out'), fill: 'backwards' })
+      if (held.has(part)) continue
+      held.add(part)
+      const free = () => held.delete(part)
+      part.animate([{ opacity: 0 }, { opacity: 1 }], { duration: durationToken('--dur', 180), delay: exit / 2, easing: easingToken('--ease', 'ease-out'), fill: 'backwards' }).finished.then(free, free)
     }
     // A page at its end that is made shorter comes down in the window: what was above the part
     // is then where the part's top was. The copy is cut off above where its replacement begins,

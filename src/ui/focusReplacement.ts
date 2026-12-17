@@ -36,15 +36,15 @@ export function takeFocusFromNothing(find: () => HTMLElement | null | undefined,
 /**
  * Focuses `target`, the control that now stands where the pressed one was, unless the person has
  * put focus somewhere of their own. Focus is free to move while it is on nothing (the page), on
- * the heading (not in the Tab order: it holds focus only when the app parked it there), or on
- * an element `also` accepts. The page is never moved by the focus itself; for someone using the
+ * the heading where the app parked it there (not where a press of the person's own put it
+ * there: `focusIsPutOnPage`; it is not in the Tab order), or on an element `also` accepts. The page is never moved by the focus itself; for someone using the
  * keyboard, a target outside the window is then brought in the shortest way.
  *
  * Returns false when focus was not free, and nothing was done.
  */
 export function focusReplacement(target: HTMLElement | null | undefined, also?: (active: Element) => boolean): boolean {
   const active = document.activeElement
-  const free = focusOnNothing() || (active !== null && (active.tagName === 'H1' || also?.(active) === true))
+  const free = focusOnNothing() || (active !== null && ((active.tagName === 'H1' && !focusIsPutOnPage()) || also?.(active) === true))
   if (!free) return false
   if (!target) return true
   target.focus({ preventScroll: true })

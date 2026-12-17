@@ -2,7 +2,9 @@ import { useEffect } from 'react'
 import { focusPutOnPage, replacementExpected } from '../../ui/focusExpected.ts'
 
 /** What a press can be meant for: a press on one of these is not a press on the page's text. */
-const CONTROLS = 'button, a[href], input, select, textarea, summary, label, [role="button"], [tabindex]'
+const CONTROLS = 'button, a[href], input, select, textarea, summary, label, [role="button"], [tabindex]:not([tabindex="-1"])'
+/** A press gives focus within this long (a touch gives it when the finger is lifted). */
+const PRESS_FOCUS_MS = 700
 
 /**
  * When the screen replaces the element that had focus without a route change (a loading state
@@ -12,7 +14,9 @@ const CONTROLS = 'button, a[href], input, select, textarea, summary, label, [rol
  * A click on the page's text takes focus from a control that is still there and could have kept
  * it: from then on focus is where the person put it, and that control leaving later moves nothing.
  * The screens that hand focus to a control that replaces a pressed one are told the same
- * (`focusPutOnPage`): a send that ends later does not take that focus either.
+ * (`focusPutOnPage`): a send that ends later does not take that focus either. Nor focus that a
+ * press of the person's own put on the page's heading (it takes focus from a press, and is not
+ * in the Tab order): the heading is free only while the app parked focus there.
  */
 export function FocusKeeper() {
   useEffect(() => {
@@ -20,13 +24,28 @@ export function FocusKeeper() {
     // Whether the last press was on a control (a browser that gives a pressed button no focus
     // takes it from a field then: the person pressed the button, not the page).
     let onControl = false
+    // What was pressed last, and when.
+    let pressed: Node | null = null
+    let pressedAt = 0
     const onIn = (e: FocusEvent) => {
       last = e.target instanceof Element ? e.target : null
-      focusPutOnPage(false)
+      // An element that takes focus ends what was said of the page, with one exception: the
+      // press itself gave focus to a part that is no control (the heading), so focus is where
+      // the person put it, as it is after a press on the page's text.
+      focusPutOnPage(last !== null && pressed !== null && last.matches('[tabindex="-1"]') && last.contains(pressed) && performance.now() - pressedAt < PRESS_FOCUS_MS)
+      // (A press gives focus once: focus that comes to the heading later is the app's.)
+      pressed = null
     }
     const onDown = (e: PointerEvent) => {
       onControl = e.target instanceof Element && e.target.closest(CONTROLS) !== null
-      if (onControl) focusPutOnPage(false)
+      pressed = e.target instanceof Node ? e.target : null
+      pressedAt = performance.now()
+    }
+    // A press on a control ends it too, also where the control gets no focus from it. (The
+    // press as a whole, not its first touch: a finger that scrolls the page from a switch's
+    // row has pressed nothing.)
+    const onClick = (e: MouseEvent) => {
+      if (e.target instanceof Element && e.target.closest(CONTROLS) !== null) focusPutOnPage(false)
     }
     // Focus left a control for nothing (no `focusin` follows). Looked at once the change of
     // focus is over: the control is still on the page and could hold focus (it is not in a part
@@ -69,11 +88,13 @@ export function FocusKeeper() {
     document.addEventListener('focusin', onIn, true)
     document.addEventListener('focusout', onOut, true)
     document.addEventListener('pointerdown', onDown, true)
+    document.addEventListener('click', onClick, true)
     observer.observe(document.body, { childList: true, subtree: true })
     return () => {
       document.removeEventListener('focusin', onIn, true)
       document.removeEventListener('focusout', onOut, true)
       document.removeEventListener('pointerdown', onDown, true)
+      document.removeEventListener('click', onClick, true)
       focusPutOnPage(false)
       observer.disconnect()
       window.clearTimeout(later)

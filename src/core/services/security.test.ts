@@ -138,6 +138,27 @@ describe('rotation is durable (finding 1)', () => {
   })
 })
 
+describe('the sends of a deleted list\'s cut-off', () => {
+  it('are told one by one as each is answered, so a caller knows of a send that failed before the rest are tried', async () => {
+    const clock = testClock()
+    const net = network(clock)
+    const { owner, list } = await ownerWithList(net, clock)
+    // (One wish: the cut-off is its tombstone and then the list's own event.) The first is not taken.
+    const real = owner.transport.publish.bind(owner.transport)
+    let nth = 0
+    const told: string[] = []
+    owner.transport.publish = async (...args) => {
+      nth += 1
+      told.push(`send ${nth}`)
+      return nth === 1 ? { ok: false, relays: [{ relay: 'memory', ok: false, message: 'offline' }] } : real(...args)
+    }
+    const r = await deleteSharedList(owner, list.id, { sent: (ok) => told.push(ok ? 'taken' : 'not taken') })
+    expect(told).toEqual(['send 1', 'not taken', 'send 2', 'taken'])
+    expect(r.cutOff?.ok).toBe(false)
+    owner.transport.publish = real
+  })
+})
+
 describe('deleting a list whose link no server has yet', () => {
   it('does not wait for a cut-off; the retry pass cuts off what may have gone out', async () => {
     const clock = testClock()

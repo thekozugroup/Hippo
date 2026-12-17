@@ -659,7 +659,7 @@ function isUnpublishedMeta(ctx: Pick<OwnerContext, 'contentKey'>, row: CachedEve
  * and no items. Idempotent: what is already cut off is left alone, and what
  * no relay accepted yet is sent again.
  */
-async function publishUnpublished(deps: CoreDeps, ctx: OwnerContext, content: UnpublishContent): Promise<PublishedEventReport[]> {
+async function publishUnpublished(deps: CoreDeps, ctx: OwnerContext, content: UnpublishContent, each?: (ok: boolean) => void): Promise<PublishedEventReport[]> {
   const cached = await getCachedEvents(deps.db, ctx.topic)
   const byD = new Map(cached.map((r) => [r.d, r]))
   const itemIds = new Set(content.sharedItemIds)
@@ -671,10 +671,10 @@ async function publishUnpublished(deps: CoreDeps, ctx: OwnerContext, content: Un
   const out: PublishedEventReport[] = []
   const settle = async (d: string, prev: CachedEvent | undefined, done: boolean, build: () => NostrEvent, kind: 'tombstone' | 'meta') => {
     if (done && prev && !isExpired(prev.event, now)) {
-      if (prev.pending) out.push(await publishAndCache(deps, ctx, d, prev.event, 'republish'))
-      return
-    }
-    out.push(await publishAndCache(deps, ctx, d, build(), kind))
+      if (!prev.pending) return
+      out.push(await publishAndCache(deps, ctx, d, prev.event, 'republish'))
+    } else out.push(await publishAndCache(deps, ctx, d, build(), kind))
+    each?.(out[out.length - 1]!.result.ok)
   }
   for (const itemId of itemIds) {
     const d = itemSlot(ctx.topic, itemId)
@@ -788,7 +788,7 @@ function retiredLockKey(deps: CoreDeps, topic: string): string {
  * the old secrets are dropped from the record (topic and owner key stay, for
  * FR-25) and the old topic's cache is deleted. Safe to call repeatedly.
  */
-function cutOffRetired(deps: CoreDeps, topic: string): Promise<SyncReport> {
+function cutOffRetired(deps: CoreDeps, topic: string, each?: (ok: boolean) => void): Promise<SyncReport> {
   return serialize(retiredLockKey(deps, topic), async () => {
     const record = await deps.db.retiredLists.get(topic)
     if (!record?.pending) {
@@ -797,13 +797,18 @@ function cutOffRetired(deps: CoreDeps, topic: string): Promise<SyncReport> {
     }
     const p = record.pending
     const ctx = contextFor(deps, { listId: record.listId, ownerSecretKey: p.ownerSecretKey, listSecret: p.listSecret, relays: p.relays })
-    const events = await publishUnpublished(deps, ctx, {
-      name: p.name,
-      showPrices: false,
-      showNotes: false,
-      updatedAt: record.retiredAt,
-      sharedItemIds: p.itemIds,
-    })
+    const events = await publishUnpublished(
+      deps,
+      ctx,
+      {
+        name: p.name,
+        showPrices: false,
+        showNotes: false,
+        updatedAt: record.retiredAt,
+        sharedItemIds: p.itemIds,
+      },
+      each,
+    )
     const stillPending = (await getCachedEvents(deps.db, topic)).some((r) => r.pending)
     if (events.every((e) => e.result.ok) && !stillPending) {
       await deps.db.transaction('rw', deps.db.retiredLists, deps.db.events, async () => {
@@ -939,8 +944,12 @@ export interface DeleteReport {
  * (`ok` false, no events), and the retry pass cuts off what may have reached a server.
  * Returns the cut-off report (`null` for a draft) and whether the shared wishlist now needs
  * sending. `removed` is called once the list is off this device, before the cut-off is sent.
+ * The cut-off is several sends, one after the other (a list with three wishes: four), and each
+ * is answered or given up in its own time: `sent` is called after each with whether a relay
+ * took it, so that a caller knows of a send that failed when it has, and not when all have
+ * been tried.
  */
-export async function deleteSharedList(deps: CoreDeps, listId: string, options: { removed?: () => void } = {}): Promise<DeleteReport> {
+export async function deleteSharedList(deps: CoreDeps, listId: string, options: { removed?: () => void; sent?: (ok: boolean) => void } = {}): Promise<DeleteReport> {
   const { retired, linkOut } = await deps.db.transaction('rw', deps.db.sharedLists, deps.db.retiredLists, deps.db.events, async () => {
     const list = await requireList(deps.db, listId)
     if (isMainList(list)) throw new HippoError('invalid-input', 'the wishlist cannot be deleted; stop sharing it instead')
@@ -962,7 +971,7 @@ export async function deleteSharedList(deps: CoreDeps, listId: string, options: 
     return { cutOff: null, ...wishlist }
   }
   if (!linkOut) return { cutOff: { listId, ok: false, events: [] }, ...wishlist }
-  return { cutOff: await serialize(lockKey(deps, listId), () => cutOffRetired(deps, retired.topic)), ...wishlist }
+  return { cutOff: await serialize(lockKey(deps, listId), () => cutOffRetired(deps, retired.topic, options.sent)), ...wishlist }
 }
 
 /** `https://host/base/#/l/<payload>`; a v1 payload when the list uses the default relays. */

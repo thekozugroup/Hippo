@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { CloudOff, Copy, RefreshCw, Send, Share2 } from 'lucide-react'
-import { Button, SuccessCheck, TextField, cx } from '../../../ui/index.ts'
+import { Button, SuccessCheck, TextField, cx, type ButtonProps } from '../../../ui/index.ts'
 import { IconSwap } from '../../../ui/components/IconSwap.tsx'
 import { LabelSwap } from '../../../ui/components/LabelSwap.tsx'
 import { useFollowMotion } from '../../../ui/followMotion.ts'
@@ -318,9 +318,9 @@ export function LinkState({
         <Unfold key="note" open={!stopSaid} follow={false}>
           <p className="app-note">{status === 'draft' ? draftNote : 'Sharing is stopped. People with the link see it is no longer shared.'}</p>
         </Unfold>
-        <Button key="start" variant="primary" fullWidth icon={<Send />} loading={send === 'publish'} onClick={onShare} data-share-start="">
+        <StartPart key="start" stays={stays} variant="primary" fullWidth icon={<Send />} loading={send === 'publish'} onClick={onShare} data-share-start="">
           <BusyLabel busy={send === 'publish'}>{status === 'draft' ? shareLabel : 'Share again'}</BusyLabel>
-        </Button>
+        </StartPart>
         <ResultPart key="result" open={saidShown} stays={stays}>
           {said}
         </ResultPart>
@@ -398,6 +398,23 @@ function LinkBoxPart({ className, stays, children }: { className: string; stays:
       {children}
     </div>
   )
+}
+
+/**
+ * The share button ("Share this list", "Share again"). When the share is out, the link's box (or
+ * the warning) comes where it was, in one commit. The pressed button is not gone in that frame
+ * with nothing in its place: a copy of it stays where it was and fades, and the box comes in
+ * after it (`leaveGhost`). Not when the page or the link's part goes (`stays`).
+ */
+function StartPart({ stays, ...button }: ButtonProps & { stays: () => boolean }) {
+  const el = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    const start = el.current
+    return () => {
+      if (start && stays()) leaveGhost(start)
+    }
+  }, [stays])
+  return <Button ref={el} {...button} />
 }
 
 /**
