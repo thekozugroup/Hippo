@@ -8,6 +8,7 @@ import {
   DEFAULT_RELAYS,
   isRelayUrl,
   LIMITS,
+  listSharedLists,
   PAGE_LOOKUP_DISCLOSURE,
   setPageLookupEnabled,
   setOnboarding,
@@ -17,7 +18,7 @@ import {
   type Theme,
 } from '../../../core/index.ts'
 import { useCore } from '../../core/context.ts'
-import { useAllSharedLists, usePageLookupEnabled, useSettings } from '../../core/data.ts'
+import { usePageLookupEnabled, useSettings } from '../../core/data.ts'
 import { useNotify } from '../../core/notify.ts'
 import { applyTheme } from '../../core/theme.ts'
 import { newFlow, toStored } from '../../core/onboarding.ts'
@@ -62,7 +63,6 @@ function ProfileSection() {
   const core = useCore()
   const notify = useNotify()
   const settings = useSettings()
-  const lists = useAllSharedLists()
   const [, navigate] = useLocation()
   const [text, setText] = useState<string | null>(null)
   const [error, setError] = useState<string | undefined>()
@@ -86,9 +86,12 @@ function ProfileSection() {
       // Not sent: the toast that says so says the action's words again (it takes the place of
       // the first, which could not be read in that time). Not "Friends see…" beside "not sent":
       // the name is saved, and friends see it once it is sent.
+      // (The lists as the device has them now, not as this page last read them: a name saved
+      // in the page's first moment is sent like any other.)
+      const shared = (await listSharedLists(core.db)).filter((l) => l.status === 'published').map((l) => l.id)
       resyncLists(
         core,
-        (lists ?? []).filter((l) => l.status === 'published').map((l) => l.id),
+        shared,
         notify,
         shown ? 'Name saved.' : 'Name removed.',
       )

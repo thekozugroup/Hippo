@@ -49,6 +49,8 @@ describe('glideFrom', () => {
     // Half of the 372px are done, 1.86px are covered each millisecond, and 180ms are left.
     const calls = watched(el, { done: 0.5, perMs: 0.005, left: 180 })
     glideFrom(el, 372)
+    // (Frames have been drawn since: the browser gave the glide its start.)
+    started[0]!.startTime = 4900
     // A line of 160px came under the part that closed: 186px were left, and 26px are now.
     glideFrom(el, -160)
     expect(calls[0]?.cancelled).toBe(true)
@@ -58,7 +60,19 @@ describe('glideFrom', () => {
     // The first began with the next frame, as any animation does. The second began at the time
     // the first was read at: when the next frame is drawn it is a frame into its way, and the
     // part has not stood still for one.
-    expect(started.map((g) => g.startTime)).toEqual([null, 5000])
+    expect(started.map((g) => g.startTime)).toEqual([4900, 5000])
+  })
+
+  it('a glide taken over in the commit that began it starts with the next frame, as that one would have', () => {
+    const el = document.createElement('div')
+    // Two parts of one commit move the same element: no frame has shown the first glide.
+    const calls = watched(el, { done: 0, perMs: 0, left: 280 })
+    glideFrom(el, 100)
+    glideFrom(el, 60)
+    expect(calls[0]?.cancelled).toBe(true)
+    expect(calls[1]).toMatchObject({ from: 'translateY(160px)', easing: MOVE, duration: 280 })
+    // Begun a frame early, it would be a frame ahead of what glides beside it from rest.
+    expect(started.map((g) => g.startTime)).toEqual([null, null])
   })
 
   it('begins less steep for a part that is moving slowly', () => {

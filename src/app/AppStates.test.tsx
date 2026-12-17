@@ -674,11 +674,11 @@ describe('owner list editor sharing state', () => {
     const stop = await screen.findByRole('button', { name: 'Stop sharing' })
     // The page does not get to draw the result: the answer waits for it.
     let asked = 0
-    const find = Element.prototype.querySelector
-    const hidden = vi.spyOn(Element.prototype, 'querySelector').mockImplementation(function (this: Element, selector: string) {
+    const find = Element.prototype.querySelectorAll
+    const hidden = vi.spyOn(Element.prototype, 'querySelectorAll').mockImplementation(function (this: Element, selector: string) {
       if (!selector.includes('data-link-result')) return find.call(this, selector)
       asked++
-      return null
+      return document.createDocumentFragment().querySelectorAll('*')
     })
     try {
       fireEvent.click(stop)

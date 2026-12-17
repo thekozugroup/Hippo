@@ -49,6 +49,19 @@ describe('waitingLineSeen', () => {
     expect(await waitingLineSeen(['kites'])).toBe(false)
   })
 
+  it('is not a line inside a part that is folding away: nothing there will be read', async () => {
+    // The wishlist's part of a list's page, closed by its switch: it holds its line while it leaves.
+    const part = document.createElement('div')
+    part.setAttribute('inert', '')
+    document.body.append(part)
+    part.append(line('wishlist', 300))
+    expect(await waitingLineSeen(['wishlist'])).toBe(false)
+    part.removeAttribute('inert')
+    expect(await waitingLineSeen(['wishlist'])).toBe(true)
+    part.hidden = true
+    expect(await waitingLineSeen(['wishlist'])).toBe(false)
+  })
+
   it('waits a moment for a line that the page has yet to draw, and no longer', async () => {
     window.setTimeout(() => line('kites', 300), 60)
     expect(await waitingLineSeen(['kites'])).toBe(true)

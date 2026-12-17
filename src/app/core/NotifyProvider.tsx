@@ -16,8 +16,10 @@ export function NotifyProvider({ children }: { children: ReactNode }) {
   const [said, setSaid] = useState<{ messages: readonly string[]; n: number; at: number } | null>(null)
   useEffect(() => {
     if (!said) return
-    // Said once; it does not stay in the page for someone reading through it later.
-    const id = window.setTimeout(() => setSaid(null), SAID_MS)
+    // Said once; it does not stay in the page for someone reading through it later. (Only these
+    // words are taken away: others may have been said in the moment before this effect is
+    // cleaned up for them, and they have their own time.)
+    const id = window.setTimeout(() => setSaid((now) => (now === said ? null : now)), SAID_MS)
     return () => window.clearTimeout(id)
   }, [said])
   const notify = useCallback(
@@ -45,7 +47,7 @@ export function NotifyProvider({ children }: { children: ReactNode }) {
   return (
     <NotifyContext value={notify}>
       {children}
-      <Toast open={toast !== null} message={toast?.message ?? ''} onDismiss={dismiss} />
+      <Toast open={toast !== null} message={toast?.message ?? ''} again={toast?.n ?? 0} onDismiss={dismiss} />
       {/* A live region of its own (no role, so the toast stays the page's one status). */}
       <p className="sr-only" aria-live="polite" aria-atomic="true" data-notify-quiet="">
         {said ? `${said.messages.join(' ')}${said.n % 2 === 0 ? '\u00a0' : ''}` : ''}

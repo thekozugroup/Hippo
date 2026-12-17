@@ -5,24 +5,17 @@ import { useOnlineWords } from '../../lib/useOnlineWords.ts'
 import { notSentWords } from './useLinkWords.ts'
 
 /**
- * What the last action sent: the list as it is shared (`sent`), a change to a list that is
- * shared (`changed`), its end (sharing stopped), or a new link. A change is not said in a
- * share's words: "Friends with the link can see it" under a list that was just taken off the
- * wishlist, or beside a link that is not shared yet, would say the opposite of what was done.
+ * What the last send of a link was: the list as it is shared (`sent`), its end (sharing
+ * stopped), or a new link. (A change to a shared list has no result on the page: its control
+ * shows it and a toast says it.)
  */
-export type FeedbackKind = 'sent' | 'changed' | 'stopped' | 'rotated'
+export type FeedbackKind = 'sent' | 'stopped' | 'rotated'
 
 const WORDS: Record<FeedbackKind, { all: string; some: (accepted: number, total: number) => string; enough: string; note: string }> = {
   sent: {
     all: 'Sent. Friends with the link can see it.',
     some: (a, t) => `Sent to ${a} of ${t} sync servers.`,
     enough: 'That is enough for friends to see it.',
-    note: 'The servers keep an encrypted copy that only the link opens.',
-  },
-  changed: {
-    all: 'Sent. Friends will see the update.',
-    some: (a, t) => `Sent to ${a} of ${t} sync servers.`,
-    enough: 'That is enough for friends to see the update.',
     note: 'The servers keep an encrypted copy that only the link opens.',
   },
   stopped: {
@@ -40,15 +33,15 @@ const WORDS: Record<FeedbackKind, { all: string; some: (accepted: number, total:
 }
 
 /**
- * Per-server outcome of the last publish, update, stop or new link, in plain words. `unfold`
- * false: it comes as part of something that is revealed as a whole (a link's box). `part`: the
- * link it is the result for, where the page has to find it (`data-link-result`).
+ * Per-server outcome of the last publish, stop or new link, in plain words. `part`: the link it
+ * is the result for, where the page has to find it (`data-link-result`). It has no motion of its
+ * own: the part it is in reveals it and wipes it away (`Unfold`, or a link's box).
  */
-export function SyncFeedback({ summary, kind = 'sent', unfold = true, part }: { summary: SyncSummary; kind?: FeedbackKind; unfold?: boolean; part?: string | undefined }) {
+export function SyncFeedback({ summary, kind = 'sent', part }: { summary: SyncSummary; kind?: FeedbackKind; part?: string | undefined }) {
   const online = useOnlineWords()
   if (summary.empty) {
     return (
-      <p className="app-note motion-enter" data-link-result={part}>
+      <p className="app-note" data-link-result={part}>
         Everything was already up to date.
       </p>
     )
@@ -57,7 +50,7 @@ export function SyncFeedback({ summary, kind = 'sent', unfold = true, part }: { 
   const all = summary.accepted === summary.total
   const none = summary.accepted === 0
   return (
-    <div className={cx('app-banner', none && 'app-banner--warn', unfold && 'motion-unfold')} data-link-result={part} data-sync-result={kind}>
+    <div className={cx('app-banner', none && 'app-banner--warn')} data-link-result={part}>
       {none ? <CloudOff aria-hidden="true" /> : <SuccessCheck ring />}
       <div className="app-banner__body">
         <p className="app-banner__title">{none ? notSentWords(online) : all ? words.all : words.some(summary.accepted, summary.total)}</p>

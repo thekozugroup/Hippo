@@ -1,6 +1,6 @@
-// What a list's page says of a change (a switch, a wish taken off) once its send has ended: the
-// result when the page sent it, nothing new when a send in the background had taken it first,
-// and one line under the link when it still waits.
+// What a list's page says of a change (a switch, a wish taken off) once its send has ended: one
+// toast when it is sent (the control shows the change, and no result is put on the page), and
+// one line under the link when it still waits.
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createCore, createItem, createSharedList, MemoryTransport, publishList, retryPendingSync } from '../core/index.ts'
 import { App } from './App.tsx'
@@ -61,30 +61,37 @@ describe('what a list page says of a change that was sent', () => {
     window.location.hash = '#/'
   })
 
-  it('a change that the page sends itself shows its result', async () => {
+  it('a change that is sent puts no result on the page: its switch shows it, and one toast says it', async () => {
     await listPage()
-    expect(await pressAndWatch()).toEqual([SENT])
+    const toast = () => [...document.querySelectorAll('.toast:not(.is-leaving) .toast__message')].map((t) => t.textContent)
+    expect(await pressAndWatch()).toEqual([])
+    expect(toast()).toEqual(['Prices are hidden. Friends will see the update.'])
+    expect(document.querySelector('[data-link-result]')).toBeNull()
+    // The next change is answered the same way, in the same place.
+    expect(await pressAndWatch(/Show notes/)).toEqual([])
+    expect(toast()).toEqual([expect.stringMatching(/^Notes are .*\. Friends will see the update\.$/)])
   })
 
-  it('a change that is sent is confirmed once: by the status line where that is in view, by a toast where it is not', async () => {
-    await listPage()
-    const toast = () => document.querySelector('.toast:not(.is-leaving) .toast__message')?.textContent ?? ''
-    const quiet = () => document.querySelector('[data-notify-quiet]')?.textContent ?? ''
-    // (No layout here: the line has no place, as one that is out of the window.)
-    expect(await pressAndWatch()).toEqual([SENT])
-    expect(toast()).toBe('Prices are hidden. Friends will see the update.')
-    // In view: the page shows that the change is sent, and the words are only said.
-    const place = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      return (this.dataset.syncResult === 'changed' ? { top: 200, bottom: 340, height: 140, left: 0, right: 300, width: 300, x: 0, y: 200 } : { top: 0, bottom: 0, height: 0, left: 0, right: 0, width: 0, x: 0, y: 0 }) as DOMRect
-    })
-    try {
-      fireEvent.click(screen.getByRole('switch', { name: /Show notes/ }))
-      await waitFor(() => expect(quiet()).toContain('Friends will see the update.'))
-      expect(toast()).not.toContain('Notes')
-      expect(document.querySelector('main')?.textContent).toContain(SENT)
-    } finally {
-      place.mockRestore()
-    }
+  it('a change that could not be sent takes away "Sent." under the link whose changes now wait, and one that is sent leaves it', async () => {
+    const transport = new MemoryTransport()
+    const core = createCore({ dbName: `list-change-result-${Math.random()}`, transport })
+    const item = await createItem(core.db, { title: 'Kite' })
+    const list = await createSharedList(core, { name: 'Kites', itemIds: [item.id], inWishlist: true })
+    window.location.hash = `#/list/${list.id}`
+    render(<App core={core} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Share on its own' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Make its own link' }))
+    await screen.findByRole('textbox', { name: 'Link on its own' })
+    const result = () => [...document.querySelectorAll('[data-link-result="own"]')].filter((el) => el.closest('[inert], [hidden]') === null)
+    await waitFor(() => expect(result()).toHaveLength(1))
+    expect(await pressAndWatch()).toEqual(['Sent. Friends with the link can see it.'])
+    expect(result()).toHaveLength(1)
+    transport.offline = true
+    await pressAndWatch(/Show notes/, /Not sent to friends yet\. Hippo keeps trying\./)
+    // The line says that changes wait: "Sent." is wiped away, and is not left beside it.
+    await waitFor(() => expect(result()).toHaveLength(0))
+    await waitFor(() => expect(document.querySelector('[data-link-result="own"]')).toBeNull())
+    expect(document.querySelector('main')?.textContent).toContain(WAITS)
   })
 
   it('a change made while the page says that changes wait is answered at once, not when its own send has given up too', async () => {
@@ -106,6 +113,32 @@ describe('what a list page says of a change that was sent', () => {
     }
   })
 
+  it('a first change made offline is answered at the press, with the line about changes that wait, and not when its send has given up', async () => {
+    const { transport } = await listPage()
+    const page = () => document.querySelector('main')?.textContent ?? ''
+    expect(page()).not.toContain(WAITS)
+    // Offline, a send takes a second to give up (the transport waits for the connection).
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    const slow = vi.spyOn(transport, 'publish').mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      return { ok: false, relays: [{ relay: 'memory', ok: false, message: 'offline' }] }
+    })
+    try {
+      const at = Date.now()
+      fireEvent.click(screen.getByRole('switch', { name: /Show prices/ }))
+      await screen.findByText(/Prices are hidden\. Friends see the change once you are back online\./, undefined, { timeout: 1000 })
+      expect(Date.now() - at).toBeLessThan(700)
+      expect(page()).toContain('Some changes have not reached friends yet.')
+      // The send that gives up later says nothing more.
+      await waitFor(() => expect(slow).toHaveBeenCalled())
+      await new Promise((resolve) => setTimeout(resolve, 1800))
+      expect(screen.getAllByText(/Prices are hidden\./)).toHaveLength(1)
+    } finally {
+      slow.mockRestore()
+      online.mockRestore()
+    }
+  }, 10000)
+
   it('a change that the send in the background took first is answered as sent, with no result of its own', async () => {
     await listPage()
     race.on = true
@@ -115,9 +148,9 @@ describe('what a list page says of a change that was sent', () => {
 
   it('a change that could not be sent is said once, by the line under the link, at once and until it is sent', async () => {
     const { core, transport } = await listPage()
-    expect(await pressAndWatch()).toEqual([SENT])
+    expect(await pressAndWatch()).toEqual([])
     transport.offline = true
-    // The result of the change before goes as the line comes, with the answer (not 2 s later).
+    // The line comes with the answer (not 2 s later).
     expect(await pressAndWatch(/Show notes/, /Not sent to friends yet\. Hippo keeps trying\./)).toEqual([WAITS])
     const page = () => document.querySelector('main')?.textContent ?? ''
     expect(page()).not.toContain(SENT)

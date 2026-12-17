@@ -1,5 +1,6 @@
 import { Plus, Share2, ShieldCheck } from 'lucide-react'
 import { BigValue, LinkButton, List, ListRow, MoneyText, SectionHeader, Skeleton, Thumb, TwoTone } from '../../ui/index.ts'
+import type { SharedList } from '../../core/index.ts'
 import { useCore } from '../core/context.ts'
 import { useAccountFlags, useGuestLists, useItems, useMainList, useSettings, useSharedLists } from '../core/data.ts'
 import { AppScreen } from '../layout/AppScreen.tsx'
@@ -50,8 +51,11 @@ export function HomeScreen() {
   const empty = !loading && count === 0
   const recent = [...(items ?? [])].sort((a, b) => b.createdAt - a.createdAt).slice(0, RECENT_SHOWN)
   const liveIds = new Set((items ?? []).map((i) => i.id))
-  const mainShared = main?.status === 'published' && !main.linkPending
-  const anyShared = mainShared || (lists ?? []).some((l) => l.status === 'published')
+  // Shared: a server has the list's link. One that still waits for its first send ("Not shared
+  // yet" on its page) is not, here as there.
+  const isShared = (l: SharedList) => l.status === 'published' && !l.linkPending
+  const mainShared = main ? isShared(main) : false
+  const anyShared = mainShared || (lists ?? []).some(isShared)
   const { guide, installedHere } = useInstallGuide()
   // On Android, Chrome can say whether Hippo is already installed here (pwa/open-in-app.ts).
   const here = useInstalledHere(offersOpenInApp(guide))
@@ -73,7 +77,7 @@ export function HomeScreen() {
           stored: settings.onboarding,
           hiddenAt: settings.seen.setupChecklist,
           wishes: count,
-          sharedLists: [...(lists ?? []), ...(main ? [main] : [])].filter((l) => l.status === 'published').length,
+          sharedLists: [...(lists ?? []), ...(main ? [main] : [])].filter(isShared).length,
           recoverySaved: account?.codeSaved === true,
           // Only phones and tablets are asked to install; the Android app is already installed.
           install: { possible: guide.canInstall && guide.handheld && !isNativeApp(), done: installed },

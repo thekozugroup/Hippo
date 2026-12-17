@@ -16,21 +16,11 @@ const LINE_DRAWN_MS = 150
  * of its own, and the one in view may be the other list's). It is drawn in a commit after the
  * send's result is known and unfolds from there, at its full size under a clip: it is looked
  * for as any part that comes with a result (`drawnInWindow`; there is none where a warning
- * stands in the link's place).
+ * stands in the link's place). A line inside a part that is folding away (the wishlist's part
+ * of a list's page, closed by its switch) does not count: it will not be there to be read.
  */
 export function waitingLineSeen(ids: readonly string[]): Promise<boolean> {
   return drawnInWindow(() => [...document.querySelectorAll<HTMLElement>('[data-waiting-line]')].filter((line) => ids.includes(line.dataset.waitingLine ?? '')))
-}
-
-/**
- * Whether the result of a change that was sent ("Sent. Friends will see the update.", in the
- * page's status line) is whole in the window. Where it is, the page shows that the change is
- * with friends, and a toast beside it would be the same news twice: the change's words are
- * only said. Where it is not (the switch that was pressed is further down the page), the toast
- * shows them.
- */
-export function changeResultSeen(): Promise<boolean> {
-  return drawnInWindow(() => [...document.querySelectorAll<HTMLElement>('[data-sync-result="changed"]')])
 }
 
 /**
@@ -47,10 +37,12 @@ async function drawnInWindow(find: () => HTMLElement[]): Promise<boolean> {
       window.requestAnimationFrame(() => (window.clearTimeout(t), resolve()))
     })
   const until = Date.now() + LINE_DRAWN_MS
+  const there = () => find().filter((part) => part.closest('[inert], [hidden]') === null)
   do await frame()
-  while (find().length === 0 && Date.now() < until)
+  while (there().length === 0 && Date.now() < until)
   await frame()
-  return find().some((part) => {
+  // (Not a line in a part that is folding away: it is leaving the page, and says nothing soon.)
+  return there().some((part) => {
     const box = part.getBoundingClientRect()
     return box.height > 0 && box.top >= 0 && box.bottom <= window.innerHeight
   })

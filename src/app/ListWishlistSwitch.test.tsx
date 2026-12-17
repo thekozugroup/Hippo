@@ -25,7 +25,7 @@ async function listOnSharedWishlist() {
   await waitFor(() => expect(share).toBeEnabled())
   fireEvent.click(share)
   const box = await screen.findByRole('textbox', { name: 'Link to this list' })
-  return { core, list, slow, part: box.closest<HTMLElement>('.unfold')! }
+  return { core, transport, list, slow, part: box.closest<HTMLElement>('.unfold')! }
 }
 
 describe('"Show on your wishlist" on a list\'s page', () => {
@@ -73,22 +73,31 @@ describe('"Show on your wishlist" on a list\'s page', () => {
     expect(statusLine()).toBeNull()
     expect(document.querySelector('[data-link-result="main"]')).toBeNull()
   })
-
-  it('a result that an earlier change left in the status line is over with the press', async () => {
-    await listOnSharedWishlist()
-    fireEvent.click(screen.getByRole('button', { name: 'Share on its own' }))
-    // (A change with a result of its own: the list's name.)
-    const name = screen.getByRole('textbox', { name: 'List name' })
-    fireEvent.change(name, { target: { value: 'Kites and lines' } })
-    fireEvent.submit(name.closest('form')!)
-    await waitFor(() => expect(statusLine()).not.toBeNull())
+  it('turned off during an outage, while the part\'s line says that changes wait: a toast says that this one waits too', async () => {
+    const { transport, part } = await listOnSharedWishlist()
     const on = screen.getByRole('switch', { name: /Show on your wishlist/ })
-    fireEvent.click(on)
-    expect(statusLine()).toBeNull()
-    await waitFor(() => expect(toasts()).toContain('Off your wishlist. Friends will see the update.'))
-    await new Promise((resolve) => setTimeout(resolve, 200))
-    expect(statusLine()).toBeNull()
-  })
+    // Lines about changes that wait are whole in the window (jsdom lays nothing out).
+    const place = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return (this.dataset.waitingLine !== undefined ? new DOMRect(0, 300, 300, 24) : new DOMRect(0, 0, 0, 0)) as DOMRect
+    })
+    try {
+      transport.offline = true
+      fireEvent.click(on)
+      await waitFor(() => expect(toasts()).toEqual(['Off your wishlist. Not sent to friends yet. Hippo keeps trying.']), { timeout: 6000 })
+      fireEvent.click(on)
+      // The part is back, and its line says that changes wait: the words are only said.
+      await waitFor(() => expect(part.querySelector('[data-waiting-line]')).not.toBeNull(), { timeout: 6000 })
+      await waitFor(() => expect(document.querySelector('[data-notify-quiet]')?.textContent).toContain('On your wishlist. Not sent to friends yet.'), { timeout: 6000 })
+      await waitFor(() => expect(toasts()).toEqual([]), { timeout: 10_000 })
+      // Off again: the line is in the part that folds away with the press, and nobody will read
+      // it there. The change is answered by a toast.
+      fireEvent.click(on)
+      expect(part.hidden || part.inert || part.hasAttribute('inert')).toBe(true)
+      await waitFor(() => expect(toasts()).toEqual(['Off your wishlist. Not sent to friends yet. Hippo keeps trying.']), { timeout: 6000 })
+    } finally {
+      place.mockRestore()
+    }
+  }, 40_000)
 })
 
 describe('two links on one page', () => {
@@ -96,7 +105,7 @@ describe('two links on one page', () => {
     window.location.hash = '#/'
   })
 
-  it('a press on one link\'s button does not take away what the page says of the other link, until its own result comes', async () => {
+  it('a press on one link\'s button does not take away what the page says of the other link, with the press or with its own result', async () => {
     const { slow } = await listOnSharedWishlist()
     const ofWishlist = () => document.querySelector('[data-link-result="main"]')
     const ofOwn = () => document.querySelector('[data-link-result="own"]')
@@ -112,9 +121,12 @@ describe('two links on one page', () => {
     expect(ofWishlist()).not.toBeNull()
     // No other button on the page is busy for it.
     expect(document.querySelectorAll('[aria-busy="true"]')).toHaveLength(1)
-    // Sent: the page says so with the list's own link, and what it said of the other is over.
+    // Sent: the page says so with the list's own link. What it says of the wishlist's link is
+    // in another place, and stays: nothing between the two moves.
     await screen.findByRole('textbox', { name: 'Link on its own' })
     await waitFor(() => expect(ofOwn()).not.toBeNull())
-    expect(ofWishlist()).toBeNull()
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(ofWishlist()).not.toBeNull()
+    expect(ofWishlist()?.closest('[inert], [hidden]')).toBeNull()
   })
 })

@@ -169,7 +169,7 @@ function noteScroll(): void {
  * something came in after it). A change that begins in the window, or below it, is seen: the
  * window stays and everything that moved glides (`held` 0). One that begins above the window's
  * top is not: the window goes with the first element that was in view or cut by the window's top
- * and is still there (`held`: how far it moved), so nothing that is seen moves for it, whether
+ * and is still there, and not leaving (`held`: how far it moved), so nothing that is seen moves for it, whether
  * the change ends above the window or reaches into it. What is before that element (index
  * `from` in `els`) was out of view and starts no glide; what is after it moves by the rest.
  */
@@ -204,6 +204,9 @@ export function heldBy(
     if (a === undefined || b === undefined) continue
     // All of it was above the window.
     if (top + a + (tall(k) ?? 0) <= 0.5) continue
+    // A part that is leaving (a fold that closes: `inert`) is not what is being read, and it
+    // does not keep its place: what the window goes with is the first part that stays.
+    if (k.hasAttribute('inert')) continue
     return { held: b - a, from: i }
   }
   return { held: 0, from: 0 }
@@ -341,6 +344,9 @@ export function givePageHold(): void {
   shared = null
 }
 
+/** How far below its place a new child of a list begins (px). */
+const ENTRY_RISE = 8
+
 export interface ListMotionOptions {
   /** New children rise in. Default true; false for a list whose new children arrive with a motion of their own. */
   enter?: boolean
@@ -403,6 +409,8 @@ export function useListMotion(ref: RefObject<HTMLElement | null>, enabled = true
     // glide ends, and this one carries on at its speed (`startGlide`): one glide at a time is on
     // an element, whichever hook began it (the page's end is moved by this list and by a notice
     // that folds above it).
+    // (So does one on a part around the list, before anything is read: `handDown`.)
+    handDown(kids[0] ?? el)
     const seenTop = el.getBoundingClientRect().top
     const from = new Map<HTMLElement, number>()
     // The window went with the change above it (`held`): what is before `seenFrom` is above the
@@ -433,13 +441,19 @@ export function useListMotion(ref: RefObject<HTMLElement | null>, enabled = true
           pushed = true
           continue
         }
-        k.animate(
-          [
-            { opacity: 0, transform: 'translateY(8px)' },
-            { opacity: 1, transform: 'none' },
-          ],
-          { duration: durationToken('--dur', 180), delay: Math.min(entering++, 5) * durationToken('--stagger', 18), easing: ease, fill: 'backwards' },
-        )
+        const timing = { duration: durationToken('--dur', 180), delay: Math.min(entering++, 5) * durationToken('--stagger', 18), easing: ease, fill: 'backwards' } as const
+        k.animate([{ opacity: 0 }, { opacity: 1 }], timing)
+        // The rise is the glide this child is on, like any other: a change that moves the child
+        // while it still rises ends it and carries on from where the child is (`endGlide`), so
+        // the child never steps by what was left of the rise.
+        // A new child that moves with a part around the list (`handDown`) goes on with it.
+        const under = endGlide(k)
+        if (under && Math.abs(under.off) > 0.5) {
+          startGlide(k, under.off, under.left, under)
+          continue
+        }
+        const rise = k.animate([{ transform: `translateY(${ENTRY_RISE}px)` }, { transform: 'none' }], timing)
+        if (rise && typeof rise.cancel === 'function') glides.set(k, { glide: rise, from: ENTRY_RISE })
       } else if (!pushed && !unseen(i) && Math.abs(before - now + held) > 0.5) glide(k, before, now, held)
     }
     for (const [i, k] of after.entries()) {
@@ -510,6 +524,8 @@ interface Underway {
   off: number
   speed: number
   left: number
+  /** It began in this same commit and has not been drawn yet: the browser starts it with the next frame. */
+  fresh: boolean
 }
 
 /** Ends the glide `el` is on, if one is under way, and tells where it was (`Underway`). */
@@ -527,8 +543,9 @@ function endGlide(el: HTMLElement): Underway | null {
   glide.currentTime = at + 1
   const speed = from * (done() - here)
   const left = Math.max(0, Number(timing()?.endTime ?? 0) - at)
+  const fresh = glide.startTime === null
   glide.cancel()
-  return { off: from * (1 - here), speed, left }
+  return { off: from * (1 - here), speed, left, fresh }
 }
 
 /**
@@ -552,19 +569,69 @@ function startGlide(el: HTMLElement, from: number, ms: number, under: Underway |
   // A new animation begins with the next frame, and draws its first place there: the place the
   // part had at the last frame, so it would stand still for one. One that carries on begins at
   // the time the first was read at, and is a frame into its way when that frame is drawn. (A
-  // glide from rest keeps the browser's start, in step with a part that unfolds in the same commit.)
-  const now = under ? document.timeline?.currentTime : null
+  // glide from rest keeps the browser's start, in step with a part that unfolds in the same
+  // commit; so does one that takes over from a glide of this same commit, which no frame has shown.)
+  const now = under && !under.fresh ? document.timeline?.currentTime : null
   if (now !== null && now !== undefined) glide.startTime = now
   glides.set(el, { glide, from })
+}
+
+/** Whether `el` is on a glide that is under way. */
+function gliding(el: HTMLElement): boolean {
+  const state = glides.get(el)?.glide.playState
+  return state !== undefined && state !== 'finished' && state !== 'idle'
+}
+
+/** Whether `el` draws a box of its own (a ground, a border, a shadow) or clips what is in it. */
+function drawsBox(el: Element): boolean {
+  const s = getComputedStyle(el)
+  const clear = /^transparent$|[,/] *0\)$/.test(s.backgroundColor)
+  const edged = [s.borderTopWidth, s.borderRightWidth, s.borderBottomWidth, s.borderLeftWidth].some((w) => parseFloat(w) > 0)
+  return !clear || s.backgroundImage !== 'none' || !s.boxShadow.endsWith('none') || s.overflowY !== 'visible' || edged
+}
+
+/**
+ * For a glide that is about to begin on `el` while a part around it is on one (a section that
+ * still moves for a fold above it when a row in it is taken off). Two glides, one inside the
+ * other, add up, each on its own curve: the row would pass its place and come back. So the
+ * part's glide ends here and goes on, from where it is and at its speed, on what is in the
+ * part: `el`, its siblings, and the siblings of each part in between. One glide at a time
+ * moves an element, whatever is around it. Not for a part that draws a box of its own or
+ * clips: its box would step to its place.
+ */
+function handDown(el: HTMLElement): void {
+  for (;;) {
+    const path = [el]
+    let outer = el.parentElement
+    while (outer && !gliding(outer)) {
+      path.push(outer)
+      outer = outer.parentElement
+    }
+    if (!outer) return
+    path.push(outer)
+    if (path.slice(1).some(drawsBox)) return
+    const under = endGlide(outer)
+    if (!under || Math.abs(under.off) <= 0.5) continue
+    for (let i = path.length - 1; i > 0; i--) {
+      for (const k of path[i]!.children) {
+        if (!(k instanceof HTMLElement) || (k === path[i - 1] && i > 1)) continue
+        const own = endGlide(k)
+        const both = own ? { off: under.off + own.off, speed: under.speed + own.speed, left: Math.max(under.left, own.left), fresh: under.fresh && own.fresh } : under
+        startGlide(k, Math.round(both.off * 100) / 100, both.left, both)
+      }
+    }
+  }
 }
 
 /**
  * Glides `el` to its place from `by` pixels off it. `quick`: over the time a part takes to leave
  * (`--dur-exit`), for what moves into its place. A glide that is under way on it ends here,
  * whichever hook began it (a list's own motion, a part's followers, a fold), and this one
- * carries on from where the part is (`startGlide`).
+ * carries on from where the part is (`startGlide`). So does one that is under way on a part
+ * around it (`handDown`).
  */
 export function glideFrom(el: HTMLElement, by: number, quick = false): void {
+  handDown(el)
   const under = endGlide(el)
   startGlide(el, Math.round((by + (under?.off ?? 0)) * 100) / 100, quick ? durationToken('--dur-exit', 160) : durationToken('--dur-page', 280), under)
 }

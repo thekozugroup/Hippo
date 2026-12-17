@@ -1658,7 +1658,7 @@ test('feel: a wish taken off a list moves nothing above its row, the rows after 
   await u.context.close()
 })
 
-test('feel: the result of a change comes into the status line: what follows it glides when it is in view, and the window goes with it when it is above', async ({ browser, relay, baseUrl, state }) => {
+test('feel: a change puts no result on the page: nothing moves for it, and its words come in one toast', async ({ browser, relay, baseUrl, state }) => {
   const u = await newUser(browser, relay, 'mo-status', state)
   const { page } = u
   await page.setViewportSize({ width: 390, height: 520 })
@@ -1670,7 +1670,7 @@ test('feel: the result of a change comes into the status line: what follows it g
   await page.getByRole('button', { name: 'Share your wishlist' }).click()
   await page.locator('input[readonly]').first().waitFor({ timeout: 20000 })
   await page.waitForTimeout(800)
-  // Opened again: the page shows no result yet, so the first change brings one.
+  // Opened again: the page shows no result of the share.
   const open = async () => {
     await page.reload()
     await page.getByRole('button', { name: 'Choose wishes' }).waitFor()
@@ -1679,43 +1679,45 @@ test('feel: the result of a change comes into the status line: what follows it g
   const read = () => {
     const top = (el) => (el && el.getClientRects().length > 0 ? el.getBoundingClientRect().top : null)
     const label = (t) => [...document.querySelectorAll('label')].find((e) => e.textContent.trim().startsWith(t))
-    const result = document.querySelector('.list-editor__share .app-banner')
-    return { y: window.scrollY, result: top(result), tall: result?.offsetHeight ?? 0, prices: top(label('Show prices')), notes: top(label('Show notes')), wishes: top(document.querySelector('.list-editor__wishes')) }
+    const toasts = [...document.querySelectorAll('.toast:not(.is-leaving) .toast__message')].map((e) => e.textContent.trim())
+    return {
+      y: window.scrollY,
+      results: document.querySelectorAll('.list-editor__share .app-banner, [data-link-result]').length,
+      toasts,
+      prices: top(label('Show prices')),
+      notes: top(label('Show notes')),
+      wishes: top(document.querySelector('.list-editor__wishes')),
+    }
+  }
+  const SENT = /Friends will see the update\.$/
+  const change = async (name, parts) => {
+    const before = await page.evaluate(read)
+    assert.equal(before.results, 0, 'a page that was opened again shows no result')
+    const stop = await eachFrame(page, read)
+    await page.getByRole('switch', { name }).evaluate((el) => el.click())
+    await page.locator('.toast:not(.is-leaving) .toast__message', { hasText: SENT }).waitFor({ timeout: 15000 })
+    await page.waitForTimeout(900)
+    const frames = await stop()
+    // No line comes under the link or in the status line, at the press or a moment later.
+    assert.equal(Math.max(...frames.map((f) => f.results)), 0, 'no result is put on the page for a change')
+    assert.ok(strays(frames.map((f) => f.y)) <= 1, `the window stays (strays ${strays(frames.map((f) => f.y))}px)`)
+    for (const part of parts) assert.ok(strays(frames.map((f) => f[part])) <= 1, `nothing on the page moves for the change (${part} strays ${strays(frames.map((f) => f[part]))}px)`)
+    // The change is confirmed once, in its own words.
+    const said = [...new Set(frames.flatMap((f) => f.toasts))]
+    assert.equal(said.length, 1, `one toast (${JSON.stringify(said)})`)
+    assert.match(said[0], SENT)
+    assert.ok(Math.max(...frames.map((f) => f.toasts.length)) === 1, 'and never two at a time')
   }
 
-  // 1. The status line is in view: the pressed switch and what follows glide down for the result.
+  // 1. With the link's part in view.
   await open()
-  let before = await page.evaluate(read)
-  assert.equal(before.result, null, 'a page that was opened again shows no result')
-  let stop = await eachFrame(page, read)
-  await page.getByRole('switch', { name: /Show prices/ }).evaluate((el) => el.click())
-  await page.waitForFunction(() => document.querySelector('.list-editor__share .app-banner') !== null, null, { timeout: 15000 })
-  await page.waitForTimeout(900)
-  let frames = await stop()
-  let last = frames.at(-1)
-  assert.ok(last.tall > 40, `the result is on the page (${last.tall}px)`)
-  assert.ok(strays(frames.map((f) => f.y)) <= 1, `the window stays (strays ${strays(frames.map((f) => f.y))}px)`)
-  for (const part of ['prices', 'wishes']) {
-    const { onTheWay, outside, step, glides } = glideOf(frames.map((f) => f[part]), before[part], last[part], frames)
-    assert.ok(last[part] - before[part] > 40, `what follows the result has made room for it (${part}: ${before[part]} to ${last[part]})`)
-    assert.ok(glides, `and glided there (${part}: ${onTheWay} frames on the way, ${outside}px outside its way, largest step ${step.toFixed(1)}px beyond its glide)`)
-  }
+  await change(/Show prices/, ['prices', 'notes', 'wishes'])
 
-  // 2. The status line is above the window: the window goes with the page, and nothing in view moves.
+  // 2. With the link's part above the window.
   await open()
   await page.getByRole('switch', { name: /Show notes/ }).evaluate((el) => window.scrollBy({ top: el.getBoundingClientRect().top - 120, behavior: 'instant' }))
   await page.waitForTimeout(500)
-  before = await page.evaluate(read)
-  assert.equal(before.result, null, 'no result yet')
-  stop = await eachFrame(page, read)
-  await page.getByRole('switch', { name: /Show notes/ }).evaluate((el) => el.click())
-  await page.waitForFunction(() => document.querySelector('.list-editor__share .app-banner') !== null, null, { timeout: 15000 })
-  await page.waitForTimeout(900)
-  frames = await stop()
-  last = frames.at(-1)
-  assert.ok(last.result !== null && last.result + last.tall <= 0, `the result came above the window (${last.result})`)
-  assert.ok(last.y - before.y > 40, `the window went with the page (${before.y} to ${last.y})`)
-  for (const part of ['notes', 'wishes']) assert.ok(strays(frames.map((f) => f[part])) <= 1, `what is in view stays where it is (${part} strays ${strays(frames.map((f) => f[part]))}px)`)
+  await change(/Show notes/, ['notes', 'wishes'])
   assertNoProblems(u.problems)
   await u.context.close()
 })

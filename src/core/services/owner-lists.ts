@@ -17,7 +17,7 @@ import { shareLinkFor } from '../crypto/link.ts'
 import { cacheIfNewer, deleteCachedTopic, getCachedEvents } from '../db/event-cache.ts'
 import type { CachedEvent, HippoDb } from '../db/schema.ts'
 import { getSettings } from '../db/settings.ts'
-import { HippoError } from '../errors.ts'
+import { HippoError, isHippoError } from '../errors.ts'
 import { SchemaError, isObject, readIdList, readOptionalDate, readOptionalString, readString } from '../model/guards.ts'
 import { LIMITS } from '../model/limits.ts'
 import type { Item, ItemPayload, ListMetaPayload, ListScope, RetiredList, SharedList } from '../model/types.ts'
@@ -839,12 +839,18 @@ export async function repairRetiredLists(deps: CoreDeps, options: { listId?: str
   const pending = (await deps.db.retiredLists.toArray()).filter(
     (r) => r.pending !== undefined && (options.listId === undefined || r.listId === options.listId),
   )
-  const out: SyncReport[] = []
+  const out: Array<SyncReport | undefined> = []
   for (const r of pending) {
-    if (r.reason === 'rotated' && (await newLinkWaits(deps, r.listId))) continue
-    out.push(await cutOffRetired(deps, r.topic))
+    // After any send of the list that is under way (one may be, of a list deleted meanwhile):
+    // the cut-off is then the newer event.
+    out.push(
+      await serialize(lockKey(deps, r.listId), async () => {
+        if (r.reason === 'rotated' && (await newLinkWaits(deps, r.listId))) return undefined
+        return cutOffRetired(deps, r.topic)
+      }),
+    )
   }
-  return out
+  return out.filter((r) => r !== undefined)
 }
 
 /** Retired records (no secrets) for a list, e.g. to show that an old link is still being cut off. */
@@ -895,6 +901,8 @@ export function rotateList(deps: CoreDeps, listId: string): Promise<{ list: Shar
       after.linkPending = true // the new link works once a relay has it
     }
     await deps.db.transaction('rw', deps.db.sharedLists, deps.db.retiredLists, async () => {
+      // (Deleted meanwhile, in another tab: a deletion does not wait its turn.)
+      await requireList(deps.db, listId)
       await deps.db.retiredLists.put(retired)
       await deps.db.sharedLists.put(after)
     })
@@ -922,31 +930,36 @@ export interface DeleteReport {
 }
 
 /**
- * Deletes the list. Its topic and owner key are remembered (FR-25); a list
- * that was ever published is cut off first, and if no relay accepts that
- * yet, `repairRetiredLists` keeps trying. Returns the cut-off report (`null`
- * for a draft) and whether the shared wishlist now needs sending.
+ * Deletes the list. Its topic and owner key are remembered (FR-25). The list goes from this
+ * device at once: not behind a send of it that is under way (such a send writes nothing to a
+ * list that is gone, `recordSyncState`). A list that was ever published is then cut off, after
+ * any send of it that is under way; if no relay accepts that yet, `repairRetiredLists` keeps
+ * trying. A list whose link no server has yet (`linkPending`) is not cut off here: nobody can
+ * have opened it, so there is nothing to wait for. The report then says nothing was tried
+ * (`ok` false, no events), and the retry pass cuts off what may have reached a server.
+ * Returns the cut-off report (`null` for a draft) and whether the shared wishlist now needs
+ * sending.
  */
-export function deleteSharedList(deps: CoreDeps, listId: string): Promise<DeleteReport> {
-  return serialize(lockKey(deps, listId), async () => {
+export async function deleteSharedList(deps: CoreDeps, listId: string): Promise<DeleteReport> {
+  const { retired, linkOut } = await deps.db.transaction('rw', deps.db.sharedLists, deps.db.retiredLists, deps.db.events, async () => {
     const list = await requireList(deps.db, listId)
     if (isMainList(list)) throw new HippoError('invalid-input', 'the wishlist cannot be deleted; stop sharing it instead')
     const retired = await retiredRecordFor(deps, list, 'deleted')
-    await deps.db.transaction('rw', deps.db.sharedLists, deps.db.retiredLists, async () => {
-      // Keep an older rotation record for the same topic if there is one.
-      if (!(await deps.db.retiredLists.get(retired.topic))) await deps.db.retiredLists.put(retired)
-      await deps.db.sharedLists.delete(listId)
-    })
-    // The shared wishlist may have shown it.
-    await reconcileLists(deps.db, deps.now())
-    const main = await getMainList(deps.db)
-    const wishlist = main && main.status === 'published' && main.syncPending === true ? { wishlistPending: true, wishlistId: main.id } : { wishlistPending: false }
-    if (!retired.pending) {
-      await deleteCachedTopic(deps.db, retired.topic)
-      return { cutOff: null, ...wishlist }
-    }
-    return { cutOff: await cutOffRetired(deps, retired.topic), ...wishlist }
+    // Keep an older rotation record for the same topic if there is one.
+    if (!(await deps.db.retiredLists.get(retired.topic))) await deps.db.retiredLists.put(retired)
+    await deps.db.sharedLists.delete(listId)
+    return { retired, linkOut: list.linkPending !== true }
   })
+  // The shared wishlist may have shown it.
+  await reconcileLists(deps.db, deps.now())
+  const main = await getMainList(deps.db)
+  const wishlist = main && main.status === 'published' && main.syncPending === true ? { wishlistPending: true, wishlistId: main.id } : { wishlistPending: false }
+  if (!retired.pending) {
+    await deleteCachedTopic(deps.db, retired.topic)
+    return { cutOff: null, ...wishlist }
+  }
+  if (!linkOut) return { cutOff: { listId, ok: false, events: [] }, ...wishlist }
+  return { cutOff: await serialize(lockKey(deps, listId), () => cutOffRetired(deps, retired.topic)), ...wishlist }
 }
 
 /** `https://host/base/#/l/<payload>`; a v1 payload when the list uses the default relays. */
@@ -1076,8 +1089,12 @@ export async function retryPendingSync(deps: CoreDeps): Promise<RetryReport> {
   const reports: SyncReport[] = []
   for (const l of await deps.db.sharedLists.toArray()) {
     if (!l.syncPending) continue
-    if (l.status === 'published') reports.push(await syncList(deps, l.id))
-    else if (l.status === 'unpublished') reports.push(await resendUnpublished(deps, l.id))
+    // (A list deleted since the lists were read is passed over: a deletion does not wait for this pass.)
+    const gone = (e: unknown): undefined => {
+      if (!isHippoError(e, 'not-found')) throw e
+    }
+    if (l.status === 'published') reports.push(...[await syncList(deps, l.id).catch(gone)].filter((r) => r !== undefined))
+    else if (l.status === 'unpublished') reports.push(...[await resendUnpublished(deps, l.id).catch(gone)].filter((r) => r !== undefined))
     else {
       await deps.db.transaction('rw', deps.db.sharedLists, async () => {
         const d = await deps.db.sharedLists.get(l.id)

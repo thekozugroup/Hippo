@@ -27,6 +27,7 @@ import {
   publishList,
   repairOwnerList,
   repairRetiredLists,
+  retryPendingSync,
   rotateList,
   sharedItemIdFor,
   syncList,
@@ -132,6 +133,130 @@ describe('rotation is durable (finding 1)', () => {
     const g = await openAsGiver(net, link, 'g')
     await waitFor(() => g.session.getSnapshot().status === 'unpublished')
     expect((await owner.db.retiredLists.get(topicOfList(list)))?.pending).toBeUndefined()
+  })
+})
+
+describe('deleting a list whose link no server has yet', () => {
+  it('does not wait for a cut-off; the retry pass cuts off what may have gone out', async () => {
+    const clock = testClock()
+    const net = network(clock)
+    const owner = testDevice(net, clock, 'owner')
+    const item = await createItem(owner.db, { title: 'Kite' }, clock.now())
+    const draft = await createSharedList(owner, { name: 'Kites', itemIds: [item.id] })
+    owner.transport.offline = true
+    await publishList(owner, draft.id)
+    const list = (await owner.db.sharedLists.get(draft.id))!
+    expect(list.linkPending).toBe(true)
+    let sends = 0
+    const publish = owner.transport.publish.bind(owner.transport)
+    owner.transport.publish = (...args) => {
+      sends += 1
+      return publish(...args)
+    }
+    expect((await deleteSharedList(owner, list.id)).cutOff).toEqual({ listId: list.id, ok: false, events: [] })
+    expect(sends).toBe(0)
+    expect((await owner.db.retiredLists.get(topicOfList(list)))?.pending).toBeDefined()
+    owner.transport.offline = false
+    await repairRetiredLists(owner)
+    expect(sends).toBeGreaterThan(0)
+    expect((await owner.db.retiredLists.get(topicOfList(list)))?.pending).toBeUndefined()
+  })
+})
+
+describe('deleting a list while a send of it is under way', () => {
+  /** A list whose sends wait at the transport until `open()`. */
+  async function heldSends(shared: boolean) {
+    const clock = testClock()
+    const net = network(clock)
+    const owner = testDevice(net, clock, 'owner')
+    const item = await createItem(owner.db, { title: 'Kite' }, clock.now())
+    const list = await createSharedList(owner, { name: 'Kites', itemIds: [item.id] })
+    if (shared) expect((await publishList(owner, list.id)).ok).toBe(true)
+    let open: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (open = resolve))
+    const held = { count: 0 }
+    const publish = owner.transport.publish.bind(owner.transport)
+    owner.transport.publish = async (...args) => {
+      held.count += 1
+      await gate
+      return publish(...args)
+    }
+    return { clock, net, owner, list, open, held }
+  }
+
+  it('a list no server has yet goes at once; the cut-off follows the send, and is the newer event', async () => {
+    const { clock, net, owner, list, open, held } = await heldSends(false)
+    const send = publishList(owner, list.id)
+    await waitFor(() => held.count > 0)
+    expect((await deleteSharedList(owner, list.id)).cutOff).toEqual({ listId: list.id, ok: false, events: [] })
+    expect(await owner.db.sharedLists.get(list.id)).toBeUndefined()
+    // The retry pass waits its turn behind the send, which reaches the servers after all.
+    const repaired = repairRetiredLists(owner)
+    open()
+    expect((await send).ok).toBe(true)
+    expect((await repaired).every((r) => r.ok)).toBe(true)
+    expect(await owner.db.sharedLists.get(list.id)).toBeUndefined()
+    expect((await owner.db.retiredLists.get(topicOfList(list)))?.pending).toBeUndefined()
+    const g = await openAsGiver(net, buildShareLink(list, BASE), 'g', clock)
+    await waitFor(() => g.session.getSnapshot().status === 'unpublished')
+  })
+
+  it('a retry pass that had read the list before it was deleted passes over it, and still cuts it off', async () => {
+    const clock = testClock()
+    const net = network(clock)
+    const owner = testDevice(net, clock, 'owner')
+    const item = await createItem(owner.db, { title: 'Kite' }, clock.now())
+    const first = await createSharedList(owner, { name: 'Books', itemIds: [item.id] })
+    const second = await createSharedList(owner, { name: 'Kites', itemIds: [item.id] })
+    owner.transport.offline = true
+    await publishList(owner, first.id)
+    await publishList(owner, second.id)
+    owner.transport.offline = false
+    // The pass is held at its first send; the other list is deleted meanwhile.
+    let open: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (open = resolve))
+    const held = { count: 0 }
+    const publish = owner.transport.publish.bind(owner.transport)
+    owner.transport.publish = async (...args) => {
+      held.count += 1
+      await gate
+      return publish(...args)
+    }
+    const pass = retryPendingSync(owner)
+    await waitFor(() => held.count > 0)
+    const order = (await owner.db.sharedLists.toArray()).filter((l) => l.syncPending).map((l) => l.id)
+    const later = order[1]!
+    await deleteSharedList(owner, later)
+    open()
+    const done = await pass
+    expect(done.reports.every((r) => r.ok)).toBe(true)
+    expect(done.pending).toBe(false)
+    expect((await owner.db.retiredLists.toArray()).every((r) => r.pending === undefined)).toBe(true)
+  })
+
+  it('a shared list goes from this device at once, and its link is cut off after the send', async () => {
+    const { clock, net, owner, list, open, held } = await heldSends(true)
+    await updateSharedList(owner, list.id, { name: 'Kites and more' })
+    const send = syncList(owner, list.id)
+    await waitFor(() => held.count > 0)
+    let deleted = false
+    let gone = false
+    const deletion = deleteSharedList(owner, list.id).then((r) => {
+      deleted = true
+      return r
+    })
+    void (async () => {
+      while ((await owner.db.sharedLists.get(list.id)) !== undefined) await new Promise((resolve) => setTimeout(resolve, 5))
+      gone = true
+    })()
+    await waitFor(() => gone)
+    expect(deleted).toBe(false)
+    open()
+    await send
+    expect((await deletion).cutOff?.ok).toBe(true)
+    expect(await owner.db.sharedLists.get(list.id)).toBeUndefined()
+    const g = await openAsGiver(net, buildShareLink(list, BASE), 'g', clock)
+    await waitFor(() => g.session.getSnapshot().status === 'unpublished')
   })
 })
 

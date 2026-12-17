@@ -194,10 +194,9 @@ function draftKeyFor(item: Item | null): string {
 /**
  * The first field with something to fix takes focus, and is brought into the window together
  * with the words under it that say what is wrong. Focus alone brings in the field's own box: on
- * a short window that leaves a red field at the bottom edge with its reason below the edge, or
- * under the toast that says to check a field. So the page is moved by the field's whole part
- * (label, control and error), to the middle of the window, unless all of it shows already above
- * the toast.
+ * a short window that leaves a red field at the bottom edge with its reason below the edge. So
+ * the page is moved by the field's whole part (label, control and error), to the middle of the
+ * window, unless all of it shows already (above a toast, where one is showing).
  */
 function focusFirstError(): void {
   window.requestAnimationFrame(() => {
@@ -612,7 +611,9 @@ function ItemForm({ item, draft }: { item: Item | null; draft: DraftItem | null 
     if (Object.keys(errs).length > 0) {
       // A field to fix under "More details" must be visible to take focus.
       if (errs.quantity || errs.allowContributions || errs.imageUrl) setMoreOpen(true)
-      notify(`Please check ${Object.keys(errs).length === 1 ? 'one field' : `${Object.keys(errs).length} fields`}.`)
+      // The field shows what is wrong, takes focus and is brought into the window: the words are
+      // only said. (A toast would sit over the last fields of the form, on the reason it announces.)
+      notify(`Please check ${Object.keys(errs).length === 1 ? 'one field' : `${Object.keys(errs).length} fields`}.`, { quiet: true })
       focusFirstError()
       return
     }

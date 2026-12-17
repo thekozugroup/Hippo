@@ -8,6 +8,8 @@ const tops = new Map<string, number>()
 const midway = new Map<string, number>()
 const moves: { id: string; from: string }[] = []
 const raised: string[] = []
+/** The elements that faded in (an animation of opacity alone). */
+const faded: string[] = []
 /** How tall an element is (none: it has no box), how far the window is scrolled, and the scrolls the app made. */
 const heights = new Map<string, number>()
 let scrolled = 0
@@ -21,6 +23,7 @@ beforeEach(() => {
   midway.clear()
   moves.length = 0
   raised.length = 0
+  faded.length = 0
   heights.clear()
   scrolled = 0
   scrolls.length = 0
@@ -43,7 +46,8 @@ beforeEach(() => {
   Element.prototype.animate = function (this: Element, frames: Keyframe[]) {
     const first = frames[0] as { transform?: string; zIndex?: number }
     if (first.zIndex !== undefined) raised.push(this.id)
-    else moves.push({ id: this.id, from: String(first.transform) })
+    else if (first.transform !== undefined) moves.push({ id: this.id, from: String(first.transform) })
+    else faded.push(this.id)
     return {} as Animation
   } as never
 })
@@ -83,6 +87,7 @@ describe('useListMotion', () => {
       { id: 'b', from: 'translateY(-41px)' },
       { id: 'c', from: 'translateY(8px)' },
     ])
+    expect(faded).toEqual(['c'])
     // The card that grew is drawn over the one that slides out from under it.
     expect(raised).toEqual(['a'])
   })
@@ -319,7 +324,7 @@ describe('one glide at a time on an element, whichever hook began it', () => {
     const noted = Element.prototype.animate
     Element.prototype.animate = function (this: Element, frames: Keyframe[], options: KeyframeAnimationOptions) {
       noted.call(this, frames, options)
-      if ((frames[0] as { zIndex?: number }).zIndex === undefined) eased.push(`${this.id} ${String(options.easing)} ${Number(options.duration)}`)
+      if ((frames[0] as { transform?: string }).transform !== undefined) eased.push(`${this.id} ${String(options.easing)} ${Number(options.duration)}`)
       const from = String((frames[0] as { transform?: string }).transform)
       const glide = {
         playState: 'running',
@@ -350,6 +355,22 @@ describe('one glide at a time on an element, whichever hook began it', () => {
     expect(eased.at(-1)).toBe('footer cubic-bezier(.3,0.864,0,1) 180')
   })
 
+  it('a new card that is moved while it still rises: the rise ends, and the glide carries on from where the card is', () => {
+    const { ended } = running(0.5, 0.004, 90)
+    tops.set('a', 0)
+    const { rerender, container } = render(<Page cards={['a']} />)
+    tops.set('b', 100)
+    rerender(<Page cards={['a', 'b']} />)
+    expect(moves).toEqual([{ id: 'b', from: 'translateY(8px)' }])
+    moves.length = 0
+    // Half way up (4px to go), a part above the list folds away: 20px more for the card to go up.
+    glideFrom(container.querySelector<HTMLElement>('#b')!, 20)
+    // The rise is over, and one glide takes the card the whole way: never the 20px alone over a
+    // rise that still runs under it, with a step of what was left of the rise.
+    expect(ended).toEqual(['b translateY(8px)'])
+    expect(moves).toEqual([{ id: 'b', from: 'translateY(24px)' }])
+  })
+
   it('a second change of the list ends the glide of the first and carries on at its speed', () => {
     const { ended, eased } = running(0.5, 0.004, 180)
     tops.set('a', 0).set('b', 100)
@@ -364,6 +385,119 @@ describe('one glide at a time on an element, whichever hook began it', () => {
     expect(moves.at(-1)).toEqual({ id: 'b', from: 'translateY(-80px)' })
     // 0.32px a millisecond over 280ms is 89.6px, 1.12 of the 80px to go.
     expect(eased.at(-1)).toBe('b cubic-bezier(.3,0.336,0,1) 280')
+  })
+})
+
+describe('a glide that begins inside a part that is on one', () => {
+  // Glides on a clock the test moves: each goes its way evenly over its time.
+  let clock = 0
+  const ended: string[] = []
+  const on = new Map<string, () => number>()
+  let noted: typeof Element.prototype.animate
+  beforeEach(() => {
+    clock = 0
+    ended.length = 0
+    on.clear()
+    noted = Element.prototype.animate
+    Element.prototype.animate = function (this: Element, frames: Keyframe[], options: KeyframeAnimationOptions) {
+      noted.call(this, frames, options)
+      const from = Number.parseFloat(String((frames[0] as { transform?: string }).transform).replace('translateY(', ''))
+      const duration = Number(options.duration)
+      const born = clock
+      let ahead = 0
+      let over = false
+      const done = () => Math.min(1, (clock - born + ahead) / duration)
+      on.set(this.id, () => (over ? 0 : from * (1 - done())))
+      const glide = {
+        get playState() {
+          return over ? 'idle' : done() >= 1 ? 'finished' : 'running'
+        },
+        get currentTime() {
+          return clock - born + ahead
+        },
+        set currentTime(to: number) {
+          ahead = to - (clock - born)
+        },
+        effect: { getComputedTiming: () => ({ endTime: duration, progress: done() }) },
+        cancel: () => {
+          over = true
+          ended.push(this.id)
+        },
+      }
+      return glide as unknown as Animation
+    } as never
+  })
+  afterEach(() => {
+    Element.prototype.animate = noted
+  })
+
+  /** How far off its place each element is drawn: its own glide and those of the parts around it. */
+  const seen = (el: Element): number => {
+    let off = 0
+    for (let node: Element | null = el; node; node = node.parentElement) off += on.get(node.id)?.() ?? 0
+    return Math.round(off * 100) / 100
+  }
+  const page = () => {
+    document.body.innerHTML = '<main id="sheet"><section id="area"><h2 id="title"></h2><ul id="rows"><li id="r1"></li><li id="r2"></li></ul><p id="note"></p></section><footer id="footer"></footer></main>'
+    const el = (id: string) => document.getElementById(id)!
+    return { area: el('area'), rows: el('rows'), r1: el('r1'), r2: el('r2'), note: el('note'), title: el('title'), footer: el('footer') }
+  }
+
+  it('the part\'s glide ends and goes on, on what is in the part; the row is moved by one glide', () => {
+    const { area, r1, r2, note, title } = page()
+    // The section moves down 100px for a fold above it.
+    glideFrom(area, -100)
+    clock = 140
+    expect(seen(r2)).toBe(-50)
+    moves.length = 0
+    // Half way, the row above is taken off: the row has 52px to go up.
+    glideFrom(r2, 52)
+    expect(ended).toContain('area')
+    expect(on.get('area')?.()).toBe(0)
+    // Nothing steps: what is in the section is drawn where it was, each on a glide of its own.
+    for (const el of [title, r1, note]) expect(seen(el)).toBe(-50)
+    expect(seen(r2)).toBe(2)
+    expect(moves.filter((m) => m.id === 'rows')).toEqual([])
+    // One glide is on the row: from 2px below its place, never 52px below with the section's
+    // 50px under it (the two would add up to a row that passes its place and comes back).
+    expect(moves.filter((m) => m.id === 'r2').at(-1)).toEqual({ id: 'r2', from: 'translateY(2px)' })
+    // The rest goes on for the time the section had left, and so ends with it.
+    clock = 280
+    for (const el of [title, r1, note]) expect(seen(el)).toBe(0)
+    // The row takes the time of a glide from here, towards its place the whole way.
+    expect(seen(r2)).toBe(1)
+    clock = 420
+    expect(seen(r2)).toBe(0)
+  })
+
+  it('what follows the part is not touched, and a part with a box of its own keeps its glide', () => {
+    const { area, r2, footer } = page()
+    glideFrom(area, -100)
+    glideFrom(footer, -100)
+    clock = 140
+    area.style.background = 'white'
+    moves.length = 0
+    glideFrom(r2, 52)
+    // The section draws a ground: it would step if its glide ended, so it goes on as it was.
+    expect(ended).toEqual([])
+    expect(on.get('area')?.()).toBe(-50)
+    expect(moves).toEqual([{ id: 'r2', from: 'translateY(52px)' }])
+    expect(seen(footer)).toBe(-50)
+  })
+
+  it('a part in between that is on a glide too: both go on, on what is in them', () => {
+    const { area, rows, r1, r2, title } = page()
+    glideFrom(area, -100)
+    glideFrom(rows, 40)
+    clock = 140
+    expect(seen(r1)).toBe(-30)
+    glideFrom(r2, 52)
+    expect(ended).toEqual(expect.arrayContaining(['area', 'rows']))
+    expect(on.get('area')?.()).toBe(0)
+    expect(on.get('rows')?.()).toBe(0)
+    expect(seen(title)).toBe(-50)
+    expect(seen(r1)).toBe(-30)
+    expect(seen(r2)).toBe(22)
   })
 })
 
@@ -1079,6 +1213,17 @@ describe('heldBy', () => {
     expect(heldBy([a, c, d], all, at({ a: 0, c: 200, d: 300 }), at({ a: 0, b: 100, c: 260, d: 360 }), tall, -250)).toEqual({ held: 60, from: 2 })
     // The base itself is at the window's top, and what moved did so from there.
     expect(heldBy([a, b], [a, b], at({ a: 0, b: 100 }), at({ a: 50, b: 150 }), tall, 0)).toEqual({ held: 0, from: 0 })
+  })
+
+  it('does not go with a part that is leaving: the window goes with the first part that stays', () => {
+    // b (cut by the window's top) grew by 136 where it is not seen. c was in view and is folding
+    // away (it is `inert`, and has moved 296 to where it is wiped out); d stays, 136 further down.
+    c.setAttribute('inert', '')
+    try {
+      expect(heldBy(all, all, at({ a: 0, b: 100, c: 200, d: 300 }), at({ a: 136, b: 236, c: 496, d: 436 }), tall, -250)).toEqual({ held: 136, from: 3 })
+    } finally {
+      c.removeAttribute('inert')
+    }
   })
 
   it('holds nothing when nothing moved, or when nothing that was in view is still there', () => {

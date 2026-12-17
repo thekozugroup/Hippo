@@ -29,6 +29,50 @@ describe('NotifyProvider', () => {
     expect(screen.getByRole('status')).toHaveTextContent('')
   })
 
+  it('the same words shown again are a new message: their time starts again, they are said again, and the toast pulses once', () => {
+    vi.useFakeTimers()
+    const animate = vi.fn(() => ({ cancel: () => undefined, finished: new Promise(() => undefined) }))
+    const had = Object.getOwnPropertyDescriptor(Element.prototype, 'animate')
+    Object.defineProperty(Element.prototype, 'animate', { configurable: true, value: animate })
+    try {
+      let notify: Notify = () => undefined
+      render(
+        <NotifyProvider>
+          <Grab onReady={(n) => (notify = n)} />
+        </NotifyProvider>,
+      )
+      const words = () => screen.getByRole('status').querySelector('.toast__message')
+      act(() => notify('Prices are hidden.'))
+      const first = words()
+      expect(first?.textContent).toBe('Prices are hidden.')
+      expect(animate).not.toHaveBeenCalled()
+      act(() => vi.advanceTimersByTime(6000))
+      act(() => notify('Prices are hidden.'))
+      // The words are put into the live region anew (a new node), so they are read out again.
+      expect(words()).not.toBe(first)
+      expect(first?.isConnected).toBe(false)
+      expect(words()?.textContent).toBe('Prices are hidden.')
+      expect(animate).toHaveBeenCalledTimes(1)
+      expect((animate.mock.contexts[0] as Element).className).toContain('toast')
+      // Six seconds after the second time it still shows; eight after it, it has gone.
+      act(() => vi.advanceTimersByTime(6000))
+      expect(screen.getByRole('status')).toHaveTextContent('Prices are hidden.')
+      expect(document.querySelector('.toast.is-leaving')).toBeNull()
+      // Other words give no pulse: the toast's text changing is seen.
+      act(() => notify('Link copied.'))
+      expect(animate).toHaveBeenCalledTimes(1)
+      // While the toast leaves, its words stay the node they were: nothing new is put there.
+      const last = words()
+      act(() => vi.advanceTimersByTime(8000))
+      expect(document.querySelector('.toast.is-leaving .toast__message')).toBe(last)
+      act(() => vi.advanceTimersByTime(1000))
+      expect(screen.getByRole('status')).toHaveTextContent('')
+    } finally {
+      if (had) Object.defineProperty(Element.prototype, 'animate', had)
+      else delete (Element.prototype as { animate?: unknown }).animate
+    }
+  })
+
   it('a quiet message is said in its own live region and never shown in the toast', () => {
     vi.useFakeTimers()
     let notify: Notify = () => undefined
@@ -53,6 +97,34 @@ describe('NotifyProvider', () => {
     // It does not stay in the page.
     act(() => vi.advanceTimersByTime(3000))
     expect(quiet.textContent).toBe('')
+  })
+
+  it('words said as the time of the words before runs out are not taken away with them', () => {
+    let notify: Notify = () => undefined
+    const { container } = render(
+      <NotifyProvider>
+        <Grab onReady={(n) => (notify = n)} />
+      </NotifyProvider>,
+    )
+    const quiet = container.ownerDocument.querySelector('[data-notify-quiet]')!
+    // The timers that take said words away again, as they are set.
+    const takeAway: (() => void)[] = []
+    const set = window.setTimeout
+    const timers = vi.spyOn(window, 'setTimeout').mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms === 3000) takeAway.push(fn)
+      return set(fn, ms, ...rest)
+    }) as typeof window.setTimeout)
+    try {
+      act(() => notify('On your wishlist.', { quiet: true }))
+      expect(takeAway).toHaveLength(1)
+      act(() => notify('Off your wishlist. Not sent to friends yet.', { quiet: true }))
+      // The first words' timer fires in the moment before it is cleared (the browser ran it
+      // between the render with the new words and the clean-up after it).
+      act(() => takeAway[0]!())
+      expect(quiet).toHaveTextContent('Off your wishlist. Not sent to friends yet.')
+    } finally {
+      timers.mockRestore()
+    }
   })
 
   it('quiet messages that come within a moment of each other are said together; later ones are said in their place', () => {
